@@ -1,62 +1,104 @@
 # Output artifacts
 
-After `AJISAI(cfg).run()` completes, the working directory contains the
-files described below. The directory is `<cfg.results_dir>` if specified,
-otherwise `./ajisai_<projname>/`.
+AJISAI writes to `cfg.results_dir` or, by default, `./ajisai_<projname>/`.
+The following example includes optional files. Check `final_ms` and
+`final_image` in `justification.json` to identify the delivered products.
 
-```
+```text
 ajisai_<projname>/
-├── final.image                    ← best self-cal image (CASA format)
-├── final.fits                     ← best self-cal image (FITS export)
-├── metrics.csv                    ← one row per iteration
-├── selfcal_summary.png            ← 4-panel diagnostic plot
-├── selfcal_images.png             ← CLEAN image of every iteration, side by side
-├── justification.json             ← every decision with its reason
-├── ajisai_refant_selection.png    ← refant choice visualization
-├── intermediate/                  ← all intermediate MS and image products
-│   ├── dirty.image,  dirty.fits
-│   ├── clean_iter0.image / .fits  ← pre-selfcal CLEAN
-│   ├── clean_sc1.image / .fits    ← after iteration 1
-│   ├── clean_sc2.image / .fits    ← after iteration 2
-│   ├── selfcal_1.ms, selfcal_2.ms, ...
-│   ├── selfcal_1_avg.ms, ...      ← channel-averaged copies (1 ch/spw)
-│   ├── sc1.pcal, sc2.pcal, ...    ← gain tables
-│   └── phaseshifted.ms            ← if phase_shift=True
-└── diagnostics/
-    ├── iter1_phase_inf_phasegain.png
-    ├── iter4_amp_inf_phasegain.png
-    └── iter4_amp_inf_ampgain.png
+├── final.image                    delivered CASA image
+├── final.fits                     FITS export
+├── final_selfcal.ms               selected iteration's DATA
+├── final_selfcal_amplitude.ms     successful conditional amplitude calibration only
+├── amplitude/                     conditional amplitude work files
+├── metrics.csv                    initial CLEAN and iteration attempts
+├── progress.jsonl                 one event per line
+├── selfcal_summary.png            four-panel summary
+├── selfcal_images.png             available images and status placeholders
+├── justification.json             configuration, measurements and decisions
+├── ajisai_refant_selection.png     reference antenna
+├── intermediate/
+│   ├── dirty.image, dirty.fits
+│   ├── noise_Q.* or noise_V.*     dirty difference image when available
+│   ├── clean_iter0.*              initial CLEAN
+│   ├── clean_sc<N>.*              imaged attempts
+│   ├── selfcal_<N>.ms             retained stage DATA and model
+│   ├── sc<N>.pcal                 primary calibration table
+│   ├── final_clean.*              final CLEAN of the selected iteration
+│   ├── final_clean_amplitude.*    optional amplitude re-imaging
+│   ├── input_icrs.ms              eligible frame relabelling
+│   ├── user_mask_sfg.crtf         working mask for stage-wise growth
+│   └── phaseshifted.ms            optional phase shift
+└── diagnostics/                   optional gain plots
 ```
+
+AJISAI reads the input MS and applies gains to temporary copies. It
+removes the copies after use. With relabelling enabled, eligible pre-Cycle-3
+ALMA data with J2000 codes get an ICRS-labelled copy. Mask growth uses a
+copy of the user CRTF to initialise science CLEANs. Restarts can use an
+existing CASA mask. Undoing growth can replace a retained stage's CLEAN
+products and model while keeping its calibrated data.
 
 ## `final.image` / `final.fits`
 
-The best CLEAN image AJISAI produced, copied from
-`intermediate/clean_iter<N>` where `N` is the iteration that achieved the
-highest dynamic range.
+These files contain the delivered image. In data mode the selected phase
+stage is the last accepted one, or stage 0 if none passed. Fixed mode
+maximises `quality_metric`. The final CLEAN follows `ImagingConfig.final_depth`
+(default 3, 2, 1 and 0.5 times `sigma_th`). It can converge at the first
+threshold, reach a stopping condition or exhaust the schedule.
+
+If conditional amplitude calibration succeeds, `final.*` contains the
+remade image. Otherwise the phase result stands. For `nterms > 1` the
+delivered files contain Taylor term 0. Look in `final_image.products`
+for paths to the other Taylor terms, model, residual, PSF and mask.
+
+With `ImagingConfig(final_depth=())` no final image is made and `final.*`
+is the best stage's image, as in v0.2. The same holds when the final CLEAN
+ran away from the data (`final_image.made` false, `final_image.stall` of
+kind `residual_runaway` or `image_runaway`; the image stays in
+`intermediate/final_clean.*` to inspect, named in
+`final_image.not_delivered`).
 
 This is the primary deliverable. Use as you would any CASA image: open in
 CARTA, run `imstat` on it, etc.
 
+## `final_selfcal.ms`
+
+The selected iteration's MS is split with `datacolumn="data"`.
+The result has DATA without MODEL or CORRECTED scratch columns. Stage 0
+gives a DATA-only copy of the working MS. In data mode this is the
+phase product. If conditional amplitude calibration succeeds, AJISAI
+keeps this MS and sets `final_ms.path` to `final_selfcal_amplitude.ms`.
+
 ## `metrics.csv`
 
-Per-iteration metrics in CSV form. Columns:
+There is one row for the initial CLEAN and one for each iteration attempt.
+Conditional amplitude results appear separately in `selfcal.amplitude_stage`
+in the JSON record. Paths follow the work directory and can be relative
+or absolute. Unavailable values can be empty.
 
 | Column                | Meaning                                           |
 | --------------------- | ------------------------------------------------- |
-| `iteration`           | 0 = no-selfcal CLEAN; 1-4 = self-cal iterations   |
-| `label`               | from `SelfcalStep.label`                          |
+| `iteration` | 0 for the initial CLEAN. Data mode can reach 9 (three main attempts, one constants stage and five re-solves). Fixed mode follows `steps`, four by default. |
+| `label` | `no_selfcal`, `phase_EB`, `phase_<interval>`, `phase` without a choice, or the fixed step label |
 | `calmode`             | `"p"` or `"a"` (or `"-"` for iteration 0)          |
-| `solint`              | actual solint string used (`"6*IT"` resolved)     |
+| `solint` | Chosen interval such as `EB`, `scan` or `12.1s`, resolved fixed interval, or `-` without a selection |
 | `peak_jy_beam`        | image peak in Jy/beam                              |
-| `rms_jy_beam`         | off-source RMS (method per `cfg.rms_method`; parameters in `rms_info`, see below) |
+| `rms_jy_beam` | Off-source RMS using the configured estimator |
 | `snr`                 | peak / rms                                         |
 | `dynamic_range`       | also peak / rms (same numerator/denominator)      |
 | `bmaj_arcsec` / `bmin_arcsec` | synthesized beam axes                     |
-| `n_gaincal_solutions` | number of un-flagged solutions returned by gaincal |
-| `status`              | `"ok"`, `"anomaly"`, or `"skipped"`                |
-| `anomaly_reason`      | text reason when status is not `"ok"`             |
-| `image_path`          | absolute path to that iteration's image           |
-| `fits_path`           | absolute path to that iteration's FITS           |
+| `solint_s` | Nominal duration in seconds when available. Can be empty for unbounded intervals or incomplete solves. |
+| `threshold_jy`        | absolute CLEAN threshold of that image            |
+| `n_gaincal_solutions` | Usable solutions after applicable gates, including ML tables, when available |
+| `status`              | `"ok"`, `"anomaly"`, `"skipped"` (gaincal gave no solution, `mode="fixed"`) or `"rejected"` (evaluated but not applied, `mode="data"`) |
+| `failure_reason` | Nullable failure field, empty in the initial record |
+| `anomaly_reason` | Explanation for an anomaly, skip or rejection, including G1, G2, missing solutions or a dynamic-range veto |
+| `image_path` | Path to the image (`.image.tt0` for multiple terms) |
+| `image_base` | Image name without the product suffix |
+| `fits_path` | Path to the FITS export |
+| `caltable` | Primary table. Use `solve.tables` where available for the actual application list, including multiple ML or expanded tables. |
+| `selfcal_ms` | Stage MS when retained |
 
 Useful for plotting your own trends or comparing AJISAI runs across data
 sets.
@@ -65,33 +107,37 @@ sets.
 
 Four-panel plot showing how the image quality evolved across iterations:
 
-1. **Dynamic range** (peak / RMS_offsource) — should generally climb.
+1. **Dynamic range** is peak divided by off-source RMS. From stage 2 in
+   the default schedule, a decline from the previous applied stage vetoes
+   acceptance when both values are finite.
 2. **Peak** (mJy/beam) — climbs as self-cal sharpens the source.
 3. **RMS** (μJy/beam) — should decrease as calibration improves.
 4. **Beam** (geometric mean, milliarcsec) — typically nearly constant. The
    panel keeps a minimum y range of 2% of the beam, so a sub-percent change
    is not drawn as a large jump.
 
-The x axis has one tick per round, labelled with what the round did:
-`no self-cal`, `1st: phase / inf`, `2nd: phase / 36 s`, `3rd: phase / 18 s`,
-`4th: amp / inf` (the solution interval is the resolved value, rounded to
-whole seconds).
+The x axis has one tick per round, labelled with what the round did, e.g.
+`no self-cal`, `1st: phase / EB`, `2nd: phase / 12 s`, `3rd: phase / scan`
+(`mode="data"`) or `1st: phase / inf`, `2nd: phase / 36 s`, ...,
+`4th: amp / inf` (`mode="fixed"`). Seconds round to the nearest whole
+second. Intervals that would round to zero keep three significant digits.
 
 Points are color-coded by `status`:
 
 - **Purple** (`#280a69`) : `ok`
 - **Orange**             : `anomaly` (catastrophic DR drop; logged but not rolled back)
 - **Red**                : `skipped` (gaincal returned no solutions)
+- **Gray** marks a rejected attempt. A dynamic-range veto leaves an image.
+  Rejection before imaging leaves no image.
 
-A purple dashed vertical line in every panel marks the iteration that was
-selected as `best` by the chosen quality metric; the legend names that round.
+A purple dashed vertical line in every panel marks the stage selected as
+`best` (the last accepted stage, or by the quality metric with
+`mode="fixed"`); the legend names that round.
 
 ## `selfcal_images.png`
 
-The CLEAN image of every iteration in one row, left to right in the same
-order as `selfcal_summary.png`, so the effect of each round can be seen
-directly. A run that stopped early simply has fewer panels; an iteration
-without an image (e.g. `skipped`) is drawn as a grey placeholder.
+The gallery follows the order of `selfcal_summary.png`. It displays
+available CLEAN images and grey status panels for missing images.
 
 - All panels share one colour scale (`inferno`, 0 to the highest peak in
   the field shown), so the rounds are directly comparable.
@@ -100,7 +146,7 @@ without an image (e.g. `skipped`) is drawn as a grey placeholder.
   emission and the noise pattern. Each row has its own colour bar.
 - The field shown is a square of half-width 10 × beam, centred on the
   phase center.
-- Each panel shows the synthesized beam (bottom left), the dynamic range
+- Each image panel shows the synthesized beam (bottom left), dynamic range
   and off-source RMS of that round, and the round's label as title. The
   panel of the `best` iteration is framed in light purple.
 
@@ -126,51 +172,271 @@ the [API reference](api/plotting.rst).
 
 ## `justification.json`
 
-The most important file for reproducibility. A structured record of every
-decision AJISAI made. Top-level keys:
+This file records the configuration, measured quantities and principal
+decisions. Python's encoder permits nonfinite values such as `NaN`.
+Normalise them for strict JSON readers. The main keys are listed below.
 
 `ajisai_version`, `casa_version`
 :   Software versions used.
 
+`casa_log`
+:   The file the CASA logger wrote to during the run.
+
 `started_at`, `finished_at`
 :   ISO 8601 timestamps in UTC.
 
+`deleted_files`
+:   The working files and directories AJISAI removed during the run (the
+    applycal receptacles of the stages, stage MSs of stages that were not
+    applied, stale files replaced before they are written again), each
+    `{"path", "bytes", "reason"}`.
+
 `input_config`
-:   Complete dump of the `AJISAIConfig` that was used, including all
-    sub-configs. Recreate the exact same run by feeding this dict back
-    into `AJISAIConfig(**input_config)`.
+:   Configuration snapshot. To reconstruct it, convert the nested mappings
+    to `ImagingConfig`, `GainCalConfig`, `SelfcalSchedule` and `PlotConfig`
+    before creating `AJISAIConfig`. Rebuild each schedule step as a
+    `SelfcalStep`. Restore tuple fields such as `steps`, `final_depth` and
+    a supplied `phase_center` from JSON arrays.
+
+`mask_growth`
+:   For `mask_growth="sfg"`, the rule version, mask copies, growth history,
+    confirmations and reversions. Each stage's `mask_growth` record includes
+    `candidates.parts` when candidate regions were tested. A part's
+    `detached_gate` records its local significance and split-data decision
+    when measured. `psf_retest` records the decision for an attached part.
+    The decision includes the model type (`subtraction_model`, `point` or
+    `extended`), the native peak position and per-image amplitudes when
+    measured, or the reason the corresponding test failed. See
+    [Stage-growth validation](configuration.md#stage-growth-validation).
 
 `derived`
-:   The auto-determined parameters AJISAI computed from the data, each
-    with the reason. Keys include:
+:   Derived settings and supporting measurements include the following.
 
     - `refant`: chosen antenna, strategy, flag thresholds, full candidate
       list with positions and flag fractions.
-    - `cellsize`, `imsize`: cell size and image size with the formula
-      used.
+    - `working_vis`: the MS the pipeline read (the input, or its relabelled
+      copy) and why; with a relabel, what was relabelled (`relabel`) and,
+      for data other than pre-Cycle-3 ALMA data, the warning
+      `relabel_caveat`.
+    - `cellsize`, `imsize`, `dish_diameter`: cell size (rule, u_max) and
+      image size with the formula used; the dish diameter read from
+      `ANTENNA/DISH_DIAMETER`.
+    - `spectral_setup`: spws, frequency range and correlations of the field.
+    - `sigma_th` records `value_jy_beam`, `stokes`, `image` and `reason`.
+      With a parallel-hand pair, `noise_Q.*` or `noise_V.*` is the raw
+      dirty difference image and `rms_info` describes its measurement.
+      The leakage correction is numerical. Without a pair, AJISAI uses
+      the dirty Stokes I off-source RMS and omits `rms_info`.
+      The `leakage` record includes `rule` (`ImagingConfig.noise_leakage`),
+      `value_jy_beam` (the value used), `applied` (removing the copy of
+      Stokes I lowered the value), `measured` (`a_hat` was fitted),
+      `raw_jy_beam` (the MAD of the Q or V dirty image), `a_hat` (the
+      least-squares ratio of that image to the Stokes I dirty image over
+      the fit pixels), `explained_fraction` (the fraction of the sum of
+      squares of Q over the fit pixels that `a_hat I` explains),
+      `corrected_equal_noise_jy_beam` and `corrected_gain_scale_jy_beam`
+      (the two ends of the band: hands with independent noise of the same
+      size, and hands whose gains scale their noise),
+      `corrected_jy_beam` (the value when `a_hat` was fitted: the
+      gain-scale end, or the raw MAD where that is lower), `n_pix` (pixels
+      with data in both images), `n_fit_pix` (pixels where `|I|` exceeds
+      `source_nsigma` times its MAD-based std), `source_nsigma` (5),
+      `few_source_pixels` (fewer than 50 fit pixels: the copy not
+      measured, the raw MAD used), `fallback_reason` (why the raw MAD was
+      used, or null), `i_image` (the Stokes I dirty image used) and, for
+      `"subtract_i"`, `formula`.
+    - `scales.candidates` contains user scales or `[0, b, 3b]` with `b` the
+      measured beam in pixels. The default is independent of the mask.
+      `scales.psf_check` records unsupported scales and the PSF test.
     - `mrs_arcsec`: maximum recoverable scale.
     - `avg_int_time_sec`, `onsource_time_sec`, `median_freq_hz`: MS
       properties relevant to imaging and self-cal.
-    - `untapered_beam_arcsec`, `taper_image_fwhm_arcsec`,
-      `predicted_effective_beam_arcsec`: when `uvtaper` is set.
-    - `beam_check`: comparison of actual dirty-image beam vs predicted.
+    - `beam_check` contains `predicted_effective_beam_arcsec`,
+      `actual_beam_arcsec`, `ratio_actual_over_predicted` and
+      `mismatch_warning`. A mismatch over 20% adds `mismatch_pct`.
     - `dirty_image`: peak/RMS/DR of the dirty image.
-    - `phase_shift`: whether applied, target coordinates, source frame.
+    - `phase_shift`: whether applied; the target (strings and radians,
+      with its frame); the frame of the field's `PHASE_DIR` and the
+      `phasecenter` passed to `phaseshift`; the field id before and after
+      (phaseshift renumbers the selected field); what was written to FIELD
+      and SOURCE (`field_source_write`) and the read-back offsets from the
+      target in mas (`readback_offset_mas`).
 
 `iterations`
-:   List of per-iteration records (same as `metrics.csv` rows, but with
-    nested `rms_info` dicts that describe how RMS was computed: the
-    method, its parameters, such as the exclusion radius of
-    `sigma_clip_excl` or the inner radius `rms_target_radius_arcsec` and
-    the outer radius of `annulus`, and the number of pixels used).
+:   Metric records corresponding to the CSV rows. Look for `rms_info`
+    in applicable imaging records, such as `derived.sigma_th` for a Q
+    or V estimate. Ordinary iteration records omit it.
+
+`selfcal`
+:   Data-mode summary. `rules` describes the selection thresholds.
+    `combine_spw`, `spw_policy`, `spw_policy_override` and `spw_rule`
+    describe grouping. `stages` lists decisions and reasons.
+    `constants_stage` and `resolve_stages` describe the constants attempt
+    and any re-solves. Compare `loop_stop_reason` for the main loop with
+    `stop_reason` for the whole phase sequence. `accepted_stages` lists
+    applied stages and `best_stage` gives the selection.
+
+    `g2_split` distinguishes `time` from `band`. `time_geometry` describes
+    integration timing. `spwmap` is the latest applied stage's single map
+    when available. It can be null with separate windows or per-observation
+    maps. `spwmap_record` gives the labels, maps and reference frequencies.
+    `amplitude_stage` records the optional amplitude decision separately.
+
+`stages`
+:   Stage 0 records the initial CLEAN, its model images and the working
+    `data_ms`. It has null `stage_ms` and `solve` and no `selection`.
+    Later records can include `stage_ms`, `image`, `image_base`,
+    `nterms`, `model_image` and `threshold_jy`. A fixed step can be
+    skipped. Its `selection` can hold reference and table diagnostics
+    without a data-driven interval decision. Unavailable products and
+    solves can be null.
+
+    `ajisai.SOLVE_INFO_KEYS` lists common solve fields. These include the
+    primary `table`, interval, `combine`, `field`, `calmode`, `gaintype`,
+    `minsnr`, `minblperant`, `solnorm`, `refant`, `refant_id` and
+    `gaincal_refant`. The last two identify the ANTENNA row and the
+    reference string sent to CASA. See `n_solutions` and
+    `flagged_solution_fraction` for solution counts and flag fractions.
+
+    `applycal` records interpolation, mode, weight handling and maps.
+    For combined windows, `reference_frequency` gives the frequency
+    written to `CHAN_FREQ` of the label window in `SPECTRAL_WINDOW`.
+    This is the bandwidth-weighted mean centre frequency of the windows
+    with data in that EB and group. If necessary, look for separate
+    maps in `spwmap_per_observation`. Data-driven solves can add
+    `spw_mode`, `spw_groups`, `constants_stage` and `tables`. Each entry
+    in `tables` has its own application parameters.
+
+    Keep the source MS in `solve.solved_on`, the models in `solve.model_image`
+    and their term count and reference frequency. `phase_resolve` can
+    compare models and write a replacement table for compatible CASA
+    phase stages. A single `gaincal` call cannot reproduce ML, per-antenna,
+    combined-window or common-first tables. The comparison itself applies
+    no gains.
+
+    In data mode `solve.solint` is the CASA argument. For uniform
+    integrations of length `IT` and a bounded interval of `n > 1`
+    integrations, the nominal duration is `n × IT`. CASA gets
+    `n × IT - IT/(4M)` seconds, with `M` chunks in the longest scan.
+    One integration uses `int`. Scan and EB solves use `inf` with different
+    scan combinations. For mixed durations AJISAI chooses adjusted seconds
+    from the interval boundaries common to the EBs when possible.
+
+    Each numbered data-driven attempt has a `selection` record. A
+    pre-imaging rejection has no image or stage MS. A dynamic-range veto
+    keeps the image, FITS and calibration table but removes the stage MS.
+    Available selection fields include the following.
+
+    - `measured`: `s` per spw (noise scale from adjacent integrations, with
+      its sigma and number of pairs), `r` (solution-SNR rate per antenna,
+      median, 10th percentile, per spw), `D_eff` (`tau_s`, `C`, `D`,
+      `sigma_D`, `n_pairs` of the lag structure function) and `D_fit`
+      (`tau0_s`, `beta`, significance), `T_star_closed_s` (the closed-form
+      optimum, a diagnostic), `int_time_s`, `scan_nint_median`, `g2_split`;
+    - `candidates`: per candidate `label`, `kind` (`int`, `scan`, `eb`),
+      `n_int`, `T_s`, `gaincal_solint`, `g1` (`pass`, `snr_median`,
+      `snr_p10`, `solution_pass_fraction`, `failing_antennas`,
+      `antenna_snr_median`), `V_pred`
+      (`V_atm` + `V_th`), `kappa_full`, `evaluated` and, when evaluated,
+      `g2`: `V_held` and `V_ref` (held-out `-ln C` of the candidate and the
+      reference), `dV_raw` and its paired jackknife `sigma`, the loss
+      correction (`thermal_held`, `thermal_full`, `corr`, `kappa_held`),
+      `improvement_corr`, `two_sided`, `correction_cand`, `correction_ref`;
+    - `previous` (the stage the correction refers to), `T_pred`, `rule_A`,
+      `rule_B`, `chosen`, `chosen_reason`, `decision` (`apply`, `skip` for
+      stage 1, `stop`), `reason`, `threshold`, `sigma_unusable` (true when the held-out sigma was
+      not finite: the gate did not use it and the stage was not applied);
+    - `g1_gate_applied` records table flags. `same_data_diagnostics`
+      contains peak, RMS and dynamic range. A finite decline in dynamic
+      range can veto the stage from stage 2 onward. See `dr_veto`.
+    - Phase `g3` compares the data/model flux ratio on the shortest 20%
+      of baselines before and after calibration. This is diagnostic for
+      phase. For amplitude, a relative change whose magnitude exceeds
+      `max(3 × relative σ, 1%)` rejects the correction.
+
+`checks`
+:   Applicable `tclean` checks cover frequency range and positive `sumwt`.
+    Only untapered, naturally weighted Stokes I imaging gets the comparison
+    with the data weight sum. Other entries cover the reference image,
+    initial CLEAN model and model predictions. A prediction can bypass
+    the imaging checks and test `MODEL_DATA` directly. Fatal consistency
+    errors raise `RuntimeError`.
+
+    `clean_watch` can report cycle and iteration counts, calls, the last
+    stop code, residual peaks and Taylor-term fluxes. If cycles could
+    not be read, see `judged` and `not_judged_reason`. A `clean_stall`
+    entry carries the diagnosis in `stall` and the attempt number for
+    that image name. A fatal stall can raise before `clean_watch` is
+    written. Final CLEAN stalls warn and stop the depth loop. See the
+    [convergence watch](configuration.md#clean-parameters) for retries
+    after mask growth.
 
 `best`
-:   `{"iteration": int, "metric_key": "dynamic_range", "value": float,
-       "image": "/path/to/final.image"}`
+:   `iteration`, `image` and `rule` identify the selected stage.
+    `metric_key` is `dynamic_range` or `snr`. The corresponding `value`
+    can be missing or nonfinite.
 
-This file is designed to be **citable in publications**: it records
-exactly what AJISAI did to your data, so the reduction is reproducible by
-anyone with the same MS.
+`final_ms`
+:   Path, stage, source MS and columns of the delivered MS when available.
+    Successful conditional calibration changes `stage` to `"amplitude"`,
+    sets `path` to `final_selfcal_amplitude.ms` and keeps the phase path
+    in `before_amplitude`. The remade `final_image_amplitude` becomes
+    `final_image`. The previous record is `final_image_before_amplitude`.
+
+`final_image`
+:   Check `made` first. When imaging runs, records include `vis`,
+    `image`, `products`, `sigma_th_jy`,
+    `depth_schedule` and one entry per CLEAN depth step in `steps`
+    (`nsigma`, `threshold_jy`, `f_model_jy`, `f_unc_jy`, `f_corr_jy`,
+    `sigma_f_jy`, `residual_rms_jy`, `width_jy`, `omega_r_pix`,
+    `omega_clean_pix`, `aperture_npix`, `aperture_centre_pix`,
+    `aperture_shift_pix`, `aperture_parts`, `aperture_warnings`,
+    `restored_bias_jy`, `stop`, `reason`), `converged`, `stop_nsigma`, the
+    `aperture` used, and `warnings`.
+
+    **Aperture and flux.** An explicit `final_aperture_arcsec` selects
+    a circle. Otherwise AJISAI uses a nonempty CLEAN mask on the image
+    grid, falling back to a circle of `rms_exclude_beam_factor` beams.
+    `aperture_parts` lists the 4-connected regions. `F_model` is the
+    CLEAN model flux inside the aperture. The residual correction is
+    `F_unc = sum_k S_k / Omega_R,k`, where `S_k` is the residual sum
+    and `Omega_R,k` the dirty beam summed over part k with its peak
+    centred on that part. Only parts with a dirty-beam sum above half
+    the corresponding CLEAN-beam sum contribute. Other parts have
+    `measured: false` and a warning. Quote `F_corr = F_model + F_unc`.
+
+    **Uncertainty.** With `sigma_f_method="noise_acf"`, AJISAI measures
+    residual noise autocorrelation `C` outside the aperture grown by three
+    beam FWHMs. The variance is `sum_lag C(lag) A_w(lag)`, where `A_w`
+    is the autocorrelation of the aperture weights `1/Omega_R,k`.
+    If too few noise pixels remain or the variance is nonpositive,
+    AJISAI warns and uses `sigma_f_method="beam_formula"`. This fallback
+    uses `sigma_F² = sum_k sigma² N_k min(N_k, Omega_beam) / Omega_R,k²`.
+    Here `N_k` counts pixels, `Omega_beam` is the restoring beam area
+    in pixels and `sigma` is the off-aperture residual RMS. The estimate
+    divides the 3σ-clipped standard deviation by 0.98485 and excludes
+    masked zeros. With fewer than ten finite pixels outside the aperture,
+    the beam formula uses the standard deviation of the whole residual
+    image. The record then has `sigma_f_fallback="whole_image_std"`.
+
+    **Convergence.** The width is `max(3 sigma_F, 0.01 × abs(F_corr))`.
+    Missing or nonfinite `sigma_F` contributes zero. CLEAN can stop when
+    `abs(F_unc)` or the absolute change in `F_corr` is within the width.
+    Without a measurable part, `f_unc_jy` and `sigma_f_jy` are null,
+    `F_corr = F_model` and only the change counts. The signed bias
+    `restored_bias_jy` is `sum_k F_unc,k (Omega_R,k/Omega_clean - 1)`.
+    Its magnitude exceeding the width triggers a warning.
+
+    **Runaway checks.** Each step records `flux_runaway` and `f_max_jy`.
+    Nonfinite `F_model`, `F_unc` or `F_corr` stops the loop. So does an
+    absolute model or corrected flux above the available bound of 1000
+    times the dirty peak times the aperture area in restoring beams.
+    The exported image also gets a runaway check after the loop.
+    A `stall` means the image did not converge. For `residual_runaway`
+    or `image_runaway`, `made` is false, `image` and `fits` are null and
+    `not_delivered` gives the paths.
+
+Keep the run record together with the data, masks and software versions.
 
 ## `ajisai_refant_selection.png`
 
@@ -183,8 +449,9 @@ reference antenna:
   colormap, centred on the `refant_flag_threshold`, which is also marked
   on the colour bar), so antennas on either side of the selection rule
   are clearly separated.
-- Antennas at or above the `refant_flag_threshold` are crossed out in
-  grey — these are excluded from the candidate set.
+- Grey crosses mark flagged fractions at or above the hybrid threshold.
+  The geometric fallback can still choose one of these antennas. Other
+  strategies use their own selection rules.
 - The chosen refant is ringed in light purple.
 - The array geometric center is marked with a black "+".
 
@@ -193,13 +460,15 @@ material in publications.
 
 ## `intermediate/` — keep or delete
 
-The intermediate directory contains every MS and image AJISAI generated.
-It is preserved by default so you can debug or re-image. If disk space is
-tight, you can safely delete it after taking note of any path you might
-want from `metrics.csv`.
+This directory holds retained MSs, images, models and tables. Temporary
+and superseded products may be removed during the run. Keep it with the
+original inputs if you need to investigate a stage, replot images or
+compare models. The delivered top-level MSs and images are independent
+copies. See `stages` above for the limits on re-solving.
 
 ## `diagnostics/` — per-iteration gain plots
 
-Standard CASA `plotms` outputs of phase (and amplitude, for the amp
-iteration) versus time for each antenna. Inspect these if you suspect
-gaincal misbehavior in a specific iteration.
+These optional PNGs show antenna phase versus time. Fixed amplitude
+steps can also produce amplitude plots. Plotting requires `casaplotms`
+and a usable X display. AJISAI skips gain plots if either is unavailable
+or plotting fails.

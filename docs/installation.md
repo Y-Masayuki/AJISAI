@@ -1,69 +1,63 @@
 # Installation
 
-AJISAI requires CASA at runtime. The current install method is **from the
-GitHub source**; a PyPI release is planned for a future version (see the
-section at the bottom of this page).
+Install AJISAI 0.3.2 from the public repository. Use the Python
+interpreter that will run your analysis.
 
 ## Requirements
 
-- **Python 3.8 or newer**
-- **CASA 6.5 or newer.** Either monolithic CASA (the standard distribution
-  from NRAO) or modular CASA (`casatools` and `casatasks` installed via pip).
-- Python dependencies: `numpy`, `pandas`, `matplotlib`, `astropy`.
-  These are typically already present in any CASA-compatible Python
-  environment, and `pip` will install them automatically if not.
+- AJISAI requires Python 3.8 or newer. Choose a Python version supported
+  by your CASA distribution.
+- Pipeline runs need CASA. Use monolithic CASA or the modular packages
+  `casatools` and `casatasks` (both at least 6.5).
+- pip installs NumPy, pandas, Matplotlib, Astropy and SciPy with AJISAI.
+  Stage-wise mask growth uses SciPy to fill small holes.
 
 :::{note}
-**CASA viewer limitation.** AJISAI's `mask_mode="interactive"` option uses
-the CASA viewer GUI to let you draw a mask interactively. The viewer was
-removed in **CASA 6.7+**, so `mask_mode="interactive"` only works on
-**CASA <= 6.6**. Users on CASA 6.7+ should use the default
-`mask_mode="auto-multithresh"` or provide a pre-made mask file via
-`mask_mode="user"`. See [Configuration reference](configuration.md) for
-details.
+**Interactive masking** requires the CASA viewer. AJISAI warns that
+CASA 6.7 and later lack this viewer. Use `mask_mode="auto-multithresh"`
+by default or supply a mask with `mask_mode="user"`.
+See the [configuration reference](configuration.md).
 :::
 
-## Install from GitHub (current method)
+## Install AJISAI 0.3.2
 
-Install the latest version directly with `pip`, which fetches the package
-from the `main` branch of the GitHub repository:
-
-```bash
-pip install "git+https://github.com/Y-Masayuki/AJISAI.git@main"
-```
-
-Run the same command again to update to the latest version.
-
-If you are using a monolithic CASA distribution, you may need to point at
-its internal `pip`:
+In a Python environment with CASA already available, run
 
 ```bash
-/path/to/casa/lib/py/bin/pip install "git+https://github.com/Y-Masayuki/AJISAI.git@main"
+git clone --branch v0.3.2 https://github.com/Y-Masayuki/AJISAI
+cd AJISAI
+python -m pip install -e .
 ```
 
-After installation, verify that AJISAI imports cleanly from inside CASA:
+For monolithic CASA, replace `python` with the Python interpreter from
+that distribution. To install modular CASA along with AJISAI, use
+`python -m pip install -e ".[casa]"` for the last step.
 
-```python
-# from inside CASA's Python prompt
-import ajisai
-print(ajisai.__version__)
+### Offline installation
+
+On a connected system with matching Python and platform, collect wheels
+for the build tools (`setuptools>=64` and `wheel`), the dependencies
+and their dependencies. Include modular CASA if needed. Transfer those
+wheels, the tagged AJISAI source and the data files required by CASA.
+In the copied AJISAI directory, with CASA available, run
+
+```bash
+python -m pip install --no-index --find-links /path/to/wheels -e .
 ```
 
 ## Development install (editable, with tests and docs)
 
-For contributors or users who want to modify AJISAI:
+To develop or test AJISAI, run the following in your clone:
 
 ```bash
-git clone https://github.com/Y-Masayuki/AJISAI.git
-cd AJISAI
-pip install -e ".[dev]"
+python -m pip install -e ".[dev]"
 ```
 
 This installs AJISAI in editable mode along with development tools (`pytest`,
 `ruff`). To also build the documentation locally:
 
 ```bash
-pip install -e ".[dev,docs]"
+python -m pip install -e ".[dev,docs]"
 cd docs
 make html
 open _build/html/index.html      # or your preferred browser command
@@ -71,16 +65,17 @@ open _build/html/index.html      # or your preferred browser command
 
 ## Verifying the installation
 
-Run the math-only self-check (no CASA required):
+Check the version and import location from outside the source directory.
+The math check returns a Boolean. Neither command requires CASA.
 
-```python
-from ajisai.ms_utils import _self_check_math
-_self_check_math()
-# Expected output: "ALL PASS"
+```bash
+python -c "import ajisai; print(ajisai.__version__, ajisai.__file__)"
+python -c "from ajisai.ms_utils import _self_check_math; assert _self_check_math()"
 ```
 
-If you have CASA available and a target MS file, you can additionally run
-the end-to-end demo on the public TW Hya dataset:
+For an end-to-end check, run the demo from the repository root with CASA
+and enough disk space for the data and outputs. It downloads the public
+TW Hya dataset if needed and reuses cached data and the prepared MS.
 
 ```bash
 python examples/run_twhya_demo.py
@@ -88,26 +83,22 @@ python examples/run_twhya_demo.py
 
 See the [TW Hya tutorial](tutorials/twhya.md) for a full walkthrough.
 
-## Coming soon: PyPI release
-
-`pip install ajisai` and `pip install "ajisai[casa]"` are **not yet supported**
-because AJISAI has not been uploaded to PyPI. A PyPI release is planned for
-a future version once the end-to-end behaviour has been validated against
-real ALMA data. Until then, please use the GitHub install method above.
-
 ## Troubleshooting
 
-**`ModuleNotFoundError: No module named 'casatools'`**
-:   AJISAI is being imported outside a CASA-compatible Python environment.
-    Install modular CASA (`pip install casatools casatasks`) or run AJISAI
-    from within monolithic CASA.
+**Missing `casatools` or `casatasks`**
+:   AJISAI can import without CASA. Operations that need it raise
+    `RuntimeError` if the modules are unavailable. Use the same Python
+    environment for the install and the run.
 
-**Warning: `mask_mode='interactive' requires CASA <= 6.6`**
-:   You are on CASA 6.7 or newer where the viewer was removed.
-    Switch `mask_mode` to `"auto-multithresh"` (default) or `"user"`.
+**Interactive masking warning**
+:   AJISAI warns whenever you select interactive masking. Check the
+    reported CASA version and viewer availability. Without a viewer,
+    use `"auto-multithresh"` or supply a mask with `"user"`.
 
 **Warning: `actual dirty-image beam differs from predicted ... by N%`**
 :   When `uvtaper` is set, AJISAI's predicted effective beam is based on an
     empirical approximation. Mismatches up to 20-30% are normal for strong
-    tapers. For tighter pixel sampling, override `ImagingConfig.cellpix` or
-    set `cell` manually. See [Configuration reference](configuration.md).
+    tapers. The default cell rule (`cell_rule="umax"`, 1/(5 u_max)) does not
+    depend on the prediction; with the legacy `cell_rule="percentile"`,
+    override `ImagingConfig.cellpix` or set `ImagingConfig.cell` for tighter
+    pixel sampling. See [Configuration reference](configuration.md).

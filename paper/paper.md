@@ -17,7 +17,7 @@ affiliations:
     index: 1
   - name: National Astronomical Observatory of Japan (NAOJ), Japan
     index: 2
-date: 6 July 2026
+date: 17 December 2026
 bibliography: paper.bib
 ---
 
@@ -25,174 +25,170 @@ bibliography: paper.bib
 
 Radio telescopes such as the Atacama Large Millimeter/submillimeter Array
 [ALMA, @wootten2009] make images by combining the signals recorded by many
-separate antennas. The atmosphere and the instruments themselves alter the
-timing and strength of the signal reaching each antenna, which blurs the image
-and adds spurious features. Self-calibration corrects these errors by using the
-image itself as a reference: an initial image is used to estimate how each
-antenna's signal was distorted, the data are corrected, a sharper image is
-made, and the cycle is repeated. The technique is standard, but every run
-involves many choices, such as which antenna serves as the reference, how often
-the corrections are updated, and how large the image should be. These choices
-are usually made by hand in custom scripts and rarely reported in full, so it
-is often difficult to reproduce exactly how a published image was made.
+separate antennas. The atmosphere and the instruments alter the phase and
+strength of the signal reaching each antenna, which blurs the image and adds
+spurious features. Self-calibration [@schwab1980; @cornwell1981] corrects these
+errors by using the image itself as a reference: a model of the sky is used to
+estimate each antenna's errors, the data are corrected, a better image is made,
+and the cycle is repeated. Every run involves choices, above all how often the
+corrections are updated (the solution interval), and these are usually made by
+hand and rarely reported, so it is often difficult to reproduce how a published
+image was made, or to know whether a correction helped or merely fitted noise.
 
 `AJISAI` (*Automated Justification-based Imaging and Self-calibration for ALMA
-Infrastructure*) is a Python package that self-calibrates ALMA continuum
-(broadband) data. It relies on CASA [@casa2022], the standard software for
-processing ALMA data, for the underlying calculations, and its only required
-input is the location of the data. `AJISAI` chooses its settings from measured
-properties of the data and always runs the same sequence of correction rounds,
-regardless of how the intermediate images turn out; by default, three rounds
-correct the timing of the signals and a fourth corrects their strength. It then
-selects, from all rounds, the image with the highest dynamic range, the ratio
-of the source's peak brightness to the background noise. Its distinguishing
-feature is that each choice is written, together with the reason and the
-numbers behind it, to a single machine-readable file, `justification.json`.
-Publishing this file alongside a result lets other researchers check, and
-reproduce, how the image was made.
+Infrastructure*) is a Python package that self-calibrates ALMA continuum data
+on top of CASA [@casa2022]. Its only required input is the location of the
+data. It derives its calibration and imaging settings from measured properties
+of the data, accepts each self-calibration stage only after testing it on data
+that were not used to solve it, never modifies its input, and writes every choice, with the reason and the
+numbers behind it, to one machine-readable file, `justification.json`.
 
 # Statement of need
 
-`AJISAI` is intended for ALMA users who need a self-calibration procedure that
-can be documented, repeated, and independently checked. It addresses three
-needs.
+`AJISAI` is intended for ALMA users who need self-calibration that is both
+correct on faint data and fully documented. It addresses three needs.
 
-First, **auditability**. Self-calibration choices are usually recorded, if at
-all, in hand-written scripts or verbose CASA logs, so reconstructing *why* a
-particular reference antenna, solution interval, or masking choice was made for
-a published image is laborious. `AJISAI` emits a single structured
-`justification.json` capturing every parameter and the quantitative reason it
-was chosen. A reader with the same measurement set and that file can trace and
-reproduce the entire chain of decisions, which is valuable for the
-reproducibility standards increasingly expected of published reductions.
+First, **protection against noise fitting**. Gain solutions are fitted to the
+noise of the data they are solved from, so quality measures computed on the
+same data, such as the peak signal-to-noise ratio of the self-calibrated image,
+tend to improve as the solution interval shortens, even when the corrections
+are mostly noise [@martividal2008]. On faint sources this produces images that
+look better but are biased. `AJISAI` tests the most promising intervals on
+held-out data, so a short-interval stage is accepted only if it improves data
+it was not fitted to.
 
-Second, **deterministic, homogeneous processing**. `AJISAI`'s schedule is
-fixed and independent of intermediate image quality: a given measurement set
-and configuration always yield the same number of iterations, the same gain
-tables, and the same final image. Anomalies (e.g. a large dynamic-range drop,
-or an interval returning no solutions) are detected and logged but never alter
-the control flow. This makes `AJISAI` well suited to large, homogeneous
-samples — surveys or archival studies — where every source should be processed
-identically regardless of its individual signal-to-noise ratio, and where a
-data-dependent number of iterations would be an uncontrolled variable across
-the sample.
+Second, **auditability**. A reader with the same measurement set and the
+`justification.json` file can trace every decision: the measured noise, signal
+rates and phase structure, the candidate intervals and the reasons each was
+accepted or rejected, the gain tables, and the final imaging parameters.
 
-Third, **transparency and pedagogy**. `AJISAI`'s codebase is small
-(~3000 lines) and single-purpose. Together with the justification log, this
-makes it readable as a concrete, end-to-end reference for how ALMA continuum
-self-calibration is actually carried out — useful for teaching and for
-newcomers who find full pipeline installations opaque.
+Third, **use as an engine**. The data-combination tool `ASEBI`, which aligns
+and flux-scales ALMA execution blocks before they are combined, calls `AJISAI`
+for its self-calibration with its own imaging geometry and masks, so the same
+rules apply whether `AJISAI` runs alone or inside a larger reduction.
 
-`AJISAI` targets the cases where an explicit audit trail, deterministic
-homogeneous processing, or educational transparency matter more than squeezing
-out the last decibel of dynamic range on marginal data. It assumes a
-continuum-ready measurement set and does not perform flagging or continuum–line
-separation.
+`AJISAI` assumes a continuum-ready measurement set and does not perform flagging
+or continuum-line separation.
 
 # State of the field
 
 ALMA self-calibration is assembled from general-purpose CASA tasks for solving
-antenna gains (`gaincal`), applying them (`applycal`), and imaging (`tclean`).
-In practice it is most often carried out with hand-written scripts adapted from
-community tutorials such as the CASA Guides. Such scripts are flexible, but
-they differ between groups and datasets, are rarely published, and record their
-choices only implicitly in code. Automating these steps reduces the effort but
-does not by itself solve the provenance problem: when a procedure decides at
-run time whether to keep or discard each step, the number and nature of the
-steps vary from dataset to dataset, and the reasons must be recovered from
-logs. `AJISAI` instead fixes the schedule in advance and records every
-data-dependent choice in a structured file. We built it as a separate package
-on top of CASA rather than contributing it to CASA itself, because CASA
-provides general-purpose tasks and leaves the workflow to the user, whereas the
-value of `AJISAI` lies in one specific workflow (a fixed schedule, data-derived
-defaults, and the justification record) layered on those tasks. The scholarly
-contribution of `AJISAI` is therefore not a better image-quality optimizer but
-a self-calibration procedure whose every decision is machine-readable and
-reproducible.
+antenna gains (`gaincal`), applying them (`applycal`) and imaging (`tclean`),
+most often in hand-written scripts that follow a common ladder of solution
+intervals (one solution per execution, then progressively shorter intervals,
+then an amplitude stage) and judge each stage by the image peak
+signal-to-noise ratio. Such scripts differ between groups and record their
+choices only implicitly. The trade-off behind the interval is well understood:
+a shorter interval follows the atmosphere better but each solution is noisier,
+and the optimum follows from the phase structure function and the solution
+signal-to-noise ratio, as derived for VLBI fringe fitting by @blackburn2019 and
+@pesce2024. What `AJISAI` adds is to measure these quantities for each dataset,
+to confirm the predicted choice on held-out data, and to record the whole
+chain, as one recorded workflow layered on the general-purpose CASA tasks.
 
 # Software design
 
-`AJISAI` is organized around three decisions, each with a cost that we accepted
-deliberately.
+**Measured quantities instead of a fixed schedule.** Before each stage,
+`AJISAI` measures, without imaging, the noise scale of each spectral
+window from differences of adjacent integrations, the rate at which each
+antenna's solution signal-to-noise ratio grows with the interval (from the
+model visibilities and the weights), and the phase structure function from the
+lag correlation of model-weighted visibilities, whose numerator carries no
+thermal-noise bias. The residual phase variance of an interval $T$ is then
+approximately $V(T) = a\,(T/\tau_0)^{\beta} + \kappa/(r^{2}T)$, where the
+first term is the atmosphere left within an interval and the second the noise
+of the solutions; the prediction for each candidate also accounts for the
+sampled times, the interpolation and the loss of the solver. Candidates are
+multiples of the integration time that divide the scan, with intermediate
+values where neighbours are far apart, plus one solution per scan and per
+execution.
 
-**A fixed schedule, run to completion.** The default schedule is three
-phase-only iterations (solution intervals `inf`, `6*IT`, and `3*IT`, where `IT`
-is the average integration time) followed by one amplitude iteration. All
-iterations always run, and the best image is selected afterwards by dynamic
-range (peak divided by off-source RMS). The cost is that `AJISAI` can spend
-effort on iterations that do not help, and on marginal data it can reach a
-lower dynamic range than a schedule tuned to the individual dataset. The
-benefit is that a given measurement set and configuration always produce the
-same number of iterations and the same gain tables. A rollback rule would also
-stop runs prematurely in a common ALMA pattern, where phase solutions plateau
-before amplitude calibration recovers the image. Anomalies, such as a large
-dynamic-range drop or an interval with no solutions, are detected and written
-to the log but never change the control flow.
+**Gates and held-out validation.** A candidate is admitted only where the
+median predicted solution signal-to-noise ratio is at least 5 (gate G1, about
+4% coherence loss), in every field of a mosaic; individual solutions below it
+are flagged, so those antennas keep the previous correction. The promising
+candidates are tested by gate G2: gains are solved on the even integrations
+and applied to the odd ones and vice versa (or on the two halves of the band
+when scans are short), and the coherence of the held-out data is measured with
+a delete-one-antenna jackknife error. The held-out result is corrected for the
+known loss of half-data solutions; the corrected optimum and the interval one
+step shorter than the raw optimum are compared, and the longer is taken. The
+first stage, which solves once per execution, is applied unless it degrades the
+held-out data by more than two standard errors; each later stage must improve
+them by more than one standard error and must not lower the image dynamic
+range. At most three such phase stages are run. The amplitude stage is off by default
+(`SelfcalSchedule(amplitude="never")`); when it is enabled
+(`amplitude="conditional"`), it is kept only when it passes the
+held-out test and checks of the short-baseline flux (gate G3), the closure
+quantities and the dynamic range. The number of stages therefore depends on the
+data, but the rule does not: in a fixed software environment the same data and
+configuration give the same result. After the shorter stages, the
+per-window offsets of the first stage are solved again against the newest model
+for as long as the held-out test accepts them. The final image is the one made
+after the last accepted stage. Mosaics are solved with their fields combined
+and imaged with a primary-beam gridder.
 
-**A structured justification record.** Each parameter choice is stored in
-`justification.json` together with its rationale and the quantities behind it.
-For the reference antenna, for example, the record contains the chosen antenna,
-the strategy, the flag-fraction threshold, the full candidate list with
-positions and flag fractions, and the array's geometric center. We chose a
-single structured file over free-form logs so that the decisions can be read,
-compared across runs, and published alongside a result.
+**The input is never modified.** Each stage solves and applies its gains on a
+copy of the previous stage's data, and each accepted stage keeps its own
+measurement set for inspection; the product is a data-only measurement set of
+the selected stage, and the input can be shared between tools.
 
-**Data-derived defaults.** To make the measurement-set path the only required
-input, defaults are computed from the data: the reference antenna combines a
-flag-fraction filter with proximity to the array's geometric center, the cell
-and image sizes follow from the baseline distribution and the primary beam, and
-the off-source noise is estimated by sigma clipping with the source region
-excluded. The design assumes a clean, continuum-ready measurement set and does
-not perform flagging or continuum-line separation, which keeps the scope and
-the code base small enough to read and test. Imaging and
-calibration are delegated to CASA: deconvolution uses multi-scale,
-multi-frequency-synthesis `tclean` [@cornwell2008; @rau2011] with Briggs
-weighting [@briggs1995], and the cleaning threshold is set from the noise of
-the preceding image, starting with an uncleaned (dirty) image. `AJISAI`
-therefore adds orchestration, parameter derivation, and the justification
-record rather than new numerical algorithms.
+**Imaging rules from the data.** The pixel size is one fifth of the finest
+fringe spacing of the unflagged data, the image covers the primary beam of the
+smallest dish, the scales of multi-scale deconvolution follow from the beam,
+multi-term multi-frequency synthesis [@cornwell2008; @rau2011] can be chosen,
+and masks can be supplied as text region files. Inside the loop the image is
+cleaned to three times a noise level measured on a source-free polarization
+image where the data allow one; the final image is cleaned in steps until the
+flux left in the residual, counted in the units of the dirty beam
+[@jorsater1995], or its change between steps falls within its noise, and the
+remaining bias of the restored image is recorded. Weighting is Briggs [@briggs1995]. Optionally, the mask grows from
+stage to stage: emission left in the residual joins the mask only where it is
+significant against the local noise, and a part detached from the mask joins
+only if it is also found in images made from two independent halves of the
+data.
+
+**One structured record.** Each measured quantity, candidate, gate result,
+decision and reason is stored in `justification.json`, together with the
+per-stage solution settings, why each solution was flagged, how much of the
+data weight each stage corrected, by baseline length, antenna and window, and
+checks that every image and model prediction covered the data. `AJISAI` adds orchestration, measurement and decision rules on
+top of CASA rather than new imaging algorithms.
 
 # Research impact statement
 
-`AJISAI` was developed for, and used in, the self-calibration of ALMA
-observations of the protoplanetary disk V1094 Sco, published in @yamaguchi2026,
-where the procedure is described in Appendix B. The package has since been
-validated end-to-end on the public ALMA TW Hya Band 7 dataset (Project
-2011.0.00340.S): with default settings, all four iterations completed without
-anomalies and the dynamic range rose from 81 to 246, a factor of three. The
-reference outputs, including `justification.json` and `metrics.csv`, are
-committed to the repository and the demo can be reproduced with
-`examples/run_twhya_demo.py`. The software is openly licensed (MIT), archived
-on Zenodo with a versioned DOI, documented on Read the Docs, and covered by a
-continuous-integration test suite. We are not aware of use by other groups at
-the time of writing; the near-term significance we claim is that the audit
-trail and fixed schedule give archival and survey studies a documented,
-homogeneous self-calibration procedure.
+Version 0.2 of `AJISAI`, with a fixed schedule of solution intervals, was used
+for the self-calibration of ALMA observations of the protoplanetary disk V1094
+Sco [@yamaguchi2026]. Reprocessing those data showed that the fixed ladder
+drove some solution signal-to-noise ratios into the range where noise fitting
+biases the image by several per cent, which motivated the data-driven rules of
+version 0.3 described here. Version 0.3 is the self-calibration engine of
+`ASEBI`, with which it has been run on archival ALMA observations of ten
+protostellar and protoplanetary disks from the eDisk [@ohashi2023] and DSHARP
+[@andrews2018] programmes. The public TW Hya demonstration
+(`examples/run_twhya_demo.py`, project 2011.0.00340.S) runs in under a minute
+on one server: three phase stages are accepted on held-out data and the
+dynamic range rises from 95 to 209, as in the committed reference outputs.
+The software is MIT-licensed, archived on Zenodo, documented on Read the
+Docs, and tested: continuous integration runs the tests
+that need no CASA, and the CASA tests, run outside it on simulated data, check
+among other things that the contents of the input are left unchanged.
 
 # AI usage disclosure
 
-The core of `AJISAI`, including its algorithms and their implementation, was
-written by the author before any generative AI tool was used in this project.
-Generative AI (Anthropic Claude, accessed via Claude Code; the Claude Opus,
-Fable, and Sonnet model families, including Claude Sonnet 5.5 and Claude Opus
-5.5 for the work named below; exact versions of the other models were not
-recorded) was used during 2026 for two purposes. First, it helped prepare the
-existing code for public release on GitHub. This included drafting and
-revising repository documentation (`CONTRIBUTING.md`, the README support
-section, the issue and pull-request templates, and the online documentation)
-and may have included other release-preparation tasks, which were not
-systematically logged; it was not used to design or write the pipeline from
-scratch. Second, it drafted parts of this paper (the Summary, State of the
-field, Software design, and Research impact statement) from the author's
-documentation and design notes and edited the other sections; the author
-reviewed and revised all text. The scientific design of the pipeline (the
-fixed self-calibration schedule, the parameter choices and their
-justification, the reference-antenna selection criterion, and the decision to
-record machine-readable justifications for every step) was made by the author.
-After the code was published, the author tested it, including comparison
-against reference values from `analysisUtils`, and confirmed that it behaves
-correctly. The author takes full responsibility for the software and this
-paper.
+The core of `AJISAI` up to version 0.2, including its algorithms and their
+implementation, was written by the author before any generative AI tool was
+used in this project. Generative AI was used from 2026 onwards. Anthropic
+Claude through Claude Code (the Claude Opus, Fable and Sonnet model families,
+including Claude Opus 5.5 and Claude Fable 5.2) proposed designs, wrote code,
+tests and documentation of version 0.3 and later, and drafted this paper from
+the author's documentation and design notes. OpenAI Codex (GPT-6.3 models)
+wrote parts of the implementation and tests and reviewed the code. The author
+set the scientific goals and the acceptance criteria of every rule, made or
+approved each design decision, and reviewed, edited and validated all
+AI-assisted code, tests, documentation and text, against the test suites with
+and without CASA and on real ALMA data. The author takes full responsibility
+for the software and this paper.
 
 # Acknowledgements
 

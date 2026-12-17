@@ -186,3 +186,80 @@ def test_image_stats_handles_noise_only(synthetic_fits_no_source):
     stats = compute_image_stats(synthetic_fits_no_source, rms_method="sigma_clip_excl")
     assert math.isfinite(stats["dynamic_range"])
     assert stats["dynamic_range"] < 20  # mostly random; certainly not 100+
+
+
+def test_sigma_clip_excl_falls_back_when_the_exclusion_covers_the_field(tmp_path):
+    """A field a few beams wide (a 7 m dirty image limited by its primary beam): the 5 x beam exclusion leaves no
+    pixel. The RMS must still be finite."""
+    from astropy.io import fits
+    from ajisai.core import compute_rms, RMS_EXCL_MIN_PIXELS
+    rng = np.random.default_rng(7)
+    nx = ny = 80
+    data = rng.normal(0.0, 1e-3, (1, 1, ny, nx))
+    yy, xx = np.mgrid[:ny, :nx]
+    data[0, 0][np.hypot(xx - 40, yy - 40) > 25] = np.nan          # primary-beam cut at 25 px
+    hdr = fits.Header()
+    hdr["NAXIS"] = 4
+    hdr["NAXIS1"], hdr["NAXIS2"], hdr["NAXIS3"], hdr["NAXIS4"] = nx, ny, 1, 1
+    hdr["CDELT1"], hdr["CDELT2"] = -1.3356 / 3600.0, 1.3356 / 3600.0
+    hdr["CRPIX1"] = hdr["CRPIX2"] = 41.0
+    hdr["BMAJ"], hdr["BMIN"], hdr["BPA"] = 9.52 / 3600.0, 4.89 / 3600.0, 0.0
+    hdr["BUNIT"] = "Jy/beam"
+    f = tmp_path / "noise_Q.fits"
+    fits.writeto(str(f), data, hdr, overwrite=True)
+    info = compute_rms(str(f), method="sigma_clip_excl")
+    assert np.isfinite(info["rms"]) and abs(info["rms"] - 1e-3) < 1.5e-4
+    assert info["justification"]["method"].startswith("mad (fallback") and info["justification"]["n_outside_exclusion"] < RMS_EXCL_MIN_PIXELS
+    assert abs(compute_rms(str(f), method="mad")["rms"] - 1e-3) < 1.5e-4
+
+
+# ---------------------------------------------------------------------------
+# compute_rms divides the clipped standard deviation by the clipping factor.
+# ---------------------------------------------------------------------------
+def _noise_fits(tmp_path, sigma=2.5e-5, n=1000, seed=7):
+    from astropy.io import fits
+    data = np.random.default_rng(seed).normal(0.0, sigma, (1, 1, n, n))
+    hdr = fits.Header()
+    hdr["CDELT1"], hdr["CDELT2"] = -0.012 / 3600.0, 0.012 / 3600.0
+    hdr["CRPIX1"], hdr["CRPIX2"] = n // 2 + 1, n // 2 + 1
+    hdr["BMAJ"], hdr["BMIN"], hdr["BPA"] = 0.12 / 3600.0, 0.10 / 3600.0, 0.0
+    path = tmp_path / "noise_1e6.fits"
+    fits.PrimaryHDU(data=data, header=hdr).writeto(path, overwrite=True)
+    return str(path), data[0, 0]
+
+
+def test_clipped_rms_is_sigma_and_records_the_factor(tmp_path):
+    """sigma_clip_excl and sigma_clip divide the 3-sigma clipped std by clipped_std_ratio (0.98485): on 10^6 normal
+    pixels they recover sigma, match residual_rms on the same pixels, and
+    record the factor; mad and its fallback carry none."""
+    from ajisai.core import clipped_std_ratio, residual_rms
+    path, data = _noise_fits(tmp_path)
+    cc = clipped_std_ratio(3.0)
+    assert cc == pytest.approx(0.984846, abs=1e-6)
+    whole = compute_rms(path, method="sigma_clip")
+    excl = compute_rms(path, method="sigma_clip_excl")
+    for info in (whole, excl):
+        assert info["rms"] == pytest.approx(2.5e-5, rel=3e-3)
+        assert info["justification"]["clip_correction"] == pytest.approx(cc)
+        assert "divided by 0.98485" in info["justification"]["description"]
+    assert whole["rms"] == pytest.approx(residual_rms(data), rel=1e-4)        # at most 5 passes vs to convergence
+    sig = compute_rms(path, method="sigma_clip", sigma=2.5)
+    assert sig["justification"]["clip_correction"] == pytest.approx(clipped_std_ratio(2.5))
+    assert sig["rms"] == pytest.approx(2.5e-5, rel=3e-3)
+    assert "clip_correction" not in compute_rms(path, method="mad")["justification"]
+    low = compute_rms(path, method="sigma_clip", sigma=1.5)              # no fixed point at or below sqrt(3): kept
+    assert low["justification"]["clip_correction"] == 1.0 and math.isfinite(low["rms"])
+
+
+def test_decisions_that_compare_the_rms_with_itself_do_not_move():
+    """The DR veto and same_data_snr compare two values of the same estimator: dividing both rms by 0.98485 leaves
+    every decision unchanged."""
+    from ajisai import solint
+    cc = 0.98484839
+    for before, after in ((100.0, 99.9), (100.0, 100.1), (3000.0, 2900.0)):
+        a = solint.dr_veto(3, before, after)
+        b = solint.dr_veto(3, before * cc, after * cc)               # peak / (rms / cc) = DR x cc
+        assert a["veto"] == b["veto"] and a["change"] == pytest.approx(b["change"])
+        s1 = solint.same_data_snr_decision(2, before, after)
+        s2 = solint.same_data_snr_decision(2, before * cc, after * cc)
+        assert s1["accept"] == s2["accept"]

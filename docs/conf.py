@@ -67,6 +67,10 @@ autodoc_default_options = {
 autodoc_typehints = "description"  # render type hints in the description block
 autosummary_generate = True
 autoclass_content = "both"         # combine __init__ docstring with class doc
+# ``pd.DataFrame`` in a signature is the class pandas documents as
+# ``pandas.DataFrame`` (its module path pandas.core.frame is not in the
+# pandas inventory).
+autodoc_type_aliases = {"pd.DataFrame": "pandas.DataFrame"}
 
 
 # ---------------------------------------------------------------------------
@@ -147,4 +151,23 @@ html_context = {
 
 # Suppress warnings for missing references in CASA-only code paths
 nitpicky = False
+# Type names that cannot resolve in a nitpicky build (``-n``, as CI runs it).
+nitpick_ignore = [
+    # The annotations of the ``__init__`` of a plain (non-dataclass) class
+    # reach autodoc as the strings written in the source
+    # (``from __future__ import annotations``): ajisai.solint.loss_table and
+    # ajisai.perant.G2Pair. The classes meant are numpy.ndarray and
+    # ajisai.solint.VisSummary, Geometry and Split.
+    ("py:class", "np.ndarray"),
+    ("py:class", "_so.VisSummary"),
+    ("py:class", "_so.Geometry"),
+    ("py:class", "'_so.Split'"),
+    # Words of the numpydoc type syntax in ajisai.ms_utils.pick_cell_imsize
+    # ("str, optional", "str or sequence of str"), not classes.
+    ("py:class", "optional"),
+    ("py:class", "sequence"),
+    # The type alias of the stage-growth half reader (a Callable), named in the
+    # signature of ajisai.core.AJISAI.
+    ("py:class", "StageHalfReader"),
+]
 suppress_warnings = ["autodoc.import_object"]

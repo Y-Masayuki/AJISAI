@@ -10,6 +10,6 @@
       "orcid": "0000-0002-8185-9882"
     }
   ],
-  "description": "AJISAI is a Python package for fully automated and reproducible iterative self-calibration of ALMA continuum data with CASA. It executes a fixed schedule of phase-only and amplitude self-calibration rounds, selects the CLEAN image with the highest dynamic range as the final product, and records the justification for every parameter choice in a machine-readable log.",
+  "description": "AJISAI is a Python package for fully automated and reproducible self-calibration of ALMA continuum data with CASA. The phase self-calibration stages and their solution intervals are decided from quantities measured in the data (the solution signal-to-noise ratio of every antenna, the phase structure function, the noise scale), and a stage is accepted only when it improves the coherence of integrations the gains were not solved from. The amplitude stage is off by default. The same data and configuration always give the same stages, and the justification for every parameter choice is recorded in a machine-readable log (justification.json). The fixed schedule of v0.2 (three phase and one amplitude iterations, the best chosen by dynamic range) remains available as an option.",
   "keywords": ["ALMA", "self-calibration", "radio interferometry", "CASA", "Python"]
 }

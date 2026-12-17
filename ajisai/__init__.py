@@ -9,9 +9,16 @@ pipeline for ALMA continuum data. It is designed around three principles:
     2. Justification-based: every parameter choice is logged to ``justification.json``
                            with a structured reason, so the pipeline is auditable
                            and the choices are reproducible in publications.
-    3. Deterministic:      a fixed self-cal schedule (3 phase + 1 amp by default),
-                           never adaptive rollback - all iterations complete and
-                           the best by dynamic range is selected at the end.
+    3. Deterministic and data-driven:
+                           the phase self-cal stages and their solution intervals
+                           are decided from quantities measured in the data and
+                           checked on held-out integrations (schedule.mode="data",
+                           default); the same data and config always give the
+                           same stages; the fixed ladder is available as
+                           schedule.mode="fixed".
+
+The input MS is never written: every stage works on copies, and each stage's
+MS is kept.
 
 Quick start
 -----------
@@ -22,7 +29,7 @@ Run from within CASA (or a Python environment with modular CASA installed)::
     cfg = AJISAIConfig(vis="/path/to/data.ms")
     aj = AJISAI(cfg).run()
 
-    print(aj.best_image)              # path to the best image
+    print(aj.best_image)              # image of the last accepted stage
     print(aj.justification)           # full structured rationale
 
 Multi-field workflow
@@ -50,6 +57,11 @@ from .core import (
     SelfcalStep,
     SelfcalSchedule,
     PlotConfig,
+    FIXED_SCHEDULE_STEPS,
+    # Entry point for a calling pipeline's measurement self-cal (ASEBI)
+    selfcal_measurement,
+    selfcal_amplitude,
+    amplitude_closure_after,
     # MS helpers that the orchestrator uses internally
     list_target_fields,
     # Image / RMS helpers
@@ -60,7 +72,18 @@ from .core import (
     select_refant,
     # Coordinate frame utility
     relabel_J2000_to_ICRS,
+    # Self-cal bookkeeping and the final-image depth rule (pure functions)
+    SOLVE_INFO_KEYS,
+    final_depth_decision,
+    aperture_flux_terms,
 )
+# Data-driven solution intervals (pure numpy; see ajisai.solint).
+from . import solint
+# ML phase tables and per-antenna intervals of the later phase stages (pure numpy).
+from . import mlphase  # noqa: E402
+from . import perant  # noqa: E402
+# The amplitude self-calibration stage of mode="data" (pure numpy).
+from . import ampstage  # noqa: E402
 # Diagnostic figures (CASA-independent; see ajisai.plotting).
 from .plotting import (
     plot_refant_selection,
@@ -78,12 +101,16 @@ from .ms_utils import (
     get_baseline_lengths,
     get_antenna_positions,
     get_antenna_flag_stats,
+    get_dish_diameter_m,
+    get_uv_max,
+    cell_from_umax,
     pick_cell_imsize,
     rad_to_radec_from_imfit,
     icrs_to_j2000,
 )
 
-__version__ = "0.2.1"
+__version__ = "0.3.2"
+from .core import ASEBI_API  # noqa: E402 - the interface number ASEBI checks (see core.py)
 
 __all__ = [
     "AJISAI",
@@ -93,6 +120,14 @@ __all__ = [
     "SelfcalStep",
     "SelfcalSchedule",
     "PlotConfig",
+    "FIXED_SCHEDULE_STEPS",
+    "selfcal_measurement",
+    "selfcal_amplitude",
+    "amplitude_closure_after",
+    "solint",
+    "mlphase",
+    "perant",
+    "ampstage",
     "list_target_fields",
     "get_array_info",
     "get_on_source_time",
@@ -101,6 +136,9 @@ __all__ = [
     "get_baseline_lengths",
     "get_antenna_positions",
     "get_antenna_flag_stats",
+    "get_dish_diameter_m",
+    "get_uv_max",
+    "cell_from_umax",
     "pick_cell_imsize",
     "rad_to_radec_from_imfit",
     "icrs_to_j2000",
@@ -113,5 +151,9 @@ __all__ = [
     "plot_selfcal_images",
     "plot_from_workdir",
     "relabel_J2000_to_ICRS",
+    "SOLVE_INFO_KEYS",
+    "final_depth_decision",
+    "aperture_flux_terms",
     "__version__",
+    "ASEBI_API",
 ]

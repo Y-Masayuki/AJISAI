@@ -1,8 +1,9 @@
 {
-  "ajisai_version": "0.1.0",
-  "casa_version": "6.5.6.22",
-  "started_at": "2026-06-11T16:12:27.534182Z",
-  "finished_at": "2026-06-11T16:14:31.321387Z",
+  "ajisai_version": "0.3.1",
+  "casa_version": "6.7.4.8",
+  "casa_log": "casa.log",
+  "started_at": "<redacted>",
+  "finished_at": "<redacted>",
   "input_config": {
     "vis": "./twhya_demo_data/twhya_continuum.ms",
     "field": null,
@@ -12,16 +13,37 @@
       "robust": 0.5,
       "weighting": "briggs",
       "niter": 50000,
-      "gain": 0.05,
+      "gain": 0.1,
       "cyclefactor": 1.5,
-      "threshold_factor": 1.0,
       "deconvolver": "multiscale",
       "gridder": "standard",
       "pbcor": false,
       "parallel": false,
       "uvtaper": [],
       "nterms": 1,
+      "cell": null,
+      "imsize": null,
+      "phasecenter": null,
+      "cell_rule": "umax",
       "cellpix": 10,
+      "reffreq": null,
+      "scales": null,
+      "threshold_mode": "pure_noise",
+      "threshold_nsigma": 3.0,
+      "threshold_factor": 1.0,
+      "noise_leakage": "subtract_i",
+      "final_depth": [
+        3.0,
+        2.0,
+        1.0,
+        0.5
+      ],
+      "final_aperture_arcsec": null,
+      "stall_check": true,
+      "stall_chunk_niter": 1500,
+      "stall_window": 6,
+      "startmodel": [],
+      "stall_false_rate": 0.01,
       "mask_mode": "auto-multithresh",
       "user_mask": null,
       "sidelobethreshold": 2.0,
@@ -32,13 +54,22 @@
     },
     "gaincal": {
       "minblperant": 4,
-      "minsnr": 1.5,
+      "minsnr": 3.0,
       "gaintype": "T",
       "combine": "scan",
       "gaincal_interp": "linear,linear",
-      "applycal_interp": "linearPD",
+      "applycal_interp": "linearPDperobs",
       "applymode": "calonly",
-      "calwt": true
+      "calwt": false,
+      "spwmap": [],
+      "spw_mode": "auto",
+      "stage1_per_polarisation": true,
+      "phase_solver": "ml",
+      "h3_rule": "walk_ab",
+      "per_antenna": "on",
+      "per_antenna_band_correction": "one_sided",
+      "phase_apply": "linearPD",
+      "stage1_rule": "per_part"
     },
     "schedule": {
       "steps": [
@@ -66,7 +97,17 @@
           "solnorm": true,
           "label": "amp_inf"
         }
-      ]
+      ],
+      "mode": "data",
+      "amplitude": "never"
+    },
+    "plots": {
+      "images_cmap": "inferno",
+      "images_gamma": 1.0,
+      "images_gamma2": 0.3,
+      "images_fov_beam_factor": 10.0,
+      "images_fov_radius_arcsec": null,
+      "images_center": "phase"
     },
     "phase_shift": false,
     "phase_center": null,
@@ -75,10 +116,15 @@
     "refant_flag_threshold": 0.25,
     "rms_method": "sigma_clip_excl",
     "rms_exclude_beam_factor": 5.0,
+    "rms_target_radius_arcsec": null,
     "rms_sigma": 3.0,
     "rms_maxiters": 5,
+    "rms_min_beams": null,
     "quality_metric": "dynamic_range",
     "on_iter_anomaly": "log_only",
+    "relabel_j2000_to_icrs": true,
+    "caller": "user",
+    "acceptance": "heldout",
     "verbose": true,
     "show_banner": true
   },
@@ -88,7 +134,7 @@
       "strategy": "hybrid",
       "flag_threshold": 0.25,
       "fallback_used": false,
-      "reason": "hybrid: nearest to XY geometric center among 19 antennas with flag_fraction < 0.25",
+      "reason": "hybrid: nearest to the geometric center (3-D distance) among 19 antennas with flag_fraction < 0.25",
       "antenna_names": [
         "DA41",
         "DA42",
@@ -201,39 +247,148 @@
         0.0,
         0.0
       ],
-      "antenna_dist_from_center": [
-        24.49018928221286,
-        19.520738270438677,
-        141.76574129908306,
-        111.40426728613521,
-        87.04897247070582,
-        37.14011514118087,
-        74.26607815480524,
-        65.33155918232795,
-        32.102280559936446,
-        163.1820516655051,
-        3.31150206321681,
-        213.94461748685043,
-        49.83772887463514,
-        23.19634775677808,
-        43.58219080099444,
-        130.1091778751699,
-        102.23053410113454,
-        117.08179390339792,
-        159.03396987609068,
-        80.37415469107123,
-        57.20720866017626,
-        18.779873691207158,
-        58.87498595037268,
-        28.57046282526435,
-        40.231167218743686,
-        20.58276910800701
+      "antenna_z": [
+        -2481658.026708591,
+        -2481724.59803141,
+        -2481621.066373904,
+        -2481722.540533604,
+        -2481662.9751025694,
+        -2481722.5986513617,
+        -2481624.8084045197,
+        -2481745.660003307,
+        -2481676.936441597,
+        -2481623.352052421,
+        -2481687.0815926227,
+        -2481718.605314016,
+        -2481708.139135968,
+        -2481684.9435547,
+        -2481657.992571548,
+        -2481557.8556633764,
+        -2481571.8036989127,
+        -2481800.5298416037,
+        -2481748.384854661,
+        -2481870.267606832,
+        -2481777.995869767,
+        -2481653.122796516,
+        -2481686.3335738066,
+        -2481627.8080883673,
+        -2481698.143589181,
+        -2481665.7990486184
       ],
+      "antenna_has_data": [
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        true,
+        false,
+        true,
+        true,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        true,
+        true
+      ],
+      "antenna_dist_from_center": [
+        null,
+        34.89596324637656,
+        164.01469008763692,
+        110.75132078296258,
+        90.2606311823396,
+        47.56253524506612,
+        106.13924765705461,
+        83.91612506701914,
+        null,
+        175.88323131952293,
+        null,
+        211.41412172730833,
+        54.2653198881661,
+        null,
+        61.15917605923563,
+        192.91940078388737,
+        159.85213877141177,
+        153.6160320905971,
+        170.33146254143168,
+        191.45266160959375,
+        100.41378136247465,
+        null,
+        null,
+        null,
+        36.596371421023385,
+        35.968169605247056
+      ],
+      "distance_metric": "3-D distance to the centroid of the antennas with data (ITRF, metres)",
       "center_xy": [
-        2225097.341913307,
-        -5440050.103435651
+        2225099.329609666,
+        -5440045.728615431
+      ],
+      "center_xyz": [
+        2225099.329609666,
+        -5440045.728615431,
+        -2481695.953491978
       ],
       "chosen_index": 1
+    },
+    "working_vis": {
+      "input_vis": "./twhya_demo_data/twhya_continuum.ms",
+      "working_vis": "ajisai_TWHya_demo/intermediate/input_icrs.ms",
+      "relabel_j2000_to_icrs": true,
+      "reason": "ALMA data observed before Cycle 3 carry J2000 frame codes on ICRS numbers; a copy was relabelled J2000 -> ICRS (frame code only, coordinates unchanged) so that the input MS is never written",
+      "relabel": {
+        "FIELD": {
+          "PHASE_DIR": {
+            "reference": "variable",
+            "ref_column": "PhaseDir_Ref",
+            "j2000_code": 0,
+            "icrs_code": 21,
+            "rows_relabelled": [
+              0
+            ]
+          },
+          "DELAY_DIR": {
+            "reference": "variable",
+            "ref_column": "DelayDir_Ref",
+            "j2000_code": 0,
+            "icrs_code": 21,
+            "rows_relabelled": [
+              0
+            ]
+          },
+          "REFERENCE_DIR": {
+            "reference": "variable",
+            "ref_column": "RefDir_Ref",
+            "j2000_code": 0,
+            "icrs_code": 21,
+            "rows_relabelled": [
+              0
+            ]
+          }
+        },
+        "SOURCE": {
+          "DIRECTION": {
+            "reference": "fixed",
+            "ref": "J2000 -> ICRS (whole column)",
+            "rows_relabelled": [
+              0
+            ]
+          }
+        },
+        "errors": []
+      }
     },
     "avg_int_time_sec": {
       "value": 6.047999999999997,
@@ -241,69 +396,190 @@
     },
     "onsource_time_sec": {
       "value": 1838.592001914978,
-      "reason": "sum of scan time intervals for OBSERVE_TARGET#ON_SOURCE scans (ajisai_ms_utils.get_on_source_time)"
+      "reason": "sum of scan time intervals for OBSERVE_TARGET#ON_SOURCE scans (ajisai.ms_utils.get_on_source_time)"
     },
     "median_freq_hz": {
       "value": 372649968750.1997,
-      "reason": "median of mean frequency over target-intent SPWs (ajisai_ms_utils.get_median_frequency)"
+      "reason": "median of mean frequency over target-intent SPWs (ajisai.ms_utils.get_median_frequency)"
+    },
+    "spectral_setup": {
+      "spws": [
+        0
+      ],
+      "fmin_hz": 372532781250.19995,
+      "fmax_hz": 372767156250.19995,
+      "corr_types": [
+        [
+          9,
+          12
+        ]
+      ],
+      "noise_stokes": "Q",
+      "reason": "frequency range = channel edges of the field's spws (the band every MFS image must cover); noise_stokes = the signal-free Stokes image of the parallel hands ((XX-YY)/2 = Q, (RR-LL)/2 = V)"
     },
     "mrs_arcsec": {
       "value": 4.513516449903234,
       "reason": "0.983 * lambda / (5th-percentile shortest baseline); ALMA Technical Handbook Eq 7.7"
     },
     "cellsize": {
-      "value_arcsec": 0.066,
-      "reason": "cellsize = beam/10 from the 90-percentile baseline (250.2 m); no uvtaper applied"
+      "value_arcsec": 0.09636,
+      "rule": "umax",
+      "uv_max": {
+        "u_max_lambda": 428078.3096719987,
+        "baseline_m": 344.2778878005614,
+        "freq_hz": 372764714843.94995,
+        "spw": 0,
+        "fmin_hz": 372535222656.44995,
+        "fmax_hz": 372764714843.94995
+      },
+      "reason": "cell = 1/(5 u_max) = 0.0963678 arcsec (truncated to 0.09636); u_max = 428078 lambda from the longest unflagged baseline (344.3 m) at the highest unflagged frequency (372.7647 GHz, spw 0)"
     },
     "imsize": {
       "value": [
-        375,
-        375
+        250,
+        250
       ],
-      "reason": "covers down to 20% primary-beam attenuation (Baars taper); rounded to smallest 5-smooth integer"
+      "reason": "covers down to 20% primary-beam attenuation (Baars taper) of the 12 m dish (ANTENNA/DISH_DIAMETER) at 372.5352 GHz; rounded to the smallest even 5-smooth integer"
     },
-    "scales": {
-      "value": [
-        0,
-        10,
-        30
+    "dish_diameter": {
+      "diameter_m": 12.0,
+      "source": "ANTENNA/DISH_DIAMETER",
+      "n_antennas": 26,
+      "unique_diameters_m": [
+        12.0
       ],
-      "reason": "[0, 1, 3] * synthesized beam (in pixels); Cornwell 2008 multiscale recommendation"
+      "reason": "smallest dish of [12.0] m in ANTENNA/DISH_DIAMETER (largest primary beam)"
     },
     "dirty_image": {
-      "peak_jy_beam": 0.25556036829948425,
-      "rms_jy_beam": 0.014454778283834457,
-      "snr": 17.679992268389956,
-      "dynamic_range": 17.679992268389956,
-      "bmaj_arcsec": 0.55960655212404,
-      "bmin_arcsec": 0.41636651754384,
-      "bpa_deg": -56.35038757324,
+      "peak_jy_beam": 0.25729867815971375,
+      "rms_jy_beam": 0.01557844627112127,
+      "snr": 16.516324778593884,
+      "dynamic_range": 16.516324778593884,
+      "bmaj_arcsec": 0.55853879451768,
+      "bmin_arcsec": 0.41488677263268003,
+      "bpa_deg": -56.0094909668,
       "rms_info": {
-        "rms": 0.014454778283834457,
+        "rms": 0.01557844627112127,
         "method": "sigma_clip_excl",
-        "n_kept": 94420,
-        "n_total_finite": 98617,
+        "n_kept": 44324,
+        "n_total_finite": 46265,
         "justification": {
           "method": "sigma_clip_excl",
           "sigma": 3.0,
           "maxiters": 5,
           "exclude_factor_beam": 5.0,
-          "exclude_radius_pix": 36.568349851668245,
-          "beam_pix": 7.313669970333649,
-          "description": "3-sigma iterative clipping (astropy.stats.sigma_clipped_stats) after excluding a central circle of radius 5.0 x beam from the image. Validated to agree with annulus method within 1% on G204SW_TM12 test image."
+          "exclude_radius_pix": 24.978403629597622,
+          "beam_pix": 4.995680725919525,
+          "clip_correction": 0.9848461864497807,
+          "n_beams_outside": 1567.4054662735275,
+          "min_beams": null,
+          "rms_rel_uncertainty": 0.0126293013405352,
+          "fallback": "none",
+          "description": "3-sigma iterative clipping (astropy.stats.sigma_clipped_stats) after excluding a central circle of radius 5.0 x beam from the image, the clipped std divided by 0.98485 (sigma for Gaussian noise). Validated to agree with annulus method within 1% on a test image."
         }
       }
     },
     "beam_check": {
-      "actual_beam_arcsec": 0.4827022180419331,
+      "actual_beam_arcsec": 0.4813837947496653,
       "predicted_effective_beam_arcsec": 0.6631439161747995,
-      "ratio_actual_over_predicted": 0.7278996402866743,
+      "ratio_actual_over_predicted": 0.7259114997637652,
       "mismatch_warning": true,
-      "mismatch_pct": 27.210035971332562
+      "mismatch_pct": 27.408850023623483
     },
     "phase_shift": {
       "applied": false,
       "reason": "phase_shift=False (default; no correction applied)"
+    },
+    "sigma_th": {
+      "value_jy_beam": 0.0015853991056157116,
+      "stokes": "Q",
+      "image": "ajisai_TWHya_demo/intermediate/noise_Q.image",
+      "rms_info": {
+        "rms": 0.002331238240003586,
+        "method": "mad",
+        "n_kept": 46265,
+        "n_total_finite": 46265,
+        "justification": {
+          "method": "mad",
+          "description": "MAD-based std (robust)."
+        }
+      },
+      "reason": "MAD of the Stokes Q dirty image ((XX-YY)/2) with its copy of the Stokes I dirty image (a_hat = 0.1071 fitted where the source dominates, 99.0 % of the sum of squares there) removed, the gain-scale (safe) end of the band: raw MAD 2331.238 uJy/beam; same weighting, cell and imsize as the Stokes I images",
+      "leakage": {
+        "rule": "subtract_i",
+        "value_jy_beam": 0.0015853991056157116,
+        "applied": true,
+        "measured": true,
+        "raw_jy_beam": 0.002331238240003586,
+        "a_hat": 0.10713999208870893,
+        "explained_fraction": 0.9899771657337684,
+        "corrected_jy_beam": 0.0015853991056157116,
+        "corrected_equal_noise_jy_beam": 0.001549414647804635,
+        "corrected_gain_scale_jy_beam": 0.0015853991056157116,
+        "n_pix": 46265,
+        "n_fit_pix": 189,
+        "source_nsigma": 5.0,
+        "few_source_pixels": false,
+        "fallback_reason": null,
+        "i_image": "ajisai_TWHya_demo/intermediate/dirty.image",
+        "formula": "a_hat = sum(Q I)/sum(I^2) over the pixels where |I| > 5 x its MAD-based std; d = MAD-based std of (Q - a_hat I) over the pixels finite in both; value = min(MAD of Q, d sqrt(1 + a_hat^2)/(1 - a_hat^2)) (the gain-scale end of the band [d/sqrt(1 + a_hat^2), d sqrt(1 + a_hat^2)/(1 - a_hat^2)]); Q and I the dirty images of the same grid and weighting"
+      }
+    },
+    "scales": {
+      "value": [
+        0,
+        5,
+        15
+      ],
+      "used": true,
+      "deconvolver": "multiscale",
+      "reason": "[0, 1, 3] x beam (beam = 5.00 pix; the v0.2 rule); larger scales only when the caller gives them",
+      "candidates": [
+        0,
+        5,
+        15
+      ],
+      "psf_check": {
+        "psf": "ajisai_TWHya_demo/intermediate/dirty.psf",
+        "response": [
+          {
+            "scale": 0,
+            "centre": 1.0,
+            "max_abs": 1.0,
+            "max_abs_at": [
+              125,
+              125
+            ],
+            "ok": true
+          },
+          {
+            "scale": 5,
+            "centre": 0.4916207476661913,
+            "max_abs": 0.4916207476661913,
+            "max_abs_at": [
+              125,
+              125
+            ],
+            "ok": true
+          },
+          {
+            "scale": 15,
+            "centre": 0.06814183814325969,
+            "max_abs": 0.06814183814325969,
+            "max_abs_at": [
+              125,
+              125
+            ],
+            "ok": true
+          }
+        ],
+        "dropped": [],
+        "rule": "a scale is kept when its scale-PSF (the dirty PSF convolved twice with CASA's component, MatrixCleaner::makeScale/makePsfScales) has its largest magnitude at the PSF peak, the component's own position; otherwise the uv coverage does not see the scale, and with a negative largest sidelobe CASA's multiscale minor cycle refuses to start and no component is CLEANed"
+      }
+    },
+    "startmodel": {
+      "requested": [],
+      "used": false
     }
   },
   "iterations": [
@@ -312,178 +588,3789 @@
       "label": "no_selfcal",
       "calmode": "-",
       "solint": "-",
-      "peak_jy_beam": 0.3335862457752228,
-      "rms_jy_beam": 0.004115177784115076,
-      "snr": 81.06241413503277,
-      "dynamic_range": 81.06241413503277,
-      "bmaj_arcsec": 0.55960655212404,
-      "bmin_arcsec": 0.41636651754384,
+      "solint_s": null,
+      "peak_jy_beam": 0.32240599393844604,
+      "rms_jy_beam": 0.003381382849661066,
+      "snr": 95.34737954052216,
+      "dynamic_range": 95.34737954052216,
+      "bmaj_arcsec": 0.55853879451768,
+      "bmin_arcsec": 0.41488677263268003,
+      "threshold_jy": 0.004756197316847135,
       "n_gaincal_solutions": null,
       "status": "ok",
       "failure_reason": null,
-      "image_path": "/scratch1/test_ajisai/ajisai_TWHya_demo/intermediate/clean_iter0.image",
-      "fits_path": "/scratch1/test_ajisai/ajisai_TWHya_demo/intermediate/clean_iter0.fits"
+      "image_path": "ajisai_TWHya_demo/intermediate/clean_iter0.image",
+      "image_base": "ajisai_TWHya_demo/intermediate/clean_iter0",
+      "fits_path": "ajisai_TWHya_demo/intermediate/clean_iter0.fits",
+      "caltable": null,
+      "selfcal_ms": null
     },
     {
       "iteration": 1,
-      "label": "phase_inf",
+      "label": "phase_EB",
       "calmode": "p",
-      "solint": "inf",
-      "peak_jy_beam": 0.3414744436740875,
-      "rms_jy_beam": 0.001938508008606732,
-      "snr": 176.15322823428323,
-      "dynamic_range": 176.15322823428323,
-      "bmaj_arcsec": 0.55960655212404,
-      "bmin_arcsec": 0.41636654734608,
+      "solint": "EB",
+      "solint_s": null,
+      "peak_jy_beam": 0.33500346541404724,
+      "rms_jy_beam": 0.0022527899440610046,
+      "snr": 148.70603728377415,
+      "dynamic_range": 148.70603728377415,
+      "bmaj_arcsec": 0.55853879451768,
+      "bmin_arcsec": 0.41488677263268003,
+      "threshold_jy": 0.004756197316847135,
       "n_gaincal_solutions": 19,
       "status": "ok",
       "anomaly_reason": null,
-      "image_path": "/scratch1/test_ajisai/ajisai_TWHya_demo/intermediate/clean_sc1.image",
-      "fits_path": "/scratch1/test_ajisai/ajisai_TWHya_demo/intermediate/clean_sc1.fits"
+      "image_path": "ajisai_TWHya_demo/intermediate/clean_sc1.image",
+      "image_base": "ajisai_TWHya_demo/intermediate/clean_sc1",
+      "fits_path": "ajisai_TWHya_demo/intermediate/clean_sc1.fits",
+      "caltable": "ajisai_TWHya_demo/intermediate/sc1.pcal",
+      "selfcal_ms": "ajisai_TWHya_demo/intermediate/selfcal_1.ms"
     },
     {
       "iteration": 2,
-      "label": "phase_6IT",
+      "label": "phase_42.34s",
       "calmode": "p",
-      "solint": "36.288s",
-      "peak_jy_beam": 0.35193559527397156,
-      "rms_jy_beam": 0.0014967576134949923,
-      "snr": 235.1319893754788,
-      "dynamic_range": 235.1319893754788,
-      "bmaj_arcsec": 0.55960655212404,
-      "bmin_arcsec": 0.41636654734608,
-      "n_gaincal_solutions": 1016,
+      "solint": "42.34s",
+      "solint_s": 42.336002349853516,
+      "peak_jy_beam": 0.3453085124492645,
+      "rms_jy_beam": 0.00174642867493555,
+      "snr": 197.72265389653418,
+      "dynamic_range": 197.72265389653418,
+      "bmaj_arcsec": 0.55853879451768,
+      "bmin_arcsec": 0.41488677263268003,
+      "threshold_jy": 0.004756197316847135,
+      "n_gaincal_solutions": 878,
       "status": "ok",
       "anomaly_reason": null,
-      "image_path": "/scratch1/test_ajisai/ajisai_TWHya_demo/intermediate/clean_sc2.image",
-      "fits_path": "/scratch1/test_ajisai/ajisai_TWHya_demo/intermediate/clean_sc2.fits"
+      "image_path": "ajisai_TWHya_demo/intermediate/clean_sc2.image",
+      "image_base": "ajisai_TWHya_demo/intermediate/clean_sc2",
+      "fits_path": "ajisai_TWHya_demo/intermediate/clean_sc2.fits",
+      "caltable": "ajisai_TWHya_demo/intermediate/sc2.pcal",
+      "selfcal_ms": "ajisai_TWHya_demo/intermediate/selfcal_2.ms"
     },
     {
       "iteration": 3,
-      "label": "phase_3IT",
+      "label": "phase_187.5s",
       "calmode": "p",
-      "solint": "18.144s",
-      "peak_jy_beam": 0.3548274338245392,
-      "rms_jy_beam": 0.0014734802534803748,
-      "snr": 240.80908650552547,
-      "dynamic_range": 240.80908650552547,
-      "bmaj_arcsec": 0.55960655212404,
-      "bmin_arcsec": 0.41636654734608,
-      "n_gaincal_solutions": 1926,
+      "solint": "187.5s",
+      "solint_s": 187.48801040649414,
+      "peak_jy_beam": 0.34829241037368774,
+      "rms_jy_beam": 0.0016656203954427953,
+      "snr": 209.1067156277804,
+      "dynamic_range": 209.1067156277804,
+      "bmaj_arcsec": 0.55853879451768,
+      "bmin_arcsec": 0.41488677263268003,
+      "threshold_jy": 0.004756197316847135,
+      "n_gaincal_solutions": 207,
       "status": "ok",
       "anomaly_reason": null,
-      "image_path": "/scratch1/test_ajisai/ajisai_TWHya_demo/intermediate/clean_sc3.image",
-      "fits_path": "/scratch1/test_ajisai/ajisai_TWHya_demo/intermediate/clean_sc3.fits"
+      "image_path": "ajisai_TWHya_demo/intermediate/clean_sc3.image",
+      "image_base": "ajisai_TWHya_demo/intermediate/clean_sc3",
+      "fits_path": "ajisai_TWHya_demo/intermediate/clean_sc3.fits",
+      "caltable": "ajisai_TWHya_demo/intermediate/sc3.pcal",
+      "selfcal_ms": "ajisai_TWHya_demo/intermediate/selfcal_3.ms"
+    }
+  ],
+  "stages": [
+    {
+      "stage": 0,
+      "label": "no_selfcal",
+      "status": "ok",
+      "data_ms": "ajisai_TWHya_demo/intermediate/input_icrs.ms",
+      "stage_ms": null,
+      "image_base": "ajisai_TWHya_demo/intermediate/clean_iter0",
+      "image": "ajisai_TWHya_demo/intermediate/clean_iter0.image",
+      "nterms": 1,
+      "model_image": [
+        "ajisai_TWHya_demo/intermediate/clean_iter0.model"
+      ],
+      "threshold_jy": 0.004756197316847135,
+      "threshold_reason": "3 x sigma_th (absolute, the same for every self-cal image)",
+      "solve": null
     },
     {
-      "iteration": 4,
-      "label": "amp_inf",
-      "calmode": "a",
-      "solint": "inf",
-      "peak_jy_beam": 0.35590502619743347,
-      "rms_jy_beam": 0.0014439030783250928,
-      "snr": 246.48816914378926,
-      "dynamic_range": 246.48816914378926,
-      "bmaj_arcsec": 0.5558084249497199,
-      "bmin_arcsec": 0.41462904214872,
-      "n_gaincal_solutions": 19,
+      "stage": 1,
+      "label": "phase_EB",
       "status": "ok",
-      "anomaly_reason": null,
-      "image_path": "/scratch1/test_ajisai/ajisai_TWHya_demo/intermediate/clean_sc4.image",
-      "fits_path": "/scratch1/test_ajisai/ajisai_TWHya_demo/intermediate/clean_sc4.fits"
+      "data_ms": "ajisai_TWHya_demo/intermediate/selfcal_1.ms",
+      "stage_ms": "ajisai_TWHya_demo/intermediate/selfcal_1.ms",
+      "stage_ms_columns": "DATA + MODEL (model of this stage's image)",
+      "image_base": "ajisai_TWHya_demo/intermediate/clean_sc1",
+      "image": "ajisai_TWHya_demo/intermediate/clean_sc1.image",
+      "nterms": 1,
+      "model_image": [
+        "ajisai_TWHya_demo/intermediate/clean_sc1.model"
+      ],
+      "threshold_jy": 0.004756197316847135,
+      "threshold_reason": "3 x sigma_th (absolute, the same for every self-cal image)",
+      "solve": {
+        "table": "ajisai_TWHya_demo/intermediate/sc1.pcal",
+        "solint": "inf",
+        "solint_s": null,
+        "combine": "scan",
+        "refant": "DA42",
+        "field": "0",
+        "calmode": "p",
+        "gaintype": "G",
+        "minsnr": 3.0,
+        "minblperant": 4,
+        "solnorm": false,
+        "applycal": {
+          "interp": "linearPDperobs",
+          "applymode": "calonly",
+          "calwt": false,
+          "spwmap": [],
+          "reference_frequency": null
+        },
+        "model_image": [
+          "ajisai_TWHya_demo/intermediate/clean_iter0.model"
+        ],
+        "model_nterms": 1,
+        "model_reffreq_hz": null,
+        "solved_on": "ajisai_TWHya_demo/intermediate/input_icrs.ms",
+        "stage_ms": "ajisai_TWHya_demo/intermediate/selfcal_1.ms",
+        "n_solutions": 19,
+        "flagged_solution_fraction": [
+          {
+            "observation": 0,
+            "spw": 0,
+            "n_solutions": 19,
+            "n_flagged": 0,
+            "fraction": 0.0,
+            "n_no_data": 7
+          }
+        ],
+        "spw_mode": "spw",
+        "spw_groups": null,
+        "constants_stage": false,
+        "phase_solver": "casa",
+        "tables": [
+          {
+            "table": "ajisai_TWHya_demo/intermediate/sc1.pcal",
+            "candidate": "EB",
+            "antennas": "all",
+            "solint": "inf",
+            "solint_s": null,
+            "combine": "scan",
+            "applycal": {
+              "interp": "linearPDperobs",
+              "applymode": "calonly",
+              "calwt": false,
+              "spwmap": [],
+              "reference_frequency": null
+            },
+            "phase_apply": "linearPD"
+          }
+        ]
+      },
+      "selection": {
+        "stage": 1,
+        "measured": {
+          "s": {
+            "0": {
+              "s": 0.006798237672691409,
+              "sigma": 5.855984180053542e-05,
+              "sigma_iid": 5.1342925723137216e-05,
+              "n_chains": 8778,
+              "n_pairs": 35064,
+              "sigma_method": "chain blocks",
+              "method": "adjacent integrations, component parallel to the pair mean"
+            }
+          },
+          "r": {
+            "antennas_without_rate": 7,
+            "per_antenna": {
+              "DA42": 6.044959083505047,
+              "DA44": 2.5599299339013566,
+              "DA45": 3.0432753591662616,
+              "DA46": 3.320173840563111,
+              "DA48": 6.348141160700432,
+              "DA49": 3.7713176234380015,
+              "DA50": 5.193397424304573,
+              "DV02": 1.8179235343200593,
+              "DV05": 1.4071458542707842,
+              "DV06": 6.071649995818717,
+              "DV08": 4.471396378173289,
+              "DV10": 1.8831824968342425,
+              "DV13": 1.5565374898831583,
+              "DV15": 1.195291460157003,
+              "DV16": 1.6776825664522113,
+              "DV17": 0.9345104668215009,
+              "DV18": 3.769747782657367,
+              "DV22": 4.25736865844339,
+              "DV23": 3.9896464560425327
+            },
+            "per_spw_median": {
+              "0": 3.320173840563111
+            },
+            "solve_unit": "all spws",
+            "median": 3.320173840563111,
+            "p10": 1.364774975448028
+          },
+          "D_eff": {
+            "tau_s": [
+              6.048000335693359,
+              12.096000671386719,
+              18.144001007080078,
+              24.192001342773438,
+              30.240001678466797,
+              36.288002014160156,
+              42.336002349853516,
+              48.384002685546875,
+              57.39170005053719,
+              72.48827147148558,
+              90.53929506420097,
+              111.54876438847674,
+              138.82729992795373,
+              174.69453335302927,
+              218.91407035361112,
+              270.8555016677481,
+              334.07176817437795,
+              442.89080487685226,
+              544.4061519285349,
+              675.8076546983593,
+              827.5735907229771,
+              1043.1239342371605,
+              1333.9330552137585,
+              1586.302907723113,
+              2075.397261219419,
+              2587.33370314959,
+              3129.8891777761855,
+              4026.956960954577
+            ],
+            "C": [
+              0.999812255020833,
+              0.9963719465291732,
+              0.9961058151740979,
+              0.9913277683155806,
+              0.9936635694235827,
+              0.9924626939068263,
+              0.988472007536639,
+              0.9889139070705423,
+              0.98753388163105,
+              0.9895116484817145,
+              0.9884303935633756,
+              0.9873236346259285,
+              0.9862135604397051,
+              0.9855508584063015,
+              0.986903828399982,
+              0.9873476805997432,
+              0.9830920746930106,
+              0.9787381870729092,
+              0.9754429770910359,
+              0.974321448993546,
+              0.9705103387451376,
+              0.9759645559777423,
+              0.9809886988685391,
+              0.9766550512997169,
+              0.966260733205726,
+              0.9724606417945675,
+              0.9714684585115635,
+              0.9518089093549685
+            ],
+            "D": [
+              0.0001877626054617607,
+              0.0036346508186747037,
+              0.0039017869059857903,
+              0.00871005431545865,
+              0.006356590961015633,
+              0.007565855130435964,
+              0.011594954894192289,
+              0.011148001633328707,
+              0.012544472282996542,
+              0.010543741920161883,
+              0.011637055073995197,
+              0.012757396004515777,
+              0.013882355094284687,
+              0.014554547017439964,
+              0.013182682593965354,
+              0.012733041598159184,
+              0.01705249618888886,
+              0.02149110115184082,
+              0.024863575685416854,
+              0.026014000019945364,
+              0.029933223420914857,
+              0.024329008825047276,
+              0.019194339494812664,
+              0.023621758577038562,
+              0.03432157103795559,
+              0.02792567547091376,
+              0.02894647748370873,
+              0.049390989806294604
+            ],
+            "sigma_D": [
+              0.00459330955494622,
+              0.0035059522401800582,
+              0.0039234299987321065,
+              0.004234679327819311,
+              0.003810803029178206,
+              0.004099510310679061,
+              0.004981775650503762,
+              0.004527182664184023,
+              0.005143256528549652,
+              0.004210558736606235,
+              0.004524090773697684,
+              0.003478991898503905,
+              0.004646299393040964,
+              0.004156655306605671,
+              0.004344891007259128,
+              0.004908505033982796,
+              0.00821169152239705,
+              0.00588173655201549,
+              0.006804139960530852,
+              0.007630572249369749,
+              0.008078634869661486,
+              0.007387041585859507,
+              0.0047592576709358575,
+              0.004990661557192892,
+              0.0089178337885895,
+              0.008345546832459458,
+              0.011261540807234917,
+              0.023783362481863864
+            ],
+            "n_pairs": [
+              35064,
+              34072,
+              33087,
+              32070,
+              31635,
+              37708,
+              31292,
+              30449,
+              57433,
+              87675,
+              75932,
+              97240,
+              103951,
+              119009,
+              99619,
+              77572,
+              24724,
+              91417,
+              262226,
+              578031,
+              525698,
+              234284,
+              737410,
+              532212,
+              746136,
+              485242,
+              342419,
+              145386
+            ],
+            "estimator": "C(tau) = sum sqrt(P_t P_t+tau) Re[z(t+tau) z*(t)] / sum sqrt(P_t P_t+tau) (|z|^2 - 2s/P); D_eff = -ln C; sigma from an antenna delete-one jackknife"
+          },
+          "D_fit": {
+            "significant": true,
+            "beta": 0.29999999999999993,
+            "amplitude": 0.002879060782675885,
+            "amplitude_sigma": 0.00019114449193146632,
+            "chi2": 9.31130088397708,
+            "n_lags": 28,
+            "tau0_s": 294553296.39511925,
+            "beta_at_limit": false,
+            "reason": "power law fitted"
+          },
+          "int_time_s": {
+            "0": 6.048000335693359
+          },
+          "it_ref_s": 6.048000335693359,
+          "scan_nint_median": 49.0,
+          "n_scans": 6,
+          "g2_split": "time",
+          "combine_spw": "spw",
+          "it_step_s": 6.048000335693359,
+          "it_step": {
+            "rule": "single",
+            "step_s": 6.048000335693359,
+            "distinct_s": [
+              6.048000335693359
+            ],
+            "lcm_s": null,
+            "multiples": null,
+            "rtol": 0.01,
+            "max_factor": 4.0,
+            "warning": null
+          },
+          "T_star_closed_s": 62.363672847211085,
+          "a_linear": 0.3249404783697471
+        },
+        "candidates": [
+          {
+            "label": "EB",
+            "kind": "eb",
+            "n_int": null,
+            "divisor": true,
+            "T_s": 4268.111999511719,
+            "gaincal_solint": "inf",
+            "time_combine": "scan",
+            "index": 0,
+            "g1": {
+              "pass": true,
+              "snr_median": 132.91979528617514,
+              "snr_p10": 54.44892268036584,
+              "solution_pass_fraction": 1.0,
+              "failing_antennas": [],
+              "antenna_snr_median": {
+                "DA42": 241.089,
+                "DA44": 102.677,
+                "DA45": 121.834,
+                "DA46": 132.92,
+                "DA48": 254.141,
+                "DA49": 150.981,
+                "DA50": 207.912,
+                "DV02": 72.504,
+                "DV05": 56.121,
+                "DV06": 243.531,
+                "DV08": 179.345,
+                "DV10": 75.249,
+                "DV13": 62.079,
+                "DV15": 47.762,
+                "DV16": 67.291,
+                "DV17": 37.271,
+                "DV18": 150.918,
+                "DV22": 170.118,
+                "DV23": 144.534
+              }
+            },
+            "n_solutions": 1,
+            "V_atm": 0.011506726403992794,
+            "V_th": 6.0898790225893095e-05,
+            "V_pred": 0.011567625194218688,
+            "kappa_full": 1.0,
+            "evaluated": true,
+            "g2": {
+              "V_ref": 0.028809212575764444,
+              "C_ref": 0.9716018161925474,
+              "V_held": 0.01816150588245106,
+              "C_held": 0.982002420382789,
+              "dV_raw": -0.010647706693313382,
+              "sigma": 0.0053892712761334435,
+              "n_jackknife": 19,
+              "sigma_variants": {
+                "J0": 0.0053892712761334435,
+                "JT": 0.0012049066049016127,
+                "JMIN": 0.0012049066049016127,
+                "k_time": 10
+              },
+              "thermal_full": 4.862703730487198e-05,
+              "thermal_held": 9.73543107878909e-05,
+              "corr": 4.8727273483018915e-05,
+              "kappa_held": 1.0,
+              "improvement_corr": 0.010696433966796402,
+              "two_sided": false,
+              "correction_cand": 4.8727273483018915e-05,
+              "correction_ref": 0.0
+            }
+          }
+        ],
+        "previous": null,
+        "T_pred": "EB",
+        "rule_A": "EB",
+        "rule_B": "EB",
+        "h3": {
+          "rule": null,
+          "pick": "EB"
+        },
+        "interpolation": {
+          "computed": false,
+          "trigger": false,
+          "reason": "stage 1 (one solution per EB): no adjacent solutions"
+        },
+        "chosen": "EB",
+        "chosen_reason": "rules A and B agree",
+        "chosen_interp": "linear",
+        "spw_mode": {
+          "default": "spw",
+          "chosen": "spw",
+          "alternatives": {},
+          "rule": "an alternative replaces the default when its held-out coherence, corrected for the thermal loss of the half-data solve (C_full = C_held e^corr), exceeds the default's by more than max(2 sigma_delta, 0.001) (paired antenna delete-one jackknife); of several, the one with the largest corrected difference"
+        },
+        "chosen_combine_spw": "spw",
+        "decision": "apply",
+        "noop": false,
+        "sigma_unusable": false,
+        "reason": "stage 1 (one solution per EB): corrected held-out improvement +0.01070 >= -2 sigma (-0.01078); applied",
+        "threshold": -0.010778542552266887,
+        "sigma_variants": {
+          "J0": 0.0053892712761334435,
+          "JT": 0.0012049066049016127,
+          "JMIN": 0.0012049066049016127,
+          "k_time": 10
+        },
+        "shadow_decision_jmin": {
+          "decision": "apply",
+          "threshold": -0.0024098132098032254,
+          "reason": "stage 1 (one solution per EB): corrected held-out improvement +0.01070 >= -2 sigma (-0.00241); applied",
+          "differs": false
+        },
+        "a2prime": {
+          "pm_over_pn_held": 2.3563193071812156,
+          "pm_over_pn_full": 2.3563134371406513,
+          "x_prime": 0.02520415108545004,
+          "eps": 0.001,
+          "would_accept": null,
+          "differs_from_decision": false
+        },
+        "phase_solver": {
+          "solver": "casa",
+          "loss_table": "casa",
+          "reason": "stage 1 and the constants stage are solved by gaincal"
+        },
+        "data_read_from": "ajisai_TWHya_demo/intermediate/selfcal_1_applycal.tmp.ms",
+        "constants_stage": false,
+        "resolve_iteration": 0,
+        "gaintype": "G",
+        "per_polarisation": {
+          "snr_median_per_polarisation": 93.98848860078213,
+          "used": true
+        },
+        "stage1_rule": {
+          "rule": "per_part",
+          "applied": false,
+          "reason": "the configured rule"
+        },
+        "stage1_partial": {
+          "n_antenna_observations": 19,
+          "n_partial": 0,
+          "n_b8_type": 0,
+          "antennas": [],
+          "rule": "per_part (record only)"
+        },
+        "g1_gate_applied": {
+          "table": "ajisai_TWHya_demo/intermediate/sc1.pcal",
+          "n_rows": 26,
+          "n_flagged": 0,
+          "unmatched": 0,
+          "per_antenna": {},
+          "rule": "solutions with a predicted SNR below 5 are flagged; with applymode='calonly' those antennas keep the previous stage's correction",
+          "per_polarisation": true
+        },
+        "same_data_diagnostics": {
+          "peak_jy_beam": 0.33500346541404724,
+          "rms_jy_beam": 0.0022527899440610046,
+          "dynamic_range": 148.70603728377415,
+          "note": "measured on the data the gains were solved from: from stage 2 on used only as a veto (a fall of the dynamic range rejects the stage), never as evidence for it"
+        },
+        "dr_veto": {
+          "applies": false,
+          "dr_before": 95.34737954052216,
+          "dr_after": 148.70603728377415,
+          "veto": false,
+          "peak_change": 0.03907331660219171,
+          "rms_change": -0.33376667351145595,
+          "heldout_z": 1.9847644363656167,
+          "n_antennas": 19,
+          "reason": "stage 1 keeps its own rule (one solution per EB); the DR is not compared"
+        },
+        "g3": {
+          "per_observation": {
+            "0": {
+              "before": 0.9764892108623285,
+              "after": 0.9762840896002979,
+              "relative_change": -0.0002100599369137003,
+              "limit": 0.01,
+              "exceeds": false
+            }
+          },
+          "rule": "data/model flux ratio of the shortest 20% baselines before and after the stage; > max(3 sigma, 1%) would reject an amplitude stage and is recorded only for phase stages"
+        }
+      }
+    },
+    {
+      "stage": 2,
+      "label": "phase_42.34s",
+      "status": "ok",
+      "data_ms": "ajisai_TWHya_demo/intermediate/selfcal_2.ms",
+      "stage_ms": "ajisai_TWHya_demo/intermediate/selfcal_2.ms",
+      "stage_ms_columns": "DATA + MODEL (model of this stage's image)",
+      "image_base": "ajisai_TWHya_demo/intermediate/clean_sc2",
+      "image": "ajisai_TWHya_demo/intermediate/clean_sc2.image",
+      "nterms": 1,
+      "model_image": [
+        "ajisai_TWHya_demo/intermediate/clean_sc2.model"
+      ],
+      "threshold_jy": 0.004756197316847135,
+      "threshold_reason": "3 x sigma_th (absolute, the same for every self-cal image)",
+      "solve": {
+        "table": "ajisai_TWHya_demo/intermediate/sc2.pcal",
+        "solint": "42.1470s",
+        "solint_s": 42.336002349853516,
+        "combine": "",
+        "refant": "DA42",
+        "field": "0",
+        "calmode": "p",
+        "gaintype": "T",
+        "minsnr": 0.0,
+        "minblperant": 4,
+        "solnorm": false,
+        "applycal": {
+          "interp": "linearPDperobs",
+          "applymode": "calonly",
+          "calwt": false,
+          "spwmap": [],
+          "reference_frequency": null
+        },
+        "model_image": [
+          "ajisai_TWHya_demo/intermediate/clean_sc1.model"
+        ],
+        "model_nterms": 1,
+        "model_reffreq_hz": null,
+        "solved_on": "ajisai_TWHya_demo/intermediate/selfcal_1.ms",
+        "stage_ms": "ajisai_TWHya_demo/intermediate/selfcal_2.ms",
+        "n_solutions": 878,
+        "flagged_solution_fraction": [
+          {
+            "observation": 0,
+            "spw": 0,
+            "n_solutions": 920,
+            "n_flagged": 42,
+            "fraction": 0.04565217391304348,
+            "n_no_data": 354
+          }
+        ],
+        "spw_mode": "spw",
+        "spw_groups": null,
+        "constants_stage": false,
+        "phase_solver": "ml",
+        "gate": "valid and G1 (predicted SNR >= 5) and z_cv >= 2",
+        "snr_casa": {
+          "median": 14.008924007415771,
+          "n": 878,
+          "median_skeleton": 13.259753704071045,
+          "n_skeleton": 920,
+          "per_observation": {
+            "0": {
+              "median": 14.008924007415771,
+              "n": 878,
+              "n_ant": 19
+            }
+          },
+          "rule": "gaincal's SNR column of the skeleton (minsnr 0) over the solutions the written ML table applies (unflagged in both), finite and positive; the ML table's own SNR column is z_cv"
+        },
+        "tables": [
+          {
+            "candidate": "42.34s",
+            "antennas": "all",
+            "solint": "42.1470s",
+            "solint_s": 42.336002349853516,
+            "combine": "",
+            "snr_casa": {
+              "median": 14.008924007415771,
+              "n": 878,
+              "median_skeleton": 13.259753704071045,
+              "n_skeleton": 920,
+              "per_observation": {
+                "0": {
+                  "median": 14.008924007415771,
+                  "n": 878,
+                  "n_ant": 19
+                }
+              },
+              "rule": "gaincal's SNR column of the skeleton (minsnr 0) over the solutions the written ML table applies (unflagged in both), finite and positive; the ML table's own SNR column is z_cv"
+            },
+            "table": "ajisai_TWHya_demo/intermediate/sc2.pcal",
+            "applycal": {
+              "interp": "linearPDperobs",
+              "applymode": "calonly",
+              "calwt": false,
+              "spwmap": [],
+              "reference_frequency": null
+            },
+            "phase_apply": "linearPD"
+          }
+        ]
+      },
+      "selection": {
+        "stage": 2,
+        "measured": {
+          "s": {
+            "0": {
+              "s": 0.006801449753607638,
+              "sigma": 5.8520680642514934e-05,
+              "sigma_iid": 5.136718460313506e-05,
+              "n_chains": 8778,
+              "n_pairs": 35064,
+              "sigma_method": "chain blocks",
+              "method": "adjacent integrations, component parallel to the pair mean"
+            }
+          },
+          "r": {
+            "antennas_without_rate": 7,
+            "per_antenna": {
+              "DA42": 6.043733826352253,
+              "DA44": 2.617873502220867,
+              "DA45": 3.119560150186088,
+              "DA46": 3.372484144606625,
+              "DA48": 6.316190332740203,
+              "DA49": 3.7888888965194063,
+              "DA50": 5.352531249160965,
+              "DV02": 1.877560760615358,
+              "DV05": 1.3548812713365541,
+              "DV06": 6.0805424474026974,
+              "DV08": 4.531226897027528,
+              "DV10": 1.9323983624289827,
+              "DV13": 1.6039114807473442,
+              "DV15": 1.1928109336337083,
+              "DV16": 1.7497023039545188,
+              "DV17": 0.9524992698931026,
+              "DV18": 3.898969702930741,
+              "DV22": 4.343540309334801,
+              "DV23": 4.08967463478384
+            },
+            "per_spw_median": {
+              "0": 3.372484144606625
+            },
+            "solve_unit": "all spws",
+            "median": 3.372484144606625,
+            "p10": 1.322467203795985
+          },
+          "D_eff": {
+            "tau_s": [
+              6.048000335693359,
+              12.096000671386719,
+              18.144001007080078,
+              24.192001342773438,
+              30.240001678466797,
+              36.288002014160156,
+              42.336002349853516,
+              48.384002685546875,
+              57.39188585357766,
+              72.48809653729295,
+              90.53933010509222,
+              111.54833467120343,
+              138.82803270589983,
+              174.6948473668155,
+              218.9150174700387,
+              270.8561742588045,
+              334.0724503312953,
+              442.89058174841904,
+              544.4075967120482,
+              675.8083954271358,
+              827.5759146943026,
+              1043.0992873016826,
+              1333.9431801077048,
+              1586.2919838175483,
+              2075.397673253473,
+              2587.235890846955,
+              3129.5844746747707,
+              4027.052695373377
+            ],
+            "C": [
+              0.9999280488646566,
+              0.9964609718013474,
+              0.9964798211681486,
+              0.9915786397488257,
+              0.9936727018154927,
+              0.9925734346156688,
+              0.988616675566941,
+              0.9890865889538943,
+              0.9876955352266947,
+              0.9895984210834443,
+              0.9885994710182767,
+              0.9875083435944251,
+              0.9863050245455774,
+              0.9856073400556202,
+              0.9870467060450314,
+              0.9872342933920668,
+              0.9833779525743852,
+              0.9790334587606129,
+              0.9757607203746482,
+              0.9746227994117844,
+              0.9708053969105049,
+              0.9765509712193489,
+              0.9824033322020566,
+              0.9779770933855193,
+              0.9684501943077017,
+              0.9761885653014336,
+              0.9759403814080402,
+              0.9631806997565636
+            ],
+            "D": [
+              7.195372395052585e-05,
+              0.0035453053733896576,
+              0.003526389240137486,
+              0.008457020250347624,
+              0.00634740037556489,
+              0.007454279620684561,
+              0.011448610390987612,
+              0.010973399165697544,
+              0.012380791452176639,
+              0.010456053414989949,
+              0.011466013191075423,
+              0.012570333033010108,
+              0.01378961669715715,
+              0.014497238933920095,
+              0.013037919447365962,
+              0.012847888395399819,
+              0.01676174384644328,
+              0.02118946056922136,
+              0.02453788617710594,
+              0.02570475523689263,
+              0.029629245904820908,
+              0.023728332158387933,
+              0.017753329695523977,
+              0.022269031117813642,
+              0.03205822305608384,
+              0.0240995090770688,
+              0.024353779057695774,
+              0.037514242256488806
+            ],
+            "sigma_D": [
+              0.004605257893344155,
+              0.003527689382109365,
+              0.004006324991560086,
+              0.004190210202755266,
+              0.0038156596067099604,
+              0.0041049454939054795,
+              0.00495682939249959,
+              0.0045461788288061475,
+              0.0051657730245775225,
+              0.004242643791827209,
+              0.004520389593951238,
+              0.0034854472221314526,
+              0.004660308772535376,
+              0.00420609582751366,
+              0.004391614941076503,
+              0.004955699967858879,
+              0.008312093848465301,
+              0.005808420690194401,
+              0.00669436942297237,
+              0.007594762843511466,
+              0.008204289505519035,
+              0.007375463357351667,
+              0.004590532739707554,
+              0.004999917859631246,
+              0.008408002664823081,
+              0.006691924156217407,
+              0.008514458683065692,
+              0.01918738968249974
+            ],
+            "n_pairs": [
+              35064,
+              34072,
+              33087,
+              32070,
+              31635,
+              37708,
+              31292,
+              30449,
+              57433,
+              87675,
+              75932,
+              97240,
+              103951,
+              119009,
+              99619,
+              77572,
+              24724,
+              91417,
+              262226,
+              578031,
+              525698,
+              234284,
+              737410,
+              532212,
+              746136,
+              485242,
+              342419,
+              145386
+            ],
+            "estimator": "C(tau) = sum sqrt(P_t P_t+tau) Re[z(t+tau) z*(t)] / sum sqrt(P_t P_t+tau) (|z|^2 - 2s/P); D_eff = -ln C; sigma from an antenna delete-one jackknife"
+          },
+          "D_fit": {
+            "significant": true,
+            "beta": 0.2799999999999999,
+            "amplitude": 0.0030916970091315727,
+            "amplitude_sigma": 0.00020843716005116423,
+            "chi2": 10.465488966326667,
+            "n_lags": 28,
+            "tau0_s": 919564946.4738762,
+            "beta_at_limit": false,
+            "reason": "power law fitted"
+          },
+          "int_time_s": {
+            "0": 6.048000335693359
+          },
+          "it_ref_s": 6.048000335693359,
+          "scan_nint_median": 49.0,
+          "n_scans": 6,
+          "g2_split": "time",
+          "combine_spw": "spw",
+          "it_step_s": 6.048000335693359,
+          "it_step": {
+            "rule": "single",
+            "step_s": 6.048000335693359,
+            "distinct_s": [
+              6.048000335693359
+            ],
+            "lcm_s": null,
+            "multiples": null,
+            "rtol": 0.01,
+            "max_factor": 4.0,
+            "warning": null
+          },
+          "T_star_closed_s": 63.438992892376845,
+          "a_linear": 0.33391652524657106
+        },
+        "candidates": [
+          {
+            "label": "6.048s",
+            "kind": "int",
+            "n_int": 1,
+            "divisor": true,
+            "T_s": 6.048000335693359,
+            "gaincal_solint": "int",
+            "time_combine": "",
+            "index": 0,
+            "g1": {
+              "pass": true,
+              "snr_median": 8.376416545111708,
+              "snr_p10": 2.953718768031656,
+              "solution_pass_fraction": 0.6288598574821853,
+              "failing_antennas": [
+                "DV02",
+                "DV05",
+                "DV10",
+                "DV13",
+                "DV15",
+                "DV16",
+                "DV17"
+              ],
+              "antenna_snr_median": {
+                "DA42": 14.979,
+                "DA44": 6.373,
+                "DA45": 7.681,
+                "DA46": 8.451,
+                "DA48": 15.843,
+                "DA49": 9.345,
+                "DA50": 13.19,
+                "DV02": 4.632,
+                "DV05": 3.347,
+                "DV06": 15.185,
+                "DV08": 11.399,
+                "DV10": 4.766,
+                "DV13": 3.904,
+                "DV15": 2.911,
+                "DV16": 4.365,
+                "DV17": 2.348,
+                "DV18": 9.533,
+                "DV22": 10.722,
+                "DV23": 10.202
+              }
+            },
+            "n_solutions": 270,
+            "V_atm": 0.0,
+            "V_th": 0.014788915148687966,
+            "V_pred": 0.014788915148687966,
+            "kappa_full": 0.992481203007519,
+            "evaluated": false
+          },
+          {
+            "label": "12.1s",
+            "kind": "int",
+            "n_int": 2,
+            "divisor": false,
+            "T_s": 12.096000671386719,
+            "gaincal_solint": "12.0355s",
+            "time_combine": "",
+            "index": 1,
+            "g1": {
+              "pass": true,
+              "snr_median": 10.101487286668043,
+              "snr_p10": 3.9294657395939665,
+              "solution_pass_fraction": 0.7860560492139439,
+              "failing_antennas": [
+                "DV05",
+                "DV15",
+                "DV17"
+              ],
+              "antenna_snr_median": {
+                "DA42": 20.997,
+                "DA44": 8.932,
+                "DA45": 10.654,
+                "DA46": 11.795,
+                "DA48": 21.33,
+                "DA49": 12.779,
+                "DA50": 18.258,
+                "DV02": 6.492,
+                "DV05": 4.602,
+                "DV06": 20.677,
+                "DV08": 15.331,
+                "DV10": 6.563,
+                "DV13": 5.489,
+                "DV15": 4.094,
+                "DV16": 5.898,
+                "DV17": 3.256,
+                "DV18": 13.382,
+                "DV22": 14.679,
+                "DV23": 13.669
+              }
+            },
+            "n_solutions": 156,
+            "V_atm": 0.0012059167740786252,
+            "V_th": 0.006444012430649775,
+            "V_pred": 0.0076499292047284015,
+            "kappa_full": 0.6893276501589897,
+            "evaluated": false
+          },
+          {
+            "label": "18.14s",
+            "kind": "int",
+            "n_int": 3,
+            "divisor": false,
+            "T_s": 18.144001007080078,
+            "gaincal_solint": "18.0551s",
+            "time_combine": "",
+            "index": 2,
+            "g1": {
+              "pass": true,
+              "snr_median": 13.132217032085194,
+              "snr_p10": 4.888734376881988,
+              "solution_pass_fraction": 0.8921011874032009,
+              "failing_antennas": [
+                "DV15",
+                "DV17"
+              ],
+              "antenna_snr_median": {
+                "DA42": 23.819,
+                "DA44": 10.889,
+                "DA45": 12.963,
+                "DA46": 13.352,
+                "DA48": 24.84,
+                "DA49": 14.878,
+                "DA50": 21.406,
+                "DV02": 7.779,
+                "DV05": 5.39,
+                "DV06": 24.466,
+                "DV08": 17.648,
+                "DV10": 7.978,
+                "DV13": 6.716,
+                "DV15": 4.96,
+                "DV16": 6.836,
+                "DV17": 3.953,
+                "DV18": 16.216,
+                "DV22": 17.273,
+                "DV23": 16.671
+              }
+            },
+            "n_solutions": 103,
+            "V_atm": 0.0018161082685748647,
+            "V_th": 0.003825174048912184,
+            "V_pred": 0.005641282317487049,
+            "kappa_full": 0.6815695285838854,
+            "evaluated": true,
+            "g2": {
+              "V_ref": 0.028133589191645728,
+              "C_ref": 0.9722584749016303,
+              "V_held": 0.021811285973661065,
+              "C_held": 0.9784248601248159,
+              "dV_raw": -0.006322303217984663,
+              "sigma": 0.0022538683689264237,
+              "n_jackknife": 19,
+              "sigma_variants": {
+                "J0": 0.0022538683689264237,
+                "JT": 0.0011421381489131075,
+                "JMIN": 0.0011421381489131075,
+                "k_time": 10
+              },
+              "thermal_full": 0.0025785378120638837,
+              "thermal_held": 0.004921465230602957,
+              "corr": 0.002342927418539073,
+              "kappa_held": 0.6574755602622189,
+              "improvement_corr": 0.008616503363040717,
+              "two_sided": true,
+              "correction_cand": 0.002342927418539073,
+              "correction_ref": 4.8727273483018915e-05
+            }
+          },
+          {
+            "label": "30.24s",
+            "kind": "int",
+            "n_int": 5,
+            "divisor": false,
+            "T_s": 30.240001678466797,
+            "gaincal_solint": "30.0888s",
+            "time_combine": "",
+            "index": 3,
+            "g1": {
+              "pass": true,
+              "snr_median": 16.380533444569913,
+              "snr_p10": 5.899229350349982,
+              "solution_pass_fraction": 0.9484873262469338,
+              "failing_antennas": [
+                "DV17"
+              ],
+              "antenna_snr_median": {
+                "DA42": 30.146,
+                "DA44": 12.974,
+                "DA45": 15.379,
+                "DA46": 16.949,
+                "DA48": 31.858,
+                "DA49": 19.127,
+                "DA50": 26.818,
+                "DV02": 9.293,
+                "DV05": 6.715,
+                "DV06": 30.856,
+                "DV08": 22.832,
+                "DV10": 9.598,
+                "DV13": 7.896,
+                "DV15": 5.844,
+                "DV16": 8.83,
+                "DV17": 4.711,
+                "DV18": 19.375,
+                "DV22": 21.864,
+                "DV23": 20.651
+              }
+            },
+            "n_solutions": 65,
+            "V_atm": 0.002297988337655179,
+            "V_th": 0.0025469138455875805,
+            "V_pred": 0.004844902183242759,
+            "kappa_full": 0.7021074832420755,
+            "evaluated": true,
+            "g2": {
+              "V_ref": 0.028133589191645728,
+              "C_ref": 0.9722584749016303,
+              "V_held": 0.021379512536342092,
+              "C_held": 0.9788474092060003,
+              "dV_raw": -0.0067540766553036355,
+              "sigma": 0.0021509337001219203,
+              "n_jackknife": 19,
+              "sigma_variants": {
+                "J0": 0.0021509337001219203,
+                "JT": 0.0012536502372256573,
+                "JMIN": 0.0012536502372256573,
+                "k_time": 10
+              },
+              "thermal_full": 0.0018747838824414436,
+              "thermal_held": 0.004265364163265656,
+              "corr": 0.0023905802808242126,
+              "kappa_held": 0.7010500735303324,
+              "improvement_corr": 0.009095929662644829,
+              "two_sided": true,
+              "correction_cand": 0.0023905802808242126,
+              "correction_ref": 4.8727273483018915e-05
+            }
+          },
+          {
+            "label": "42.34s",
+            "kind": "int",
+            "n_int": 7,
+            "divisor": true,
+            "T_s": 42.336002349853516,
+            "gaincal_solint": "42.1470s",
+            "time_combine": "",
+            "index": 4,
+            "g1": {
+              "pass": true,
+              "snr_median": 17.38908052470188,
+              "snr_p10": 6.392746002618441,
+              "solution_pass_fraction": 0.9543478260869566,
+              "failing_antennas": [],
+              "antenna_snr_median": {
+                "DA42": 36.408,
+                "DA44": 15.563,
+                "DA45": 18.68,
+                "DA46": 20.576,
+                "DA48": 37.783,
+                "DA49": 22.625,
+                "DA50": 31.993,
+                "DV02": 11.325,
+                "DV05": 8.12,
+                "DV06": 36.46,
+                "DV08": 27.08,
+                "DV10": 11.503,
+                "DV13": 9.526,
+                "DV15": 7.121,
+                "DV16": 10.498,
+                "DV17": 5.648,
+                "DV18": 23.264,
+                "DV22": 25.77,
+                "DV23": 24.684
+              }
+            },
+            "n_solutions": 49,
+            "V_atm": 0.002703021161542738,
+            "V_th": 0.0021687243156588566,
+            "V_pred": 0.0048717454772015945,
+            "kappa_full": 0.6917738268628773,
+            "evaluated": true,
+            "g2": {
+              "V_ref": 0.028133589191645728,
+              "C_ref": 0.9722584749016303,
+              "V_held": 0.020639450190073967,
+              "C_held": 0.9795720854360164,
+              "dV_raw": -0.0074941390015717604,
+              "sigma": 0.002023161669080812,
+              "n_jackknife": 19,
+              "sigma_variants": {
+                "J0": 0.002023161669080812,
+                "JT": 0.0011606131644733566,
+                "JMIN": 0.0011606131644733566,
+                "k_time": 10
+              },
+              "thermal_full": 0.0014546199949917141,
+              "thermal_held": 0.0029759620816541144,
+              "corr": 0.0015213420866624003,
+              "kappa_held": 0.7009798098241242,
+              "improvement_corr": 0.00896675381475114,
+              "two_sided": true,
+              "correction_cand": 0.0015213420866624003,
+              "correction_ref": 4.8727273483018915e-05
+            }
+          },
+          {
+            "label": "72.58s",
+            "kind": "int",
+            "n_int": 12,
+            "divisor": false,
+            "T_s": 72.57600402832031,
+            "gaincal_solint": "72.2736s",
+            "time_combine": "",
+            "index": 5,
+            "g1": {
+              "pass": true,
+              "snr_median": 25.666882604483988,
+              "snr_p10": 9.530881927206922,
+              "solution_pass_fraction": 1.0,
+              "failing_antennas": [],
+              "antenna_snr_median": {
+                "DA42": 47.378,
+                "DA44": 20.784,
+                "DA45": 24.301,
+                "DA46": 26.749,
+                "DA48": 50.005,
+                "DA49": 29.528,
+                "DA50": 41.784,
+                "DV02": 14.654,
+                "DV05": 10.439,
+                "DV06": 48.078,
+                "DV08": 35.784,
+                "DV10": 15.117,
+                "DV13": 12.638,
+                "DV15": 9.217,
+                "DV16": 13.69,
+                "DV17": 7.447,
+                "DV18": 30.1,
+                "DV22": 33.361,
+                "DV23": 32.03
+              }
+            },
+            "n_solutions": 27,
+            "V_atm": 0.003265828995017702,
+            "V_th": 0.0010743238706221682,
+            "V_pred": 0.0043401528656398704,
+            "kappa_full": 0.7264745417161409,
+            "evaluated": true,
+            "g2": {
+              "V_ref": 0.028133589191645728,
+              "C_ref": 0.9722584749016303,
+              "V_held": 0.020249471408958594,
+              "C_held": 0.9799541722619443,
+              "dV_raw": -0.007884117782687133,
+              "sigma": 0.0020421578362015557,
+              "n_jackknife": 19,
+              "sigma_variants": {
+                "J0": 0.0020421578362015557,
+                "JT": 0.0011409770230359508,
+                "JMIN": 0.0011409770230359508,
+                "k_time": 10
+              },
+              "thermal_full": 0.0008640346064091869,
+              "thermal_held": 0.0019322946328604307,
+              "corr": 0.0010682600264512437,
+              "kappa_held": 0.7268003163039234,
+              "improvement_corr": 0.008903650535655358,
+              "two_sided": true,
+              "correction_cand": 0.0010682600264512437,
+              "correction_ref": 4.8727273483018915e-05
+            }
+          },
+          {
+            "label": "114.9s",
+            "kind": "int",
+            "n_int": 19,
+            "divisor": false,
+            "T_s": 114.91200637817383,
+            "gaincal_solint": "114.4080s",
+            "time_combine": "",
+            "index": 6,
+            "g1": {
+              "pass": true,
+              "snr_median": 31.24239310228507,
+              "snr_p10": 11.799664770337088,
+              "solution_pass_fraction": 0.990625,
+              "failing_antennas": [],
+              "antenna_snr_median": {
+                "DA42": 59.948,
+                "DA44": 26.002,
+                "DA45": 31.102,
+                "DA46": 34.206,
+                "DA48": 63.622,
+                "DA49": 37.573,
+                "DA50": 53.211,
+                "DV02": 18.642,
+                "DV05": 13.554,
+                "DV06": 60.822,
+                "DV08": 45.626,
+                "DV10": 19.217,
+                "DV13": 15.994,
+                "DV15": 11.812,
+                "DV16": 17.389,
+                "DV17": 9.455,
+                "DV18": 39.03,
+                "DV22": 43.233,
+                "DV23": 40.91
+              }
+            },
+            "n_solutions": 17,
+            "V_atm": 0.003841924073094459,
+            "V_th": 0.0007366959921623601,
+            "V_pred": 0.0045786200652568184,
+            "kappa_full": 0.752809806054617,
+            "evaluated": true,
+            "g2": {
+              "V_ref": 0.028133589191645728,
+              "C_ref": 0.9722584749016303,
+              "V_held": 0.020637055209188893,
+              "C_held": 0.9795744314952459,
+              "dV_raw": -0.007496533982456834,
+              "sigma": 0.0020200074437758436,
+              "n_jackknife": 19,
+              "sigma_variants": {
+                "J0": 0.0020200074437758436,
+                "JT": 0.0011924322230288005,
+                "JMIN": 0.0011924322230288005,
+                "k_time": 10
+              },
+              "thermal_full": 0.0005730938919468555,
+              "thermal_held": 0.001249769544779051,
+              "corr": 0.0006766756528321956,
+              "kappa_held": 0.7532553803303408,
+              "improvement_corr": 0.008124482361806011,
+              "two_sided": true,
+              "correction_cand": 0.0006766756528321956,
+              "correction_ref": 4.8727273483018915e-05
+            }
+          },
+          {
+            "label": "187.5s",
+            "kind": "int",
+            "n_int": 31,
+            "divisor": false,
+            "T_s": 187.48801040649414,
+            "gaincal_solint": "186.7320s",
+            "time_combine": "",
+            "index": 7,
+            "g1": {
+              "pass": true,
+              "snr_median": 39.92004875807771,
+              "snr_p10": 14.92184148303676,
+              "solution_pass_fraction": 1.0,
+              "failing_antennas": [],
+              "antenna_snr_median": {
+                "DA42": 71.834,
+                "DA44": 32.713,
+                "DA45": 36.885,
+                "DA46": 40.368,
+                "DA48": 76.694,
+                "DA49": 46.952,
+                "DA50": 65.465,
+                "DV02": 23.038,
+                "DV05": 16.198,
+                "DV06": 74.252,
+                "DV08": 56.307,
+                "DV10": 23.545,
+                "DV13": 19.75,
+                "DV15": 14.151,
+                "DV16": 21.437,
+                "DV17": 11.475,
+                "DV18": 46.55,
+                "DV22": 51.343,
+                "DV23": 49.949
+              }
+            },
+            "n_solutions": 11,
+            "V_atm": 0.004368945607665693,
+            "V_th": 0.00047665992243480117,
+            "V_pred": 0.004845605530100494,
+            "kappa_full": 0.7879736407283494,
+            "evaluated": false
+          },
+          {
+            "label": "scan",
+            "kind": "scan",
+            "n_int": 49,
+            "divisor": true,
+            "T_s": 296.3520164489746,
+            "gaincal_solint": "inf",
+            "time_combine": "",
+            "index": 8,
+            "g1": {
+              "pass": true,
+              "snr_median": 53.063434754274525,
+              "snr_p10": 19.580787989696248,
+              "solution_pass_fraction": 1.0,
+              "failing_antennas": [],
+              "antenna_snr_median": {
+                "DA42": 104.281,
+                "DA44": 44.787,
+                "DA45": 54.031,
+                "DA46": 59.5,
+                "DA48": 109.559,
+                "DA49": 64.843,
+                "DA50": 91.976,
+                "DV02": 32.519,
+                "DV05": 23.362,
+                "DV06": 105.53,
+                "DV08": 78.817,
+                "DV10": 33.154,
+                "DV13": 27.476,
+                "DV15": 20.33,
+                "DV16": 30.521,
+                "DV17": 16.382,
+                "DV18": 66.824,
+                "DV22": 75.51,
+                "DV23": 70.635
+              }
+            },
+            "n_solutions": 6,
+            "V_atm": 0.005355371950716646,
+            "V_th": 0.0002776162194513883,
+            "V_pred": 0.005632988170168034,
+            "kappa_full": 0.8315329037149009,
+            "evaluated": false
+          },
+          {
+            "label": "EB",
+            "kind": "eb",
+            "n_int": null,
+            "divisor": true,
+            "T_s": 4268.111999511719,
+            "gaincal_solint": "inf",
+            "time_combine": "scan",
+            "index": 9,
+            "g1": {
+              "pass": true,
+              "snr_median": 135.01398530112994,
+              "snr_p10": 52.76153994356592,
+              "solution_pass_fraction": 1.0,
+              "failing_antennas": [],
+              "antenna_snr_median": {
+                "DA42": 241.04,
+                "DA44": 105.001,
+                "DA45": 124.888,
+                "DA46": 135.014,
+                "DA48": 252.862,
+                "DA49": 151.684,
+                "DA50": 214.283,
+                "DV02": 74.882,
+                "DV05": 54.036,
+                "DV06": 243.887,
+                "DV08": 181.745,
+                "DV10": 77.216,
+                "DV13": 63.968,
+                "DV15": 47.663,
+                "DV16": 70.18,
+                "DV17": 37.988,
+                "DV18": 156.091,
+                "DV22": 173.561,
+                "DV23": 148.158
+              }
+            },
+            "n_solutions": 1,
+            "V_atm": 0.010721754668084942,
+            "V_th": 5.4652083557532534e-05,
+            "V_pred": 0.010776406751642473,
+            "kappa_full": 1.0,
+            "evaluated": true,
+            "g2": {
+              "V_ref": 0.028133589191645728,
+              "C_ref": 0.9722584749016303,
+              "V_held": 0.026400333303124374,
+              "C_held": 0.9739451088903193,
+              "dV_raw": -0.0017332558885213532,
+              "sigma": 0.0012060010125453976,
+              "n_jackknife": 19,
+              "sigma_variants": {
+                "J0": 0.0012060010125453976,
+                "JT": 0.0006347591610387846,
+                "JMIN": 0.0006347591610387846,
+                "k_time": 10
+              },
+              "thermal_full": 4.3982655427823926e-05,
+              "thermal_held": 8.805525785392377e-05,
+              "corr": 4.4072602426099844e-05,
+              "kappa_held": 1.0,
+              "improvement_corr": 0.0017286012174644342,
+              "two_sided": true,
+              "correction_cand": 4.4072602426099844e-05,
+              "correction_ref": 4.8727273483018915e-05
+            }
+          }
+        ],
+        "previous": {
+          "stage": 1,
+          "label": "EB",
+          "T_s": 4268.111999511719,
+          "correction": 4.8727273483018915e-05
+        },
+        "T_pred": "72.58s",
+        "rule_A": "42.34s",
+        "rule_B": "42.34s",
+        "h3": {
+          "rule": "walk_ab",
+          "pick": "42.34s",
+          "why": "rules A and B disagree; the longer interval is taken",
+          "rule_A": "30.24s",
+          "rule_B": "42.34s",
+          "window_start": [
+            "42.34s",
+            "72.58s",
+            "114.9s",
+            "EB"
+          ],
+          "window": [
+            "18.14s",
+            "30.24s",
+            "42.34s",
+            "72.58s",
+            "114.9s",
+            "EB"
+          ],
+          "path": [
+            [
+              "down",
+              "30.24s"
+            ],
+            [
+              "down",
+              "18.14s"
+            ]
+          ],
+          "stop_reason": "up: rule A is not at the up edge; down: the added candidate is below the current maximum",
+          "extra_g2_evaluations": 2,
+          "rules_ab_choice": {
+            "chosen": "42.34s",
+            "reason": "rules A and B agree"
+          },
+          "spec": "window walk (walk_ab)"
+        },
+        "interpolation": {
+          "computed": true,
+          "candidate": "72.58s",
+          "T_s": 72.57600402832031,
+          "threshold_two_D": 1.0,
+          "trigger": false,
+          "two_D_model": 0.02052338424612517,
+          "n_pairs": 21,
+          "lag_s": 71.2012051232906,
+          "rms_adjacent_rad": 0.12427013746418604,
+          "rms_adjacent_corr_rad": 0.10496789061894546,
+          "two_D_eff_raw": 0.015443067065367695,
+          "two_D_noise": 0.004424809004376797,
+          "two_D_eff": 0.0110182580609909,
+          "estimator": "P-weighted mean square of the wrapped change of the baseline solution phase between adjacent solutions (2 x the antenna mean square); noise = eps^2 of both antennas in both solutions, eps^2 = (N-1)/N / SNR^2 from the predicted solution SNR",
+          "reason": "2 D_eff(T_hat = 72.58s) = 0.011 rad^2 (noise removed) <= 1 rad^2: linear interpolation kept"
+        },
+        "chosen": "42.34s",
+        "chosen_reason": "walk_ab: rules A and B disagree; the longer interval is taken",
+        "chosen_interp": "linear",
+        "spw_mode": {
+          "default": "spw",
+          "chosen": "spw",
+          "alternatives": {},
+          "rule": "an alternative replaces the default when its held-out coherence, corrected for the thermal loss of the half-data solve (C_full = C_held e^corr), exceeds the default's by more than max(2 sigma_delta, 0.001) (paired antenna delete-one jackknife); of several, the one with the largest corrected difference"
+        },
+        "chosen_combine_spw": "spw",
+        "decision": "apply",
+        "noop": false,
+        "sigma_unusable": false,
+        "reason": "corrected held-out improvement +0.00897 > 1 sigma = 0.00202; accepted",
+        "threshold": 0.002023161669080812,
+        "sigma_variants": {
+          "J0": 0.002023161669080812,
+          "JT": 0.0011606131644733566,
+          "JMIN": 0.0011606131644733566,
+          "k_time": 10
+        },
+        "shadow_decision_jmin": {
+          "decision": "apply",
+          "threshold": 0.0011606131644733566,
+          "reason": "corrected held-out improvement +0.00897 > 1 sigma = 0.00116; accepted",
+          "differs": false
+        },
+        "a2prime": {
+          "pm_over_pn_held": 2.41216386397031,
+          "pm_over_pn_full": 2.4121575395117305,
+          "x_prime": 0.021629222819197536,
+          "eps": 0.001,
+          "would_accept": true,
+          "differs_from_decision": false
+        },
+        "phase_solver": {
+          "solver": "ml",
+          "loss_table": "ml",
+          "reason": "AJISAI ML solve, gate G1 and z_cv >= 2, written into a gaincal table"
+        },
+        "data_read_from": "ajisai_TWHya_demo/intermediate/selfcal_1.ms",
+        "constants_stage": false,
+        "resolve_iteration": 0,
+        "gaintype": "T",
+        "per_polarisation": null,
+        "ml_table": {
+          "n_present": 920,
+          "n_valid": 920,
+          "n_fail_g1": 42,
+          "n_fail_zcv_only": 0,
+          "n_good": 878,
+          "zcv_median": 16.980566866803077,
+          "flagged_fraction_per_antenna": {
+            "DA42": 0.0,
+            "DA44": 0.0204,
+            "DA45": 0.0,
+            "DA46": 0.0,
+            "DA48": 0.0,
+            "DA49": 0.0,
+            "DA50": 0.0,
+            "DV02": 0.1224,
+            "DV05": 0.1224,
+            "DV06": 0.0,
+            "DV08": 0.0,
+            "DV10": 0.1224,
+            "DV13": 0.1042,
+            "DV15": 0.1224,
+            "DV16": 0.1224,
+            "DV17": 0.1224,
+            "DV18": 0.0,
+            "DV22": 0.0,
+            "DV23": 0.0
+          },
+          "flagged_fraction": 0.04565217391304344,
+          "candidate": "42.34s",
+          "spw_mode": "spw",
+          "n_units": 49,
+          "n_iter": 200,
+          "gate": "valid and G1 (predicted SNR >= 5) and z_cv >= 2",
+          "snr_column": "z_cv (band-half cross-fitted in-phase SNR)",
+          "write_check": {
+            "n_rows": 1274,
+            "n_solution_rows": 920,
+            "unmatched_rows": 0,
+            "units_without_row": 0,
+            "solutions_without_row": 0,
+            "roundtrip_max_rad": 3.555942384991795e-08,
+            "flags_identical": true,
+            "placeholders_flagged": true,
+            "rows_outside_unit_coverage": 0,
+            "max_outside_coverage_s": 0.0,
+            "multi_scan_units_recorded_only": 0,
+            "refant_invalid_units": 0,
+            "rule": "phases read back within 1e-6 rad, flags identical to the gate, every row matched to a unit and every valid solution written in a row, each row's TIME inside its unit's coverage [first - it/2, last + it/2])",
+            "pass": true,
+            "table": "ajisai_TWHya_demo/intermediate/sc2.pcal",
+            "candidate": "42.34s",
+            "spw_mode": "spw",
+            "n_unflagged_rows": 878,
+            "keep_antennas": null,
+            "snr_casa": {
+              "median": 14.008924007415771,
+              "n": 878,
+              "median_skeleton": 13.259753704071045,
+              "n_skeleton": 920,
+              "per_observation": {
+                "0": {
+                  "median": 14.008924007415771,
+                  "n": 878,
+                  "n_ant": 19
+                }
+              },
+              "rule": "gaincal's SNR column of the skeleton (minsnr 0) over the solutions the written ML table applies (unflagged in both), finite and positive; the ML table's own SNR column is z_cv"
+            }
+          }
+        },
+        "per_antenna": {
+          "applicable": false,
+          "accepted": false,
+          "reason": "the stage solves per spw (B6 is defined for the combined-spw solve)"
+        },
+        "g1_gate_applied": {
+          "table": "ajisai_TWHya_demo/intermediate/sc2.pcal",
+          "n_rows": 1274,
+          "n_flagged": 396,
+          "unmatched": 0,
+          "per_antenna": {
+            "DA44": 0.0204,
+            "DV02": 0.1224,
+            "DV05": 0.1224,
+            "DV10": 0.1224,
+            "DV13": 0.1042,
+            "DV15": 0.1224,
+            "DV16": 0.1224,
+            "DV17": 0.1224
+          },
+          "per_antenna_is": "flagged fraction of the antenna's valid solutions (ML gate)",
+          "per_polarisation": false,
+          "rule": "ML table: a solution is kept iff G1 (predicted SNR >= 5) and z_cv >= 2; with applymode='calonly' the other antennas and solutions keep the previous stage's correction"
+        },
+        "same_data_diagnostics": {
+          "peak_jy_beam": 0.3453085124492645,
+          "rms_jy_beam": 0.00174642867493555,
+          "dynamic_range": 197.72265389653418,
+          "note": "measured on the data the gains were solved from: from stage 2 on used only as a veto (a fall of the dynamic range rejects the stage), never as evidence for it"
+        },
+        "dr_veto": {
+          "applies": true,
+          "dr_before": 148.70603728377415,
+          "dr_after": 197.72265389653418,
+          "veto": false,
+          "peak_change": 0.03076101622555094,
+          "rms_change": -0.22477074281175968,
+          "heldout_z": 4.432050068853385,
+          "n_antennas": 19,
+          "change": 0.3296208917141821,
+          "reason": "the image's dynamic range did not fall (148.71 -> 197.72)"
+        },
+        "g3": {
+          "per_observation": {
+            "0": {
+              "before": 0.9762840896002979,
+              "after": 0.9761185555426689,
+              "relative_change": -0.00016955521388938282,
+              "limit": 0.01,
+              "exceeds": false
+            }
+          },
+          "rule": "data/model flux ratio of the shortest 20% baselines before and after the stage; > max(3 sigma, 1%) would reject an amplitude stage and is recorded only for phase stages"
+        }
+      }
+    },
+    {
+      "stage": 3,
+      "label": "phase_187.5s",
+      "status": "ok",
+      "data_ms": "ajisai_TWHya_demo/intermediate/selfcal_3.ms",
+      "stage_ms": "ajisai_TWHya_demo/intermediate/selfcal_3.ms",
+      "stage_ms_columns": "DATA + MODEL (model of this stage's image)",
+      "image_base": "ajisai_TWHya_demo/intermediate/clean_sc3",
+      "image": "ajisai_TWHya_demo/intermediate/clean_sc3.image",
+      "nterms": 1,
+      "model_image": [
+        "ajisai_TWHya_demo/intermediate/clean_sc3.model"
+      ],
+      "threshold_jy": 0.004756197316847135,
+      "threshold_reason": "3 x sigma_th (absolute, the same for every self-cal image)",
+      "solve": {
+        "table": "ajisai_TWHya_demo/intermediate/sc3.pcal",
+        "solint": "186.7320s",
+        "solint_s": 187.48801040649414,
+        "combine": "",
+        "refant": "DA42",
+        "field": "0",
+        "calmode": "p",
+        "gaintype": "T",
+        "minsnr": 0.0,
+        "minblperant": 4,
+        "solnorm": false,
+        "applycal": {
+          "interp": "linearPDperobs",
+          "applymode": "calonly",
+          "calwt": false,
+          "spwmap": [],
+          "reference_frequency": null
+        },
+        "model_image": [
+          "ajisai_TWHya_demo/intermediate/clean_sc2.model"
+        ],
+        "model_nterms": 1,
+        "model_reffreq_hz": null,
+        "solved_on": "ajisai_TWHya_demo/intermediate/selfcal_2.ms",
+        "stage_ms": "ajisai_TWHya_demo/intermediate/selfcal_3.ms",
+        "n_solutions": 207,
+        "flagged_solution_fraction": [
+          {
+            "observation": 0,
+            "spw": 0,
+            "n_solutions": 207,
+            "n_flagged": 0,
+            "fraction": 0.0,
+            "n_no_data": 79
+          }
+        ],
+        "spw_mode": "spw",
+        "spw_groups": null,
+        "constants_stage": false,
+        "phase_solver": "ml",
+        "gate": "valid and G1 (predicted SNR >= 5) and z_cv >= 2",
+        "snr_casa": {
+          "median": 31.75007438659668,
+          "n": 207,
+          "median_skeleton": 31.75007438659668,
+          "n_skeleton": 207,
+          "per_observation": {
+            "0": {
+              "median": 31.75007438659668,
+              "n": 207,
+              "n_ant": 19
+            }
+          },
+          "rule": "gaincal's SNR column of the skeleton (minsnr 0) over the solutions the written ML table applies (unflagged in both), finite and positive; the ML table's own SNR column is z_cv"
+        },
+        "tables": [
+          {
+            "candidate": "187.5s",
+            "antennas": "all",
+            "solint": "186.7320s",
+            "solint_s": 187.48801040649414,
+            "combine": "",
+            "snr_casa": {
+              "median": 31.75007438659668,
+              "n": 207,
+              "median_skeleton": 31.75007438659668,
+              "n_skeleton": 207,
+              "per_observation": {
+                "0": {
+                  "median": 31.75007438659668,
+                  "n": 207,
+                  "n_ant": 19
+                }
+              },
+              "rule": "gaincal's SNR column of the skeleton (minsnr 0) over the solutions the written ML table applies (unflagged in both), finite and positive; the ML table's own SNR column is z_cv"
+            },
+            "table": "ajisai_TWHya_demo/intermediate/sc3.pcal",
+            "applycal": {
+              "interp": "linearPDperobs",
+              "applymode": "calonly",
+              "calwt": false,
+              "spwmap": [],
+              "reference_frequency": null
+            },
+            "phase_apply": "linearPD"
+          }
+        ]
+      },
+      "selection": {
+        "stage": 3,
+        "measured": {
+          "s": {
+            "0": {
+              "s": 0.006798327852750109,
+              "sigma": 5.848788695574334e-05,
+              "sigma_iid": 5.134360679789195e-05,
+              "n_chains": 8778,
+              "n_pairs": 35064,
+              "sigma_method": "chain blocks",
+              "method": "adjacent integrations, component parallel to the pair mean"
+            }
+          },
+          "r": {
+            "antennas_without_rate": 7,
+            "per_antenna": {
+              "DA42": 6.0776478265363085,
+              "DA44": 2.6625361773090894,
+              "DA45": 3.182333741235589,
+              "DA46": 3.4093383997726407,
+              "DA48": 6.346256864415107,
+              "DA49": 3.826718600475917,
+              "DA50": 5.5100018274592335,
+              "DV02": 1.9515653642048618,
+              "DV05": 1.3915127943744339,
+              "DV06": 6.128971376740949,
+              "DV08": 4.585655926502953,
+              "DV10": 1.9700153386626105,
+              "DV13": 1.656450669097323,
+              "DV15": 1.2212655403920967,
+              "DV16": 1.7823217374640032,
+              "DV17": 0.9789765864863694,
+              "DV18": 3.956150599736093,
+              "DV22": 4.375502383265875,
+              "DV23": 4.125958755932275
+            },
+            "per_spw_median": {
+              "0": 3.4093383997726407
+            },
+            "solve_unit": "all spws",
+            "median": 3.4093383997726407,
+            "p10": 1.3574633435779664
+          },
+          "D_eff": {
+            "tau_s": [
+              6.048000335693359,
+              12.096000671386719,
+              18.144001007080078,
+              24.192001342773438,
+              30.240001678466797,
+              36.288002014160156,
+              42.336002349853516,
+              48.38400268554687,
+              57.391887872217524,
+              72.48810627299709,
+              90.5393165819322,
+              111.5483406778473,
+              138.82807358025207,
+              174.69486739987482,
+              218.91498832544306,
+              270.8562795460069,
+              334.07168384870397,
+              442.8906144662246,
+              544.4075160394178,
+              675.8083823833841,
+              827.5753727156626,
+              1043.1021465310746,
+              1333.9372052564513,
+              1586.3064964011014,
+              2075.372898467391,
+              2587.2419345097987,
+              3129.61807923714,
+              4027.078728390866
+            ],
+            "C": [
+              0.9998780650954806,
+              0.9971842357854698,
+              0.9981658046798618,
+              0.9946444435492675,
+              0.9983736187931773,
+              0.9986023664470303,
+              0.996466790262949,
+              0.9968075113001983,
+              0.9970681385646408,
+              1.0000321494483635,
+              0.9989926351697227,
+              0.9986787112981141,
+              0.9985225745288941,
+              0.9977228087202813,
+              0.9993163628901518,
+              0.998262513006568,
+              0.9951173131547594,
+              0.999527338929323,
+              0.9986985047638507,
+              0.9981508654482111,
+              0.9967133906237661,
+              0.994192201164461,
+              0.9984799277049533,
+              0.9958214348918121,
+              0.9983800488032832,
+              0.9985933230241336,
+              0.9971524973368847,
+              1.0019212177427013
+            ],
+            "D": [
+              0.00012194233918423368,
+              0.0028197359359589235,
+              0.0018358795161190673,
+              0.005369948852393232,
+              0.0016277052004779633,
+              0.001398611153735185,
+              0.0035394662640025453,
+              0.003197595563817882,
+              0.0029361677601887296,
+              -3.2148931581055425e-05,
+              0.0010078725632381336,
+              0.0013221623734691154,
+              0.001478517940277627,
+              0.002279788022716928,
+              0.0006838708962532955,
+              0.0017389981746503429,
+              0.004894646105417705,
+              0.00047277281013218615,
+              0.0013023429166554212,
+              0.001850846311592519,
+              0.0032920221398435624,
+              0.005824729685000185,
+              0.0015212287770438482,
+              0.004187319707656662,
+              0.0016212647364284545,
+              0.0014076672747196089,
+              0.002851564511405208,
+              -0.001919374564280977
+            ],
+            "sigma_D": [
+              0.00461074087645241,
+              0.0034412342572389086,
+              0.004017444894871555,
+              0.0037799666106961786,
+              0.0038337190087141568,
+              0.0038511381035750652,
+              0.004261737133767947,
+              0.0035008080765470597,
+              0.0038810460132795784,
+              0.003806772421103179,
+              0.0033859024294883976,
+              0.002028472737432244,
+              0.002809367710136229,
+              0.0031958760026463535,
+              0.0036730494817212396,
+              0.004499141767317849,
+              0.008039628349066226,
+              0.004295590850933083,
+              0.0032491909973656487,
+              0.0030869737399622918,
+              0.002949695451415205,
+              0.0038462281032554725,
+              0.0031270593729721364,
+              0.002456577818493848,
+              0.0037104883571468326,
+              0.003521534850170481,
+              0.004798235847357511,
+              0.011600999773984093
+            ],
+            "n_pairs": [
+              35064,
+              34072,
+              33087,
+              32070,
+              31635,
+              37708,
+              31292,
+              30449,
+              57433,
+              87675,
+              75932,
+              97240,
+              103951,
+              119009,
+              99619,
+              77572,
+              24724,
+              91417,
+              262226,
+              578031,
+              525698,
+              234284,
+              737410,
+              532212,
+              746136,
+              485242,
+              342419,
+              145386
+            ],
+            "estimator": "C(tau) = sum sqrt(P_t P_t+tau) Re[z(t+tau) z*(t)] / sum sqrt(P_t P_t+tau) (|z|^2 - 2s/P); D_eff = -ln C; sigma from an antenna delete-one jackknife"
+          },
+          "D_fit": {
+            "significant": true,
+            "beta": 0.1,
+            "amplitude": 0.0012420851955176838,
+            "amplitude_sigma": 0.00037933834376416845,
+            "chi2": 4.385022023560382,
+            "n_lags": 28,
+            "tau0_s": 1.1441583796876938e+29,
+            "beta_at_limit": true,
+            "reason": "power law fitted"
+          },
+          "int_time_s": {
+            "0": 6.048000335693359
+          },
+          "it_ref_s": 6.048000335693359,
+          "scan_nint_median": 49.0,
+          "n_scans": 6,
+          "g2_split": "time",
+          "combine_spw": "spw",
+          "it_step_s": 6.048000335693359,
+          "it_step": {
+            "rule": "single",
+            "step_s": 6.048000335693359,
+            "distinct_s": [
+              6.048000335693359
+            ],
+            "lcm_s": null,
+            "multiples": null,
+            "rtol": 0.01,
+            "max_factor": 4.0,
+            "warning": null
+          },
+          "T_star_closed_s": 568.5961774131805,
+          "a_linear": 0.43065828465901335
+        },
+        "candidates": [
+          {
+            "label": "6.048s",
+            "kind": "int",
+            "n_int": 1,
+            "divisor": true,
+            "T_s": 6.048000335693359,
+            "gaincal_solint": "int",
+            "time_combine": "",
+            "index": 0,
+            "g1": {
+              "pass": true,
+              "snr_median": 8.475566584974942,
+              "snr_p10": 3.037486754504669,
+              "solution_pass_fraction": 0.6359857482185273,
+              "failing_antennas": [
+                "DV02",
+                "DV05",
+                "DV10",
+                "DV13",
+                "DV15",
+                "DV16",
+                "DV17"
+              ],
+              "antenna_snr_median": {
+                "DA42": 15.054,
+                "DA44": 6.517,
+                "DA45": 7.824,
+                "DA46": 8.539,
+                "DA48": 15.838,
+                "DA49": 9.438,
+                "DA50": 13.601,
+                "DV02": 4.801,
+                "DV05": 3.442,
+                "DV06": 15.294,
+                "DV08": 11.539,
+                "DV10": 4.841,
+                "DV13": 4.039,
+                "DV15": 2.986,
+                "DV16": 4.445,
+                "DV17": 2.406,
+                "DV18": 9.68,
+                "DV22": 10.791,
+                "DV23": 10.267
+              }
+            },
+            "n_solutions": 270,
+            "V_atm": 0.0,
+            "V_th": 0.014458520271012156,
+            "V_pred": 0.014458520271012156,
+            "kappa_full": 0.992481203007519,
+            "evaluated": false
+          },
+          {
+            "label": "12.1s",
+            "kind": "int",
+            "n_int": 2,
+            "divisor": false,
+            "T_s": 12.096000671386719,
+            "gaincal_solint": "12.0355s",
+            "time_combine": "",
+            "index": 1,
+            "g1": {
+              "pass": true,
+              "snr_median": 10.232955153132615,
+              "snr_p10": 4.0475084143136915,
+              "solution_pass_fraction": 0.7901572112098428,
+              "failing_antennas": [
+                "DV05",
+                "DV15",
+                "DV17"
+              ],
+              "antenna_snr_median": {
+                "DA42": 21.169,
+                "DA44": 9.126,
+                "DA45": 10.884,
+                "DA46": 11.943,
+                "DA48": 21.54,
+                "DA49": 12.95,
+                "DA50": 18.925,
+                "DV02": 6.727,
+                "DV05": 4.729,
+                "DV06": 20.903,
+                "DV08": 15.557,
+                "DV10": 6.719,
+                "DV13": 5.677,
+                "DV15": 4.165,
+                "DV16": 6.022,
+                "DV17": 3.345,
+                "DV18": 13.59,
+                "DV22": 14.75,
+                "DV23": 13.748
+              }
+            },
+            "n_solutions": 156,
+            "V_atm": 0.0003580203163496441,
+            "V_th": 0.006302584588370538,
+            "V_pred": 0.006660604904720182,
+            "kappa_full": 0.6893276501589897,
+            "evaluated": false
+          },
+          {
+            "label": "18.14s",
+            "kind": "int",
+            "n_int": 3,
+            "divisor": false,
+            "T_s": 18.144001007080078,
+            "gaincal_solint": "18.0551s",
+            "time_combine": "",
+            "index": 2,
+            "g1": {
+              "pass": true,
+              "snr_median": 13.37823476970309,
+              "snr_p10": 5.02887109788905,
+              "solution_pass_fraction": 0.9019101703665462,
+              "failing_antennas": [
+                "DV17"
+              ],
+              "antenna_snr_median": {
+                "DA42": 23.976,
+                "DA44": 11.101,
+                "DA45": 13.245,
+                "DA46": 13.573,
+                "DA48": 24.921,
+                "DA49": 15.108,
+                "DA50": 21.842,
+                "DV02": 8.133,
+                "DV05": 5.538,
+                "DV06": 24.803,
+                "DV08": 17.975,
+                "DV10": 8.18,
+                "DV13": 6.928,
+                "DV15": 5.086,
+                "DV16": 6.976,
+                "DV17": 4.08,
+                "DV18": 16.431,
+                "DV22": 17.547,
+                "DV23": 16.763
+              }
+            },
+            "n_solutions": 103,
+            "V_atm": 0.0005126645232492554,
+            "V_th": 0.003742242413334468,
+            "V_pred": 0.004254906936583724,
+            "kappa_full": 0.6815695285838854,
+            "evaluated": false
+          },
+          {
+            "label": "30.24s",
+            "kind": "int",
+            "n_int": 5,
+            "divisor": false,
+            "T_s": 30.240001678466797,
+            "gaincal_solint": "30.0888s",
+            "time_combine": "",
+            "index": 3,
+            "g1": {
+              "pass": true,
+              "snr_median": 16.565060854675664,
+              "snr_p10": 6.058788939091663,
+              "solution_pass_fraction": 0.9501226492232215,
+              "failing_antennas": [
+                "DV17"
+              ],
+              "antenna_snr_median": {
+                "DA42": 30.357,
+                "DA44": 13.14,
+                "DA45": 15.71,
+                "DA46": 17.129,
+                "DA48": 31.927,
+                "DA49": 19.368,
+                "DA50": 27.701,
+                "DV02": 9.707,
+                "DV05": 6.905,
+                "DV06": 30.987,
+                "DV08": 23.126,
+                "DV10": 9.771,
+                "DV13": 8.161,
+                "DV15": 6.023,
+                "DV16": 8.99,
+                "DV17": 4.846,
+                "DV18": 19.594,
+                "DV22": 22.032,
+                "DV23": 20.879
+              }
+            },
+            "n_solutions": 65,
+            "V_atm": 0.0006156088049710354,
+            "V_th": 0.0024917594136296428,
+            "V_pred": 0.003107368218600678,
+            "kappa_full": 0.7021074832420755,
+            "evaluated": false
+          },
+          {
+            "label": "42.34s",
+            "kind": "int",
+            "n_int": 7,
+            "divisor": true,
+            "T_s": 42.336002349853516,
+            "gaincal_solint": "42.1470s",
+            "time_combine": "",
+            "index": 4,
+            "g1": {
+              "pass": true,
+              "snr_median": 17.677195347517205,
+              "snr_p10": 6.569496730168313,
+              "solution_pass_fraction": 0.9554347826086956,
+              "failing_antennas": [],
+              "antenna_snr_median": {
+                "DA42": 36.707,
+                "DA44": 15.934,
+                "DA45": 19.031,
+                "DA46": 20.79,
+                "DA48": 38.101,
+                "DA49": 22.892,
+                "DA50": 33.145,
+                "DV02": 11.66,
+                "DV05": 8.361,
+                "DV06": 36.831,
+                "DV08": 27.458,
+                "DV10": 11.747,
+                "DV13": 9.853,
+                "DV15": 7.26,
+                "DV16": 10.708,
+                "DV17": 5.807,
+                "DV18": 23.637,
+                "DV22": 25.905,
+                "DV23": 24.837
+              }
+            },
+            "n_solutions": 49,
+            "V_atm": 0.0006873000019559009,
+            "V_th": 0.0021215319470430367,
+            "V_pred": 0.0028088319489989375,
+            "kappa_full": 0.6917738268628773,
+            "evaluated": true,
+            "g2": {
+              "V_ref": 0.032204883668173194,
+              "C_ref": 0.9683081712242773,
+              "V_held": 0.03297262560209444,
+              "C_held": 0.9675650457370707,
+              "dV_raw": 0.0007677419339212482,
+              "sigma": 0.0005683371477614947,
+              "n_jackknife": 19,
+              "sigma_variants": {
+                "J0": 0.0005683371477614947,
+                "JT": 0.00011091507007600077,
+                "JMIN": 0.00011091507007600077,
+                "k_time": 10
+              },
+              "thermal_full": 0.0014209173467592258,
+              "thermal_held": 0.002899978766540973,
+              "corr": 0.0014790614197817474,
+              "kappa_held": 0.7009798098241242,
+              "improvement_corr": -0.0008100226008019012,
+              "two_sided": true,
+              "correction_cand": 0.0014790614197817474,
+              "correction_ref": 0.0015213420866624003
+            }
+          },
+          {
+            "label": "72.58s",
+            "kind": "int",
+            "n_int": 12,
+            "divisor": false,
+            "T_s": 72.57600402832031,
+            "gaincal_solint": "72.2736s",
+            "time_combine": "",
+            "index": 5,
+            "g1": {
+              "pass": true,
+              "snr_median": 26.033667650343407,
+              "snr_p10": 9.71926885508213,
+              "solution_pass_fraction": 1.0,
+              "failing_antennas": [],
+              "antenna_snr_median": {
+                "DA42": 47.607,
+                "DA44": 20.992,
+                "DA45": 24.789,
+                "DA46": 27.019,
+                "DA48": 50.263,
+                "DA49": 29.807,
+                "DA50": 43.06,
+                "DV02": 15.268,
+                "DV05": 10.727,
+                "DV06": 48.447,
+                "DV08": 36.321,
+                "DV10": 15.402,
+                "DV13": 13.031,
+                "DV15": 9.512,
+                "DV16": 13.951,
+                "DV17": 7.655,
+                "DV18": 30.663,
+                "DV22": 33.842,
+                "DV23": 32.224
+              }
+            },
+            "n_solutions": 27,
+            "V_atm": 0.0007627276210475887,
+            "V_th": 0.001051222961821014,
+            "V_pred": 0.0018139505828686027,
+            "kappa_full": 0.7264745417161409,
+            "evaluated": true,
+            "g2": {
+              "V_ref": 0.032204883668173194,
+              "C_ref": 0.9683081712242773,
+              "V_held": 0.03205945632135124,
+              "C_held": 0.9684489999524504,
+              "dV_raw": -0.00014542734682195663,
+              "sigma": 0.000243466588609382,
+              "n_jackknife": 19,
+              "sigma_variants": {
+                "J0": 0.000243466588609382,
+                "JT": 9.970238179305288e-05,
+                "JMIN": 9.970238179305288e-05,
+                "k_time": 10
+              },
+              "thermal_full": 0.0008428988128679922,
+              "thermal_held": 0.0018837672090669525,
+              "corr": 0.0010408683961989603,
+              "kappa_held": 0.7268003163039234,
+              "improvement_corr": 0.001186295743020917,
+              "two_sided": false,
+              "correction_cand": 0.0010408683961989603,
+              "correction_ref": 0.0
+            }
+          },
+          {
+            "label": "114.9s",
+            "kind": "int",
+            "n_int": 19,
+            "divisor": false,
+            "T_s": 114.91200637817383,
+            "gaincal_solint": "114.4080s",
+            "time_combine": "",
+            "index": 6,
+            "g1": {
+              "pass": true,
+              "snr_median": 31.84752569923222,
+              "snr_p10": 12.101754233498394,
+              "solution_pass_fraction": 0.990625,
+              "failing_antennas": [],
+              "antenna_snr_median": {
+                "DA42": 60.223,
+                "DA44": 26.587,
+                "DA45": 31.745,
+                "DA46": 34.539,
+                "DA48": 63.595,
+                "DA49": 37.969,
+                "DA50": 55.16,
+                "DV02": 19.445,
+                "DV05": 13.922,
+                "DV06": 61.29,
+                "DV08": 46.22,
+                "DV10": 19.557,
+                "DV13": 16.503,
+                "DV15": 12.11,
+                "DV16": 17.719,
+                "DV17": 9.687,
+                "DV18": 39.727,
+                "DV22": 43.433,
+                "DV23": 41.167
+              }
+            },
+            "n_solutions": 17,
+            "V_atm": 0.0008261967451575773,
+            "V_th": 0.0007208410998772795,
+            "V_pred": 0.0015470378450348568,
+            "kappa_full": 0.752809806054617,
+            "evaluated": true,
+            "g2": {
+              "V_ref": 0.032204883668173194,
+              "C_ref": 0.9683081712242773,
+              "V_held": 0.031986517929404816,
+              "C_held": 0.9685196396413304,
+              "dV_raw": -0.00021836573876837795,
+              "sigma": 0.00023543410020037837,
+              "n_jackknife": 19,
+              "sigma_variants": {
+                "J0": 0.00023543410020037837,
+                "JT": 0.00011203602591947441,
+                "JMIN": 0.00011203602591947441,
+                "k_time": 10
+              },
+              "thermal_full": 0.0005591975884087246,
+              "thermal_held": 0.0012189284604528594,
+              "corr": 0.0006597308720441348,
+              "kappa_held": 0.7532553803303408,
+              "improvement_corr": 0.0008780966108125127,
+              "two_sided": false,
+              "correction_cand": 0.0006597308720441348,
+              "correction_ref": 0.0
+            }
+          },
+          {
+            "label": "187.5s",
+            "kind": "int",
+            "n_int": 31,
+            "divisor": false,
+            "T_s": 187.48801040649414,
+            "gaincal_solint": "186.7320s",
+            "time_combine": "",
+            "index": 7,
+            "g1": {
+              "pass": true,
+              "snr_median": 40.42126312212637,
+              "snr_p10": 15.21653914467359,
+              "solution_pass_fraction": 1.0,
+              "failing_antennas": [],
+              "antenna_snr_median": {
+                "DA42": 72.046,
+                "DA44": 33.082,
+                "DA45": 37.679,
+                "DA46": 40.748,
+                "DA48": 77.02,
+                "DA49": 47.253,
+                "DA50": 67.12,
+                "DV02": 23.859,
+                "DV05": 16.643,
+                "DV06": 74.575,
+                "DV08": 56.734,
+                "DV10": 23.902,
+                "DV13": 20.334,
+                "DV15": 14.658,
+                "DV16": 21.791,
+                "DV17": 11.753,
+                "DV18": 47.063,
+                "DV22": 52.117,
+                "DV23": 50.226
+              }
+            },
+            "n_solutions": 11,
+            "V_atm": 0.0008736603633280203,
+            "V_th": 0.0004664104271955725,
+            "V_pred": 0.0013400707905235928,
+            "kappa_full": 0.7879736407283494,
+            "evaluated": true,
+            "g2": {
+              "V_ref": 0.032204883668173194,
+              "C_ref": 0.9683081712242773,
+              "V_held": 0.03186057853529764,
+              "C_held": 0.9686416220989649,
+              "dV_raw": -0.0003443051328755539,
+              "sigma": 0.0002203263838958228,
+              "n_jackknife": 19,
+              "sigma_variants": {
+                "J0": 0.0002203263838958228,
+                "JT": 8.134371426545038e-05,
+                "JMIN": 8.134371426545038e-05,
+                "k_time": 10
+              },
+              "thermal_full": 0.00036865893377089617,
+              "thermal_held": 0.0007969475847386777,
+              "corr": 0.00042828865096778155,
+              "kappa_held": 0.7869246094702567,
+              "improvement_corr": 0.0007725937838433355,
+              "two_sided": false,
+              "correction_cand": 0.00042828865096778155,
+              "correction_ref": 0.0
+            }
+          },
+          {
+            "label": "scan",
+            "kind": "scan",
+            "n_int": 49,
+            "divisor": true,
+            "T_s": 296.3520164489746,
+            "gaincal_solint": "inf",
+            "time_combine": "",
+            "index": 8,
+            "g1": {
+              "pass": true,
+              "snr_median": 54.139848204060534,
+              "snr_p10": 20.00322468232698,
+              "solution_pass_fraction": 1.0,
+              "failing_antennas": [],
+              "antenna_snr_median": {
+                "DA42": 104.925,
+                "DA44": 45.876,
+                "DA45": 55.109,
+                "DA46": 60.13,
+                "DA48": 110.009,
+                "DA49": 65.569,
+                "DA50": 95.026,
+                "DV02": 33.704,
+                "DV05": 24.02,
+                "DV06": 106.491,
+                "DV08": 79.891,
+                "DV10": 33.829,
+                "DV13": 28.426,
+                "DV15": 20.821,
+                "DV16": 31.112,
+                "DV17": 16.831,
+                "DV18": 67.892,
+                "DV22": 75.942,
+                "DV23": 71.077
+              }
+            },
+            "n_solutions": 6,
+            "V_atm": 0.0009476025467282986,
+            "V_th": 0.00027164670956462234,
+            "V_pred": 0.0012192492562929209,
+            "kappa_full": 0.8315329037149009,
+            "evaluated": true,
+            "g2": {
+              "V_ref": 0.032204883668173194,
+              "C_ref": 0.9683081712242773,
+              "V_held": 0.03184639381656564,
+              "C_held": 0.9686553621053753,
+              "dV_raw": -0.00035848985160755187,
+              "sigma": 0.00024467127230234513,
+              "n_jackknife": 19,
+              "sigma_variants": {
+                "J0": 0.00024467127230234513,
+                "JT": 5.6454501594785325e-05,
+                "JMIN": 5.6454501594785325e-05,
+                "k_time": 10
+              },
+              "thermal_full": 0.00021462352125707442,
+              "thermal_held": 0.00043601460919076893,
+              "corr": 0.00022139108793369451,
+              "kappa_held": 0.8257374174987646,
+              "improvement_corr": 0.0005798809395412464,
+              "two_sided": false,
+              "correction_cand": 0.00022139108793369451,
+              "correction_ref": 0.0
+            }
+          },
+          {
+            "label": "EB",
+            "kind": "eb",
+            "n_int": null,
+            "divisor": true,
+            "T_s": 4268.111999511719,
+            "gaincal_solint": "inf",
+            "time_combine": "scan",
+            "index": 9,
+            "g1": {
+              "pass": true,
+              "snr_median": 136.48940806130094,
+              "snr_p10": 54.1577090899855,
+              "solution_pass_fraction": 1.0,
+              "failing_antennas": [],
+              "antenna_snr_median": {
+                "DA42": 242.393,
+                "DA44": 106.793,
+                "DA45": 127.402,
+                "DA46": 136.489,
+                "DA48": 254.066,
+                "DA49": 153.199,
+                "DA50": 220.587,
+                "DV02": 77.834,
+                "DV05": 55.497,
+                "DV06": 245.83,
+                "DV08": 183.928,
+                "DV10": 78.719,
+                "DV13": 66.064,
+                "DV15": 48.8,
+                "DV16": 71.488,
+                "DV17": 39.044,
+                "DV18": 158.38,
+                "DV22": 174.838,
+                "DV23": 149.472
+              }
+            },
+            "n_solutions": 1,
+            "V_atm": 0.0012235002849083365,
+            "V_th": 5.347691391588209e-05,
+            "V_pred": 0.0012769771988242185,
+            "kappa_full": 1.0,
+            "evaluated": true,
+            "g2": {
+              "V_ref": 0.032204883668173194,
+              "C_ref": 0.9683081712242773,
+              "V_held": 0.03189081074926062,
+              "C_held": 0.9686123383608505,
+              "dV_raw": -0.00031407291891257655,
+              "sigma": 0.00023740847255176065,
+              "n_jackknife": 19,
+              "sigma_variants": {
+                "J0": 0.00023740847255176065,
+                "JT": 5.884335533374884e-05,
+                "JMIN": 5.884335533374884e-05,
+                "k_time": 10
+              },
+              "thermal_full": 4.292142118084011e-05,
+              "thermal_held": 8.593136498713977e-05,
+              "corr": 4.300994380629966e-05,
+              "kappa_held": 1.0,
+              "improvement_corr": 0.0003570828627188762,
+              "two_sided": false,
+              "correction_cand": 4.300994380629966e-05,
+              "correction_ref": 0.0
+            }
+          }
+        ],
+        "previous": {
+          "stage": 2,
+          "label": "42.34s",
+          "T_s": 42.336002349853516,
+          "correction": 0.0015213420866624003
+        },
+        "T_pred": "scan",
+        "rule_A": "187.5s",
+        "rule_B": "187.5s",
+        "h3": {
+          "rule": "walk_ab",
+          "pick": "187.5s",
+          "why": "rules A and B disagree; the longer interval is taken",
+          "rule_A": "72.58s",
+          "rule_B": "187.5s",
+          "window_start": [
+            "187.5s",
+            "scan",
+            "EB"
+          ],
+          "window": [
+            "42.34s",
+            "72.58s",
+            "114.9s",
+            "187.5s",
+            "scan",
+            "EB"
+          ],
+          "path": [
+            [
+              "down",
+              "114.9s"
+            ],
+            [
+              "down",
+              "72.58s"
+            ],
+            [
+              "down",
+              "42.34s"
+            ]
+          ],
+          "stop_reason": "up: rule A is not at the up edge; down: the added candidate is below the current maximum",
+          "extra_g2_evaluations": 3,
+          "rules_ab_choice": {
+            "chosen": "187.5s",
+            "reason": "rules A and B agree"
+          },
+          "spec": "window walk (walk_ab)"
+        },
+        "interpolation": {
+          "computed": true,
+          "candidate": "scan",
+          "T_s": 296.3520164489746,
+          "threshold_two_D": 1.0,
+          "trigger": false,
+          "two_D_model": 0.004388965527554367,
+          "n_pairs": 5,
+          "lag_s": 811.5116104883053,
+          "rms_adjacent_rad": 0.023084220237217182,
+          "rms_adjacent_corr_rad": 0.0,
+          "two_D_eff_raw": 0.0005328812239603473,
+          "two_D_noise": 0.0010531415088750348,
+          "two_D_eff": -0.0005202602849146876,
+          "estimator": "P-weighted mean square of the wrapped change of the baseline solution phase between adjacent solutions (2 x the antenna mean square); noise = eps^2 of both antennas in both solutions, eps^2 = (N-1)/N / SNR^2 from the predicted solution SNR",
+          "reason": "2 D_eff(T_hat = scan) = -0.001 rad^2 (noise removed) <= 1 rad^2: linear interpolation kept"
+        },
+        "chosen": "187.5s",
+        "chosen_reason": "walk_ab: rules A and B disagree; the longer interval is taken",
+        "chosen_interp": "linear",
+        "spw_mode": {
+          "default": "spw",
+          "chosen": "spw",
+          "alternatives": {},
+          "rule": "an alternative replaces the default when its held-out coherence, corrected for the thermal loss of the half-data solve (C_full = C_held e^corr), exceeds the default's by more than max(2 sigma_delta, 0.001) (paired antenna delete-one jackknife); of several, the one with the largest corrected difference"
+        },
+        "chosen_combine_spw": "spw",
+        "decision": "apply",
+        "noop": false,
+        "sigma_unusable": false,
+        "reason": "corrected held-out improvement +0.000773 > 1 sigma = 0.00022; accepted",
+        "threshold": 0.0002203263838958228,
+        "sigma_variants": {
+          "J0": 0.0002203263838958228,
+          "JT": 8.134371426545038e-05,
+          "JMIN": 8.134371426545038e-05,
+          "k_time": 10
+        },
+        "shadow_decision_jmin": {
+          "decision": "apply",
+          "threshold": 8.134371426545038e-05,
+          "reason": "corrected held-out improvement +0.000773 > 1 sigma = 8.13e-05; accepted",
+          "differs": false
+        },
+        "a2prime": {
+          "pm_over_pn_held": 2.471795367825921,
+          "pm_over_pn_full": 2.4717982531606233,
+          "x_prime": 0.001909695965306713,
+          "eps": 0.001,
+          "would_accept": true,
+          "differs_from_decision": false
+        },
+        "phase_solver": {
+          "solver": "ml",
+          "loss_table": "ml",
+          "reason": "AJISAI ML solve, gate G1 and z_cv >= 2, written into a gaincal table"
+        },
+        "data_read_from": "ajisai_TWHya_demo/intermediate/selfcal_2.ms",
+        "constants_stage": false,
+        "resolve_iteration": 0,
+        "gaintype": "T",
+        "per_polarisation": null,
+        "ml_table": {
+          "n_present": 207,
+          "n_valid": 207,
+          "n_fail_g1": 0,
+          "n_fail_zcv_only": 0,
+          "n_good": 207,
+          "zcv_median": 38.49091905026501,
+          "flagged_fraction_per_antenna": {
+            "DA42": 0.0,
+            "DA44": 0.0,
+            "DA45": 0.0,
+            "DA46": 0.0,
+            "DA48": 0.0,
+            "DA49": 0.0,
+            "DA50": 0.0,
+            "DV02": 0.0,
+            "DV05": 0.0,
+            "DV06": 0.0,
+            "DV08": 0.0,
+            "DV10": 0.0,
+            "DV13": 0.0,
+            "DV15": 0.0,
+            "DV16": 0.0,
+            "DV17": 0.0,
+            "DV18": 0.0,
+            "DV22": 0.0,
+            "DV23": 0.0
+          },
+          "flagged_fraction": 0.0,
+          "candidate": "187.5s",
+          "spw_mode": "spw",
+          "n_units": 11,
+          "n_iter": 200,
+          "gate": "valid and G1 (predicted SNR >= 5) and z_cv >= 2",
+          "snr_column": "z_cv (band-half cross-fitted in-phase SNR)",
+          "write_check": {
+            "n_rows": 286,
+            "n_solution_rows": 207,
+            "unmatched_rows": 0,
+            "units_without_row": 0,
+            "solutions_without_row": 0,
+            "roundtrip_max_rad": 8.953758207086437e-09,
+            "flags_identical": true,
+            "placeholders_flagged": true,
+            "rows_outside_unit_coverage": 0,
+            "max_outside_coverage_s": 0.0,
+            "multi_scan_units_recorded_only": 0,
+            "refant_invalid_units": 0,
+            "rule": "phases read back within 1e-6 rad, flags identical to the gate, every row matched to a unit and every valid solution written in a row, each row's TIME inside its unit's coverage [first - it/2, last + it/2])",
+            "pass": true,
+            "table": "ajisai_TWHya_demo/intermediate/sc3.pcal",
+            "candidate": "187.5s",
+            "spw_mode": "spw",
+            "n_unflagged_rows": 207,
+            "keep_antennas": null,
+            "snr_casa": {
+              "median": 31.75007438659668,
+              "n": 207,
+              "median_skeleton": 31.75007438659668,
+              "n_skeleton": 207,
+              "per_observation": {
+                "0": {
+                  "median": 31.75007438659668,
+                  "n": 207,
+                  "n_ant": 19
+                }
+              },
+              "rule": "gaincal's SNR column of the skeleton (minsnr 0) over the solutions the written ML table applies (unflagged in both), finite and positive; the ML table's own SNR column is z_cv"
+            }
+          }
+        },
+        "per_antenna": {
+          "applicable": false,
+          "accepted": false,
+          "reason": "the stage solves per spw (B6 is defined for the combined-spw solve)"
+        },
+        "g1_gate_applied": {
+          "table": "ajisai_TWHya_demo/intermediate/sc3.pcal",
+          "n_rows": 286,
+          "n_flagged": 79,
+          "unmatched": 0,
+          "per_antenna": {},
+          "per_antenna_is": "flagged fraction of the antenna's valid solutions (ML gate)",
+          "per_polarisation": false,
+          "rule": "ML table: a solution is kept iff G1 (predicted SNR >= 5) and z_cv >= 2; with applymode='calonly' the other antennas and solutions keep the previous stage's correction"
+        },
+        "same_data_diagnostics": {
+          "peak_jy_beam": 0.34829241037368774,
+          "rms_jy_beam": 0.0016656203954427953,
+          "dynamic_range": 209.1067156277804,
+          "note": "measured on the data the gains were solved from: from stage 2 on used only as a veto (a fall of the dynamic range rejects the stage), never as evidence for it"
+        },
+        "dr_veto": {
+          "applies": true,
+          "dr_before": 197.72265389653418,
+          "dr_after": 209.1067156277804,
+          "veto": false,
+          "peak_change": 0.008641252146547096,
+          "rms_change": -0.04627058674224804,
+          "heldout_z": 3.506587682247996,
+          "n_antennas": 19,
+          "change": 0.05757591002800999,
+          "reason": "the image's dynamic range did not fall (197.72 -> 209.11)"
+        },
+        "g3": {
+          "per_observation": {
+            "0": {
+              "before": 0.9761185555426689,
+              "after": 0.9762550219191669,
+              "relative_change": 0.00013980512482127062,
+              "limit": 0.01,
+              "exceeds": false
+            }
+          },
+          "rule": "data/model flux ratio of the shortest 20% baselines before and after the stage; > max(3 sigma, 1%) would reject an amplitude stage and is recorded only for phase stages"
+        }
+      }
+    }
+  ],
+  "checks": [
+    {
+      "kind": "tclean",
+      "image": "ajisai_TWHya_demo/intermediate/dirty.image",
+      "vis": "ajisai_TWHya_demo/intermediate/input_icrs.ms",
+      "ref_freq_hz": 372636939992.6404,
+      "width_hz": 234445114.86724854,
+      "reffreq_hz": null,
+      "axis_check": "exact: the data's range (no reffreq)",
+      "data_fmin_hz": 372532781250.19995,
+      "data_fmax_hz": 372767156250.19995,
+      "stokes": "I",
+      "weighting": "briggs",
+      "sumwt": 1507.228515625,
+      "expected_sumwt": null,
+      "sumwt_ratio": null,
+      "ok": true,
+      "problems": []
+    },
+    {
+      "kind": "reference",
+      "image": "ajisai_TWHya_demo/intermediate/imaging_check.image",
+      "vis": "ajisai_TWHya_demo/intermediate/input_icrs.ms",
+      "ref_freq_hz": 372636939992.6404,
+      "width_hz": 234445114.86724854,
+      "reffreq_hz": null,
+      "axis_check": "exact: the data's range (no reffreq)",
+      "data_fmin_hz": 372532781250.19995,
+      "data_fmax_hz": 372767156250.19995,
+      "stokes": "I",
+      "weighting": "natural",
+      "sumwt": 4127.111328125,
+      "expected_sumwt": 4127.111554315779,
+      "sumwt_ratio": 0.9999999451939264,
+      "ok": true,
+      "problems": [],
+      "weights": {
+        "n_rows": 44772,
+        "n_samples": 2149056,
+        "weight_column": "WEIGHT",
+        "per_spw": {
+          "0": 4127.111554315779
+        }
+      },
+      "rule": "natural-weighted dirty image without reffreq: axis = the data's range, sumwt = sum of w_p + w_q over the unflagged parallel hands"
+    },
+    {
+      "kind": "tclean",
+      "image": "ajisai_TWHya_demo/intermediate/noise_Q.image",
+      "vis": "ajisai_TWHya_demo/intermediate/input_icrs.ms",
+      "ref_freq_hz": 372636939992.6404,
+      "width_hz": 234445114.86724854,
+      "reffreq_hz": null,
+      "axis_check": "exact: the data's range (no reffreq)",
+      "data_fmin_hz": 372532781250.19995,
+      "data_fmax_hz": 372767156250.19995,
+      "stokes": "Q",
+      "weighting": "briggs",
+      "sumwt": 753.6142578125,
+      "expected_sumwt": null,
+      "sumwt_ratio": null,
+      "ok": true,
+      "problems": []
+    },
+    {
+      "kind": "clean_watch",
+      "image_base": "ajisai_TWHya_demo/intermediate/clean_iter0",
+      "ok": true,
+      "major_cycles": 5,
+      "iterations": 379,
+      "problems": []
+    },
+    {
+      "kind": "tclean",
+      "image": "ajisai_TWHya_demo/intermediate/clean_iter0.image",
+      "vis": "ajisai_TWHya_demo/intermediate/input_icrs.ms",
+      "ref_freq_hz": 372636939992.6404,
+      "width_hz": 234445114.86724854,
+      "reffreq_hz": null,
+      "axis_check": "exact: the data's range (no reffreq)",
+      "data_fmin_hz": 372532781250.19995,
+      "data_fmax_hz": 372767156250.19995,
+      "stokes": "I",
+      "weighting": "briggs",
+      "sumwt": 1507.228515625,
+      "expected_sumwt": null,
+      "sumwt_ratio": null,
+      "ok": true,
+      "problems": []
+    },
+    {
+      "kind": "clean_model",
+      "label": "initial CLEAN (iteration 0)",
+      "image_base": "ajisai_TWHya_demo/intermediate/clean_iter0",
+      "n_model_pixels": 3369,
+      "threshold_jy": 0.004756197316847135,
+      "ok": true,
+      "problems": []
+    },
+    {
+      "kind": "model_prediction",
+      "vis": "ajisai_TWHya_demo/intermediate/selfcal_1_applycal.tmp.ms",
+      "method": "ft",
+      "model_image": [
+        "ajisai_TWHya_demo/intermediate/clean_iter0.model"
+      ],
+      "nterms": 1,
+      "reffreq_hz": null,
+      "spectral_cover": {
+        "image_ref_hz": 372636939992.6404,
+        "image_increment_hz": 234445114.86724854,
+        "data_lo_hz": 372532781250.19995,
+        "data_hi_hz": 372767156250.19995,
+        "widened_increment_hz": 409539377.6192627,
+        "note": "the model's spectral range did not cover the data; ft used copies with the spectral increment widened (values unchanged)"
+      },
+      "ok": true,
+      "problems": []
+    },
+    {
+      "kind": "clean_watch",
+      "image_base": "ajisai_TWHya_demo/intermediate/clean_sc1",
+      "ok": true,
+      "major_cycles": 5,
+      "iterations": 297,
+      "problems": []
+    },
+    {
+      "kind": "tclean",
+      "image": "ajisai_TWHya_demo/intermediate/clean_sc1.image",
+      "vis": "ajisai_TWHya_demo/intermediate/selfcal_1.ms",
+      "ref_freq_hz": 372636939992.6404,
+      "width_hz": 234445114.86724854,
+      "reffreq_hz": null,
+      "axis_check": "exact: the data's range (no reffreq)",
+      "data_fmin_hz": 372532781250.19995,
+      "data_fmax_hz": 372767156250.19995,
+      "stokes": "I",
+      "weighting": "briggs",
+      "sumwt": 1507.228515625,
+      "expected_sumwt": null,
+      "sumwt_ratio": null,
+      "ok": true,
+      "problems": []
+    },
+    {
+      "kind": "model_prediction",
+      "vis": "ajisai_TWHya_demo/intermediate/selfcal_1.ms",
+      "method": "ft",
+      "model_image": [
+        "ajisai_TWHya_demo/intermediate/clean_sc1.model"
+      ],
+      "nterms": 1,
+      "reffreq_hz": null,
+      "spectral_cover": {
+        "image_ref_hz": 372636939992.6404,
+        "image_increment_hz": 234445114.86724854,
+        "data_lo_hz": 372532781250.19995,
+        "data_hi_hz": 372767156250.19995,
+        "widened_increment_hz": 409539377.6192627,
+        "note": "the model's spectral range did not cover the data; ft used copies with the spectral increment widened (values unchanged)"
+      },
+      "ok": true,
+      "problems": []
+    },
+    {
+      "kind": "clean_watch",
+      "image_base": "ajisai_TWHya_demo/intermediate/clean_sc2",
+      "ok": true,
+      "major_cycles": 5,
+      "iterations": 286,
+      "problems": []
+    },
+    {
+      "kind": "tclean",
+      "image": "ajisai_TWHya_demo/intermediate/clean_sc2.image",
+      "vis": "ajisai_TWHya_demo/intermediate/selfcal_2.ms",
+      "ref_freq_hz": 372636939992.6404,
+      "width_hz": 234445114.86724854,
+      "reffreq_hz": null,
+      "axis_check": "exact: the data's range (no reffreq)",
+      "data_fmin_hz": 372532781250.19995,
+      "data_fmax_hz": 372767156250.19995,
+      "stokes": "I",
+      "weighting": "briggs",
+      "sumwt": 1507.228515625,
+      "expected_sumwt": null,
+      "sumwt_ratio": null,
+      "ok": true,
+      "problems": []
+    },
+    {
+      "kind": "model_prediction",
+      "vis": "ajisai_TWHya_demo/intermediate/selfcal_2.ms",
+      "method": "ft",
+      "model_image": [
+        "ajisai_TWHya_demo/intermediate/clean_sc2.model"
+      ],
+      "nterms": 1,
+      "reffreq_hz": null,
+      "spectral_cover": {
+        "image_ref_hz": 372636939992.6404,
+        "image_increment_hz": 234445114.86724854,
+        "data_lo_hz": 372532781250.19995,
+        "data_hi_hz": 372767156250.19995,
+        "widened_increment_hz": 409539377.6192627,
+        "note": "the model's spectral range did not cover the data; ft used copies with the spectral increment widened (values unchanged)"
+      },
+      "ok": true,
+      "problems": []
+    },
+    {
+      "kind": "clean_watch",
+      "image_base": "ajisai_TWHya_demo/intermediate/clean_sc3",
+      "ok": true,
+      "major_cycles": 7,
+      "iterations": 277,
+      "problems": []
+    },
+    {
+      "kind": "tclean",
+      "image": "ajisai_TWHya_demo/intermediate/clean_sc3.image",
+      "vis": "ajisai_TWHya_demo/intermediate/selfcal_3.ms",
+      "ref_freq_hz": 372636939992.6404,
+      "width_hz": 234445114.86724854,
+      "reffreq_hz": null,
+      "axis_check": "exact: the data's range (no reffreq)",
+      "data_fmin_hz": 372532781250.19995,
+      "data_fmax_hz": 372767156250.19995,
+      "stokes": "I",
+      "weighting": "briggs",
+      "sumwt": 1507.228515625,
+      "expected_sumwt": null,
+      "sumwt_ratio": null,
+      "ok": true,
+      "problems": []
+    },
+    {
+      "kind": "model_prediction",
+      "vis": "ajisai_TWHya_demo/intermediate/selfcal_3.ms",
+      "method": "ft",
+      "model_image": [
+        "ajisai_TWHya_demo/intermediate/clean_sc3.model"
+      ],
+      "nterms": 1,
+      "reffreq_hz": null,
+      "spectral_cover": {
+        "image_ref_hz": 372636939992.6404,
+        "image_increment_hz": 234445114.86724854,
+        "data_lo_hz": 372532781250.19995,
+        "data_hi_hz": 372767156250.19995,
+        "widened_increment_hz": 409539377.6192627,
+        "note": "the model's spectral range did not cover the data; ft used copies with the spectral increment widened (values unchanged)"
+      },
+      "ok": true,
+      "problems": []
+    },
+    {
+      "kind": "clean_watch",
+      "image_base": "ajisai_TWHya_demo/intermediate/final_clean",
+      "ok": true,
+      "major_cycles": 0,
+      "iterations": 0,
+      "problems": []
+    },
+    {
+      "kind": "tclean",
+      "image": "ajisai_TWHya_demo/intermediate/final_clean.image",
+      "vis": "ajisai_TWHya_demo/final_selfcal.ms",
+      "ref_freq_hz": 372636939992.6404,
+      "width_hz": 234445114.86724854,
+      "reffreq_hz": null,
+      "axis_check": "exact: the data's range (no reffreq)",
+      "data_fmin_hz": 372532781250.19995,
+      "data_fmax_hz": 372767156250.19995,
+      "stokes": "I",
+      "weighting": "briggs",
+      "sumwt": 1507.228515625,
+      "expected_sumwt": null,
+      "sumwt_ratio": null,
+      "ok": true,
+      "problems": []
+    },
+    {
+      "kind": "clean_watch",
+      "image_base": "ajisai_TWHya_demo/intermediate/final_clean",
+      "ok": true,
+      "major_cycles": 2,
+      "iterations": 109,
+      "problems": []
+    },
+    {
+      "kind": "tclean",
+      "image": "ajisai_TWHya_demo/intermediate/final_clean.image",
+      "vis": "ajisai_TWHya_demo/final_selfcal.ms",
+      "ref_freq_hz": 372636939992.6404,
+      "width_hz": 234445114.86724854,
+      "reffreq_hz": null,
+      "axis_check": "exact: the data's range (no reffreq)",
+      "data_fmin_hz": 372532781250.19995,
+      "data_fmax_hz": 372767156250.19995,
+      "stokes": "I",
+      "weighting": "briggs",
+      "sumwt": 1507.228515625,
+      "expected_sumwt": null,
+      "sumwt_ratio": null,
+      "ok": true,
+      "problems": []
     }
   ],
   "best": {
-    "iteration": 4,
+    "iteration": 3,
+    "rule": "last accepted stage (schedule.mode='data'); peak, RMS and dynamic range are diagnostics, the dynamic range only vetoes a stage from stage 2 on",
     "metric_key": "dynamic_range",
-    "value": 246.48816914378926,
-    "image": "/scratch1/test_ajisai/ajisai_TWHya_demo/intermediate/clean_sc4.image",
+    "value": 209.1067156277804,
+    "image": "ajisai_TWHya_demo/intermediate/clean_sc3.image",
     "all_iterations": [
       {
         "iteration": 0,
         "label": "no_selfcal",
         "calmode": "-",
         "solint": "-",
-        "peak_jy_beam": 0.3335862457752228,
-        "rms_jy_beam": 0.004115177784115076,
-        "snr": 81.06241413503277,
-        "dynamic_range": 81.06241413503277,
-        "bmaj_arcsec": 0.55960655212404,
-        "bmin_arcsec": 0.41636651754384,
+        "solint_s": null,
+        "peak_jy_beam": 0.32240599393844604,
+        "rms_jy_beam": 0.003381382849661066,
+        "snr": 95.34737954052216,
+        "dynamic_range": 95.34737954052216,
+        "bmaj_arcsec": 0.55853879451768,
+        "bmin_arcsec": 0.41488677263268003,
+        "threshold_jy": 0.004756197316847135,
         "n_gaincal_solutions": null,
         "status": "ok",
         "failure_reason": null,
-        "image_path": "/scratch1/test_ajisai/ajisai_TWHya_demo/intermediate/clean_iter0.image",
-        "fits_path": "/scratch1/test_ajisai/ajisai_TWHya_demo/intermediate/clean_iter0.fits"
+        "image_path": "ajisai_TWHya_demo/intermediate/clean_iter0.image",
+        "image_base": "ajisai_TWHya_demo/intermediate/clean_iter0",
+        "fits_path": "ajisai_TWHya_demo/intermediate/clean_iter0.fits",
+        "caltable": null,
+        "selfcal_ms": null
       },
       {
         "iteration": 1,
-        "label": "phase_inf",
+        "label": "phase_EB",
         "calmode": "p",
-        "solint": "inf",
-        "peak_jy_beam": 0.3414744436740875,
-        "rms_jy_beam": 0.001938508008606732,
-        "snr": 176.15322823428323,
-        "dynamic_range": 176.15322823428323,
-        "bmaj_arcsec": 0.55960655212404,
-        "bmin_arcsec": 0.41636654734608,
+        "solint": "EB",
+        "solint_s": null,
+        "peak_jy_beam": 0.33500346541404724,
+        "rms_jy_beam": 0.0022527899440610046,
+        "snr": 148.70603728377415,
+        "dynamic_range": 148.70603728377415,
+        "bmaj_arcsec": 0.55853879451768,
+        "bmin_arcsec": 0.41488677263268003,
+        "threshold_jy": 0.004756197316847135,
         "n_gaincal_solutions": 19,
         "status": "ok",
         "anomaly_reason": null,
-        "image_path": "/scratch1/test_ajisai/ajisai_TWHya_demo/intermediate/clean_sc1.image",
-        "fits_path": "/scratch1/test_ajisai/ajisai_TWHya_demo/intermediate/clean_sc1.fits"
+        "image_path": "ajisai_TWHya_demo/intermediate/clean_sc1.image",
+        "image_base": "ajisai_TWHya_demo/intermediate/clean_sc1",
+        "fits_path": "ajisai_TWHya_demo/intermediate/clean_sc1.fits",
+        "caltable": "ajisai_TWHya_demo/intermediate/sc1.pcal",
+        "selfcal_ms": "ajisai_TWHya_demo/intermediate/selfcal_1.ms"
       },
       {
         "iteration": 2,
-        "label": "phase_6IT",
+        "label": "phase_42.34s",
         "calmode": "p",
-        "solint": "36.288s",
-        "peak_jy_beam": 0.35193559527397156,
-        "rms_jy_beam": 0.0014967576134949923,
-        "snr": 235.1319893754788,
-        "dynamic_range": 235.1319893754788,
-        "bmaj_arcsec": 0.55960655212404,
-        "bmin_arcsec": 0.41636654734608,
-        "n_gaincal_solutions": 1016,
+        "solint": "42.34s",
+        "solint_s": 42.336002349853516,
+        "peak_jy_beam": 0.3453085124492645,
+        "rms_jy_beam": 0.00174642867493555,
+        "snr": 197.72265389653418,
+        "dynamic_range": 197.72265389653418,
+        "bmaj_arcsec": 0.55853879451768,
+        "bmin_arcsec": 0.41488677263268003,
+        "threshold_jy": 0.004756197316847135,
+        "n_gaincal_solutions": 878,
         "status": "ok",
         "anomaly_reason": null,
-        "image_path": "/scratch1/test_ajisai/ajisai_TWHya_demo/intermediate/clean_sc2.image",
-        "fits_path": "/scratch1/test_ajisai/ajisai_TWHya_demo/intermediate/clean_sc2.fits"
+        "image_path": "ajisai_TWHya_demo/intermediate/clean_sc2.image",
+        "image_base": "ajisai_TWHya_demo/intermediate/clean_sc2",
+        "fits_path": "ajisai_TWHya_demo/intermediate/clean_sc2.fits",
+        "caltable": "ajisai_TWHya_demo/intermediate/sc2.pcal",
+        "selfcal_ms": "ajisai_TWHya_demo/intermediate/selfcal_2.ms"
       },
       {
         "iteration": 3,
-        "label": "phase_3IT",
+        "label": "phase_187.5s",
         "calmode": "p",
-        "solint": "18.144s",
-        "peak_jy_beam": 0.3548274338245392,
-        "rms_jy_beam": 0.0014734802534803748,
-        "snr": 240.80908650552547,
-        "dynamic_range": 240.80908650552547,
-        "bmaj_arcsec": 0.55960655212404,
-        "bmin_arcsec": 0.41636654734608,
-        "n_gaincal_solutions": 1926,
+        "solint": "187.5s",
+        "solint_s": 187.48801040649414,
+        "peak_jy_beam": 0.34829241037368774,
+        "rms_jy_beam": 0.0016656203954427953,
+        "snr": 209.1067156277804,
+        "dynamic_range": 209.1067156277804,
+        "bmaj_arcsec": 0.55853879451768,
+        "bmin_arcsec": 0.41488677263268003,
+        "threshold_jy": 0.004756197316847135,
+        "n_gaincal_solutions": 207,
         "status": "ok",
         "anomaly_reason": null,
-        "image_path": "/scratch1/test_ajisai/ajisai_TWHya_demo/intermediate/clean_sc3.image",
-        "fits_path": "/scratch1/test_ajisai/ajisai_TWHya_demo/intermediate/clean_sc3.fits"
-      },
-      {
-        "iteration": 4,
-        "label": "amp_inf",
-        "calmode": "a",
-        "solint": "inf",
-        "peak_jy_beam": 0.35590502619743347,
-        "rms_jy_beam": 0.0014439030783250928,
-        "snr": 246.48816914378926,
-        "dynamic_range": 246.48816914378926,
-        "bmaj_arcsec": 0.5558084249497199,
-        "bmin_arcsec": 0.41462904214872,
-        "n_gaincal_solutions": 19,
-        "status": "ok",
-        "anomaly_reason": null,
-        "image_path": "/scratch1/test_ajisai/ajisai_TWHya_demo/intermediate/clean_sc4.image",
-        "fits_path": "/scratch1/test_ajisai/ajisai_TWHya_demo/intermediate/clean_sc4.fits"
+        "image_path": "ajisai_TWHya_demo/intermediate/clean_sc3.image",
+        "image_base": "ajisai_TWHya_demo/intermediate/clean_sc3",
+        "fits_path": "ajisai_TWHya_demo/intermediate/clean_sc3.fits",
+        "caltable": "ajisai_TWHya_demo/intermediate/sc3.pcal",
+        "selfcal_ms": "ajisai_TWHya_demo/intermediate/selfcal_3.ms"
       }
     ]
-  }
+  },
+  "final_ms": {
+    "path": "ajisai_TWHya_demo/final_selfcal.ms",
+    "stage": 3,
+    "source_ms": "ajisai_TWHya_demo/intermediate/selfcal_3.ms",
+    "columns": "DATA",
+    "reason": "DATA column of the selected stage (self-calibrated visibilities), split without MODEL/CORRECTED"
+  },
+  "final_image": {
+    "made": true,
+    "stage": 3,
+    "started_from": {
+      "restarted": true,
+      "stage": 3,
+      "image_base": "ajisai_TWHya_demo/intermediate/clean_sc3",
+      "nterms": 1,
+      "copied": [
+        "final_clean.image",
+        "final_clean.model",
+        "final_clean.residual",
+        "final_clean.psf",
+        "final_clean.pb",
+        "final_clean.sumwt",
+        "final_clean.mask"
+      ],
+      "rule": "the final image continues the selected stage's CLEAN (same data, geometry, nterms, scales and mask); from scratch only when its products are missing"
+    },
+    "vis": "ajisai_TWHya_demo/final_selfcal.ms",
+    "image_base": "ajisai_TWHya_demo/intermediate/final_clean",
+    "image": "ajisai_TWHya_demo/intermediate/final_clean.image",
+    "fits": "ajisai_TWHya_demo/intermediate/final_clean.fits",
+    "products": {
+      "image": "ajisai_TWHya_demo/intermediate/final_clean.image",
+      "model": "ajisai_TWHya_demo/intermediate/final_clean.model",
+      "residual": "ajisai_TWHya_demo/intermediate/final_clean.residual",
+      "psf": "ajisai_TWHya_demo/intermediate/final_clean.psf",
+      "pb": "ajisai_TWHya_demo/intermediate/final_clean.pb",
+      "mask": "ajisai_TWHya_demo/intermediate/final_clean.mask"
+    },
+    "nterms": 1,
+    "sigma_th_jy": 0.0015853991056157116,
+    "depth_schedule": [
+      3.0,
+      2.0,
+      1.0,
+      0.5
+    ],
+    "steps": [
+      {
+        "nsigma": 3.0,
+        "threshold_jy": 0.004756197316847135,
+        "aperture_npix": 1665,
+        "aperture_centre_pix": null,
+        "aperture_shift_pix": null,
+        "aperture_parts": [
+          {
+            "n_pix": 837,
+            "centre_xy_pix": [
+              119.23178016726403,
+              124.68339307048984
+            ],
+            "shift_xy_pix": [
+              6,
+              0
+            ],
+            "omega_r_pix": 12.290471444684044,
+            "omega_clean_pix": 28.278330760649595,
+            "measured": false,
+            "f_unc_jy": null,
+            "sigma_f_jy": null,
+            "restored_bias_jy": null
+          },
+          {
+            "n_pix": 828,
+            "centre_xy_pix": [
+              60.3756038647343,
+              202.05555555555554
+            ],
+            "shift_xy_pix": [
+              65,
+              -77
+            ],
+            "omega_r_pix": 13.621056490525007,
+            "omega_clean_pix": 28.278324836317868,
+            "measured": false,
+            "f_unc_jy": null,
+            "sigma_f_jy": null,
+            "restored_bias_jy": null
+          }
+        ],
+        "aperture_warnings": [
+          "CLEAN-mask part 1 of 2 (837 px, centre (119.2, 124.7) px): the dirty beam summed over it is 12.29 px, not above 0.5 x the CLEAN beam summed over it (28.28 px); its residual is no measurable flux and is left out of F_unc and sigma_F",
+          "CLEAN-mask part 2 of 2 (828 px, centre (60.4, 202.1) px): the dirty beam summed over it is 13.62 px, not above 0.5 x the CLEAN beam summed over it (28.28 px); its residual is no measurable flux and is left out of F_unc and sigma_F",
+          "no part of the CLEAN mask has a measurable F_unc: F_corr = F_model, and the CLEAN-depth rule uses only the change of F_corr"
+        ],
+        "omega_r_pix": null,
+        "omega_clean_pix": 28.278330761276685,
+        "residual_rms_jy": 0.0016405154792414433,
+        "sigma_source": "residual rms outside the aperture",
+        "f_model_jy": 2.088431561693886,
+        "f_unc_jy": null,
+        "f_corr_jy": 2.088431561693886,
+        "sigma_f_jy": null,
+        "sigma_f_method": null,
+        "sigma_f_fallback": null,
+        "noise_corr_area_beams": null,
+        "sigma_f_rel_uncertainty": null,
+        "sigma_f_beam_formula_jy": null,
+        "restored_bias_jy": 0.0,
+        "width_jy": 0.02088431561693886,
+        "f_unc_within_width": false,
+        "f_corr_change_jy": null,
+        "f_corr_change_within_width": false,
+        "stop": false,
+        "reason": "no part of the CLEAN mask has a measurable F_unc: F_corr = F_model (no previous stage to compare with)",
+        "stall": null
+      },
+      {
+        "nsigma": 2.0,
+        "threshold_jy": 0.0031707982112314233,
+        "aperture_npix": 1665,
+        "aperture_centre_pix": null,
+        "aperture_shift_pix": null,
+        "aperture_parts": [
+          {
+            "n_pix": 837,
+            "centre_xy_pix": [
+              119.23178016726403,
+              124.68339307048984
+            ],
+            "shift_xy_pix": [
+              6,
+              0
+            ],
+            "omega_r_pix": 12.290471444684044,
+            "omega_clean_pix": 28.278330760649595,
+            "measured": false,
+            "f_unc_jy": null,
+            "sigma_f_jy": null,
+            "restored_bias_jy": null
+          },
+          {
+            "n_pix": 828,
+            "centre_xy_pix": [
+              60.3756038647343,
+              202.05555555555554
+            ],
+            "shift_xy_pix": [
+              65,
+              -77
+            ],
+            "omega_r_pix": 13.621056490525007,
+            "omega_clean_pix": 28.278324836317868,
+            "measured": false,
+            "f_unc_jy": null,
+            "sigma_f_jy": null,
+            "restored_bias_jy": null
+          }
+        ],
+        "aperture_warnings": [
+          "CLEAN-mask part 1 of 2 (837 px, centre (119.2, 124.7) px): the dirty beam summed over it is 12.29 px, not above 0.5 x the CLEAN beam summed over it (28.28 px); its residual is no measurable flux and is left out of F_unc and sigma_F",
+          "CLEAN-mask part 2 of 2 (828 px, centre (60.4, 202.1) px): the dirty beam summed over it is 13.62 px, not above 0.5 x the CLEAN beam summed over it (28.28 px); its residual is no measurable flux and is left out of F_unc and sigma_F",
+          "no part of the CLEAN mask has a measurable F_unc: F_corr = F_model, and the CLEAN-depth rule uses only the change of F_corr"
+        ],
+        "omega_r_pix": null,
+        "omega_clean_pix": 28.278330761276685,
+        "residual_rms_jy": 0.0015738040626269683,
+        "sigma_source": "residual rms outside the aperture",
+        "f_model_jy": 2.109237406943802,
+        "f_unc_jy": null,
+        "f_corr_jy": 2.109237406943802,
+        "sigma_f_jy": null,
+        "sigma_f_method": null,
+        "sigma_f_fallback": null,
+        "noise_corr_area_beams": null,
+        "sigma_f_rel_uncertainty": null,
+        "sigma_f_beam_formula_jy": null,
+        "restored_bias_jy": 0.0,
+        "width_jy": 0.021092374069438022,
+        "f_unc_within_width": false,
+        "f_corr_change_jy": 0.020805845249916022,
+        "f_corr_change_within_width": true,
+        "stop": true,
+        "reason": "F_corr changed by 20.8 mJy since the previous stage <= max(3 sigma_F, 1% F_corr) = 21.1 mJy",
+        "stall": null
+      }
+    ],
+    "converged": true,
+    "stall": null,
+    "stop_nsigma": 2.0,
+    "aperture": {
+      "kind": "clean_mask",
+      "path": "ajisai_TWHya_demo/intermediate/final_clean.mask",
+      "npix": 1665
+    },
+    "stats": {
+      "peak_jy_beam": 0.34786099195480347,
+      "rms_jy_beam": 0.0015972377576067521,
+      "snr": 217.7891114194713,
+      "dynamic_range": 217.7891114194713,
+      "bmaj_arcsec": 0.55853879451768,
+      "bmin_arcsec": 0.41488677263268003,
+      "bpa_deg": -56.0094909668,
+      "rms_info": {
+        "rms": 0.0015972377576067521,
+        "method": "sigma_clip_excl",
+        "n_kept": 44324,
+        "n_total_finite": 46265,
+        "justification": {
+          "method": "sigma_clip_excl",
+          "sigma": 3.0,
+          "maxiters": 5,
+          "exclude_factor_beam": 5.0,
+          "exclude_radius_pix": 24.978403629597622,
+          "beam_pix": 4.995680725919525,
+          "clip_correction": 0.9848461864497807,
+          "n_beams_outside": 1567.4054662735275,
+          "min_beams": null,
+          "rms_rel_uncertainty": 0.0126293013405352,
+          "fallback": "none",
+          "description": "3-sigma iterative clipping (astropy.stats.sigma_clipped_stats) after excluding a central circle of radius 5.0 x beam from the image, the clipped std divided by 0.98485 (sigma for Gaussian noise). Validated to agree with annulus method within 1% on a test image."
+        }
+      }
+    },
+    "warnings": [
+      "final image: CLEAN-mask part 1 of 2 (837 px, centre (119.2, 124.7) px): the dirty beam summed over it is 12.29 px, not above 0.5 x the CLEAN beam summed over it (28.28 px); its residual is no measurable flux and is left out of F_unc and sigma_F",
+      "final image: CLEAN-mask part 2 of 2 (828 px, centre (60.4, 202.1) px): the dirty beam summed over it is 13.62 px, not above 0.5 x the CLEAN beam summed over it (28.28 px); its residual is no measurable flux and is left out of F_unc and sigma_F",
+      "final image: no part of the CLEAN mask has a measurable F_unc: F_corr = F_model, and the CLEAN-depth rule uses only the change of F_corr"
+    ],
+    "rule": "stop when |F_unc| <= max(3 sigma_F, 0.01 F_corr) or |Delta F_corr| <= the same width; the aperture (the CLEAN mask) is taken part by part (its 4-connected parts): F_corr = F_model + sum_k S_k/Omega_R,k with S_k the residual summed over part k and Omega_R,k the PSF summed over the part with its peak on the part's centre (centroid, or the deepest pixel nearest to it when the centroid falls outside the part), over the parts with Omega_R,k > 1/2 Omega_clean,k (the others are left out and warned; none measured: F_corr = F_model and only its change counts); sigma_F is the noise of F_unc = sum_k w_k S_k (w = 1/Omega_R,k) taken from the residual's own noise autocorrelation C(lag) over the pixels with data outside the mask grown by 3 beam FWHMs, sigma_F^2 = sum_lag C(lag) A_w(lag) (each step's sigma_f_method is 'noise_acf'); only when the autocorrelation cannot be measured (fewer than 10 Omega_beam noise pixels, or a variance <= 0; warned, sigma_f_method 'beam_formula') the one-beam formula sigma_F^2 = sum_k sigma^2 N_k min(N_k, Omega_beam)/Omega_R,k^2 is used, with sigma the residual rms outside the aperture (3-sigma clipped std / 0.98485); the pixels with data only (masked exact zeros, the mosaic gridder's cut at pblimit, left out)"
+  },
+  "selfcal": {
+    "mode": "data",
+    "spec": "data-driven phase self-calibration",
+    "rules": {
+      "g1_snr_min": 5.0,
+      "gaincal_minsnr": 3.0,
+      "accept": "corrected held-out improvement > max(1 sigma, 0) (phase stages have no floor)",
+      "acceptance_mode": "heldout",
+      "stage1_skip": "corrected held-out improvement < -2 sigma",
+      "dr_veto": "from stage 2 on (constants stage and re-solves included) a held-out-accepted stage whose image dynamic range is below the previous applied stage's is not applied (rejected, stop)",
+      "max_phase_stages": 3,
+      "resolve_max": 5,
+      "loss_table": {
+        "snr": [
+          2.0,
+          2.5,
+          3.0,
+          4.0,
+          5.0,
+          7.0,
+          10.0,
+          20.0
+        ],
+        "neg_ln_C": [
+          0.844,
+          0.4,
+          0.198,
+          0.0856,
+          0.0492,
+          0.0233,
+          0.0113,
+          0.0027
+        ]
+      },
+      "amplitude": {
+        "accept": "corrected held-out residual improvement dE_corr = dE_raw + Pi_half/2 > 2 sigma, no floor; sigma = parametric: sqrt(sum_held s P [4 (g - 1)^2 + 6 v]) / sum_held P (thermal, from the weights; J0, JT, JMIN and the split-half estimators recorded only)",
+        "select": "scan or per-spw candidate only when it beats the EB candidate by > 2 paired sigma",
+        "gate": "SNR_i(T) sigma_a >= 2 (predicted SNR from the model and the weights)",
+        "outlier": "|a - 1| > 5 sigma_a after the provisional normalisation: not applied, warned",
+        "normalisation": "per EB and solved spw group, the W-weighted mean of ln a over antennas and intervals is 0 (W = sum w|M|^2); solutions not applied count as 1; not CASA solnorm",
+        "e1": "sigma_a x snr_eb > 2",
+        "e3": "G - E_cl n_p/n_d > 3 sqrt(2 n_p) (cells of predicted SNR >= 5)",
+        "e3b": "stage not attempted when some EB's data/model ratio has a trend in log |uv| that antenna gains cannot represent: D = R1 - R_ab > chi2_(1-0.001)(k) (8 bins, merged to >= 3 baselines)",
+        "scan_common_mode": "scan candidate refused when the rms of its common time variation > 3 x the rms expected from noise and independent antenna variations",
+        "closure_after": "E_cl increase > 3 sigma (paired antenna jackknife): not applied",
+        "scale_floor": 0.001,
+        "constants": {
+          "AMP_ACCEPT_SIGMA": 2.0,
+          "AMP_SELECT_SIGMA": 2.0,
+          "AMP_GATE": 2.0,
+          "AMP_OUTLIER": 5.0,
+          "AMP_SCALE_FLOOR": 0.001,
+          "CLOSURE_SNR_MIN": 5.0,
+          "CLOSURE_NSIGMA": 3.0,
+          "CLOSURE_AFTER_NSIGMA": 3.0,
+          "UV_TREND_BINS": 8,
+          "UV_TREND_MIN_BASELINES": 3,
+          "UV_TREND_ALPHA": 0.001,
+          "COMMON_MODE_REFUSE_NSIGMA": 3.0
+        },
+        "spec": "held-out amplitude self-calibration",
+        "schedule": "never"
+      },
+      "candidate_step": "least common multiple of the integration times (within 1%) up to 4 x the longest, else the median integration time",
+      "nearest_trigger_two_D_rad2": 1.0,
+      "applycal_interp": "linearPDperobs",
+      "phase_solver": "ml",
+      "ml_gate": "valid and G1 (predicted SNR >= 5) and z_cv >= 2 (band-half cross-validated in-phase SNR)",
+      "ml_n_iter": 200,
+      "ml_loss_table": {
+        "snr": [
+          2.0,
+          2.5,
+          3.0,
+          4.0,
+          5.0,
+          7.0,
+          10.0,
+          20.0
+        ],
+        "neg_ln_C": [
+          0.5917,
+          0.2829,
+          0.1524,
+          0.0709,
+          0.0425,
+          0.0212,
+          0.0101,
+          0.0025
+        ]
+      },
+      "h3_rule": "walk_ab",
+      "per_antenna": "on",
+      "per_antenna_rule": "h_fisher_w_5: each antenna the shortest interval >= the stage's at which its network Fisher SNR >= 5; applied when the paired held-out difference > 1 sigma"
+    },
+    "combine_spw": "all",
+    "spw_policy": "auto",
+    "spw_policy_override": null,
+    "spw_rule": "stage 1 per spw (and per polarisation when its SNR allows); shorter stages with the spws combined, applied with spwmap and linearPD, unless the held-out test adopts a per-baseband or per-spw solve; the per-spw constants re-measured after the short stages (constants stage)",
+    "stages": [
+      {
+        "stage": 1,
+        "decision": "apply",
+        "reason": "stage 1 (one solution per EB): corrected held-out improvement +0.01070 >= -2 sigma (-0.01078); applied",
+        "spw_mode": "spw"
+      },
+      {
+        "stage": 2,
+        "decision": "apply",
+        "reason": "corrected held-out improvement +0.00897 > 1 sigma = 0.00202; accepted",
+        "spw_mode": "spw"
+      },
+      {
+        "stage": 3,
+        "decision": "apply",
+        "reason": "corrected held-out improvement +0.000773 > 1 sigma = 0.00022; accepted",
+        "spw_mode": "spw"
+      }
+    ],
+    "constants_stage": {
+      "attempted": false,
+      "reason": "one spectral window"
+    },
+    "resolve_stages": {
+      "attempted": false,
+      "max": 5,
+      "stages": [],
+      "reason": "no constants stage"
+    },
+    "amplitude_stage": {
+      "attempted": false,
+      "decision": "not_attempted",
+      "reason": "schedule.amplitude='never'",
+      "preconditions": {
+        "depth_rule_met": null,
+        "mask_growth_stopped": null,
+        "peak_snr": null,
+        "dr_lim_coherent": null,
+        "dr_lim_incoherent": null,
+        "limiting": null,
+        "uv_trend": null
+      },
+      "per_eb": {},
+      "candidates": [],
+      "table": null,
+      "checks": {},
+      "products": {}
+    },
+    "accepted_stages": [
+      1,
+      2,
+      3
+    ],
+    "best_stage": 3,
+    "stop_reason": "the limit of 3 phase stages was reached",
+    "loop_stop_reason": "the limit of 3 phase stages was reached",
+    "g2_split": "time",
+    "spwmap": null,
+    "spwmap_record": null,
+    "split_note": null,
+    "it_step": {
+      "rule": "single",
+      "step_s": 6.048000335693359,
+      "distinct_s": [
+        6.048000335693359
+      ],
+      "lcm_s": null,
+      "multiples": null,
+      "rtol": 0.01,
+      "max_factor": 4.0,
+      "warning": null
+    },
+    "time_geometry": {
+      "rule": "integrations from INTERVAL (slots of the median INTERVAL from the first row of each scan, fully flagged rows included)",
+      "per_observation": {
+        "0": {
+          "int_time_s": 6.048000335693359,
+          "source": "median spacing of adjacent integration slots (agrees with INTERVAL)",
+          "interval_median_s": 6.048,
+          "slot_spacing_median_s": 6.048000335693359,
+          "n_integrations": 266,
+          "n_distinct_times": 270,
+          "note": "270 distinct TIME values on 266 integrations: rows of one integration carry different times (time-averaged data whose input lacked rows); gaincal bins the rows by their own TIME"
+        }
+      },
+      "warnings": []
+    },
+    "ml_unavailable": null
+  },
+  "deleted_files": [
+    {
+      "path": "ajisai_TWHya_demo/intermediate/clean_iter0.model.ft_cover",
+      "bytes": 358695,
+      "reason": "stale or temporary working file, removed before it is written again"
+    },
+    {
+      "path": "ajisai_TWHya_demo/intermediate/selfcal_1_applycal.tmp.ms",
+      "bytes": 111678400,
+      "reason": "applycal receptacle of the stage, removed after its split"
+    },
+    {
+      "path": "ajisai_TWHya_demo/intermediate/clean_sc1.model.ft_cover",
+      "bytes": 358695,
+      "reason": "stale or temporary working file, removed before it is written again"
+    },
+    {
+      "path": "ajisai_TWHya_demo/intermediate/selfcal_2_applycal.tmp.ms",
+      "bytes": 111686848,
+      "reason": "applycal receptacle of the stage, removed after its split"
+    },
+    {
+      "path": "ajisai_TWHya_demo/intermediate/clean_sc2.model.ft_cover",
+      "bytes": 358695,
+      "reason": "stale or temporary working file, removed before it is written again"
+    },
+    {
+      "path": "ajisai_TWHya_demo/intermediate/selfcal_3_applycal.tmp.ms",
+      "bytes": 111695296,
+      "reason": "applycal receptacle of the stage, removed after its split"
+    },
+    {
+      "path": "ajisai_TWHya_demo/intermediate/clean_sc3.model.ft_cover",
+      "bytes": 358695,
+      "reason": "stale or temporary working file, removed before it is written again"
+    }
+  ]
 }

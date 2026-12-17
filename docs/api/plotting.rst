@@ -1,13 +1,14 @@
 ``ajisai.plotting`` — diagnostic figures
 ========================================
 
-.. automodule:: ajisai.plotting
-   :no-members:
+.. py:module:: ajisai.plotting
 
-The three functions below are what ``run()`` calls at the end of a
-pipeline; they are also importable from the top-level ``ajisai`` namespace.
+``run()`` draws the reference-antenna figure during MS inspection.
+It creates the summary and image gallery when writing the final outputs.
+Missing images have status panels. The top-level ``ajisai`` package
+also exports the three plotting functions.
 See :doc:`../outputs` for what each figure shows and
-:class:`ajisai.PlotConfig` for the options that ``run()`` passes through.
+:class:`~ajisai.core.PlotConfig` for the options that ``run()`` passes through.
 
 
 Figures written by ``run()``

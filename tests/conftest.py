@@ -9,12 +9,14 @@ Test layering
 * CASA-required tests: marked with ``@pytest.mark.casa``. These need a
   working CASA environment (either monolithic or modular) and a real MS.
   They are skipped automatically when CASA is not importable.
-* End-to-end tests (Phase 1.8): full ``AJISAI(cfg).run()`` invocations
-  on a tiny test MS. Not yet implemented.
+* End-to-end tests run the pipeline on small simulated measurement sets.
 
 Fixtures here are CASA-free helpers used by the unit tests.
 """
 from __future__ import annotations
+
+import faulthandler
+import os
 
 import matplotlib
 
@@ -24,6 +26,21 @@ matplotlib.use("Agg")
 import numpy as np  # noqa: E402
 import pytest
 from astropy.io import fits
+
+
+# A test that hangs prints the thread stacks and exits after AJISAI_TEST_TIMEOUT_S seconds
+# (default 1800; 0 disables the timeout).
+_TEST_TIMEOUT_S = float(os.environ.get("AJISAI_TEST_TIMEOUT_S", "1800"))
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item, nextitem):
+    # armed around the whole test, its fixtures' setup included: a module- or session-scoped fixture that runs a
+    # pipeline starts before any function-scoped fixture, so the watchdog covers fixture setup too.
+    if _TEST_TIMEOUT_S > 0:
+        faulthandler.dump_traceback_later(_TEST_TIMEOUT_S, exit=True)
+    yield
+    faulthandler.cancel_dump_traceback_later()
 
 
 @pytest.fixture(scope="session")

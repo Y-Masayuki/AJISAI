@@ -10,23 +10,18 @@ script that reliably performs it on a new dataset is still tedious and
 error-prone, and the choices made in such scripts are rarely recorded in
 a form that others can check.
 
-AJISAI does not aim for feature breadth. Instead, it is a tool optimized
-for **reproducibility and explainability**. Specifically:
-
-- AJISAI's parameter choices are deterministic given the input MS and
-  the config. The same MS + same config always produces the same
-  number of iterations, the same gain tables, and the same final image.
-- Every parameter choice is recorded with its rationale in a structured
-  `justification.json` file, so the reduction is auditable in publications.
-- The codebase is small and focused on ALMA continuum imaging, so it is
-  easy to read, test, and extend.
+AJISAI makes reductions easier to check and repeat. Its automated rules
+are deterministic for fixed data, configuration, software and mask inputs.
+Interactive masking supplies additional input, and CASA versions differ
+in how they interpolate phases. Record both the environment and masks
+along with `justification.json`.
 
 The intended use cases are:
 
 1. **Reproducible production self-calibration** for users who want a
    deterministic, well-documented pipeline and an audit trail.
-2. **Cross-validation of other self-cal results**, since AJISAI's fixed
-   schedule and explicit logging make it a useful reference.
+2. **Cross-validation of other self-cal results**, since AJISAI's
+   recorded decisions and explicit logging make it a useful reference.
 3. **Pedagogy.** Reading AJISAI's code and justification log is an
    accessible introduction to the practical art of self-calibration.
 
@@ -34,137 +29,421 @@ The intended use cases are:
 
 ### Fire-and-forget
 
-The minimum required input is the path to a measurement set. Every other
-parameter has a sensible default that AJISAI derives from the data
-itself: the reference antenna comes from a flag-stats-plus-geometric-
-center hybrid; the cell size and image size come from the baseline
-distribution and the ALMA primary beam; the noise threshold comes from
-the dirty image; and so on. Users who want to override any default can
-do so via the config; users who do not need to read about every option
-to get started.
+Only the measurement set path is required. Fixed defaults include
+Briggs robust 0.5, one Taylor term and a CLEAN gain of 0.1.
+AJISAI uses flag statistics and antenna positions to select a reference.
+It derives image geometry from UV coverage and the primary beam, and
+estimates thermal noise from dirty images. You can override these defaults.
 
 ### Justification-based
 
-Every parameter choice is recorded in `justification.json` with the
-reason. For example, the refant entry contains not only the chosen
-antenna but also the strategy, the flag threshold, the candidate list
-with positions and flag fractions, and the geometric center. This is
-intended to make the reduction reproducible by anyone with the same MS
-and the published `justification.json`.
+`justification.json` records the configuration, measurements and reasons
+for principal decisions. For instance, the hybrid reference record gives
+the selected antenna, flag threshold, positions and flag fractions.
+This helps explain the choice. Repeating a solve also requires the data
+and model it used.
 
-This is the "J" in AJISAI's name. It is the feature that most clearly
-distinguishes AJISAI from black-box pipelines.
+### Antenna rows and the reference
 
-### Deterministic
+Within an MS the zero-based ANTENNA row is the key across observations.
+Keep NAME, STATION, POSITION, MAIN presence and fully flagged and total
+row counts aligned by row. A baseline counts once per endpoint, once
+for an autocorrelation. Name totals are for display. The baseline-length
+distribution retains its separate convention.
 
-AJISAI runs a fixed self-cal schedule to completion. The default
-schedule is three phase-only iterations (`solint = inf`, `6*IT`,
-`3*IT`) followed by one amplitude iteration (`solint = inf`), where
-`IT` is the average integration time of the MS. The schedule never
-shortens or extends based on intermediate image quality. After all
-iterations complete, AJISAI selects the best one by dynamic range
-(peak / RMS_offsource).
+For reference selection, read the selected field or joint fields
+in bounded row blocks of one verified FLAG shape. A row is fully flagged
+only when FLAG is set for every correlation and channel. Ignore FLAG_ROW
+in this statistic. Carry just two integer counts per antenna row across
+blocks. Divide after all blocks, pooling both counts by name first for
+name-based output only. A zero total gives a fraction of 1.0.
 
-AJISAI deliberately does not use adaptive rollback, in which each
-iteration's outcome is evaluated and the iteration is discarded if the
-noise gets worse. Adaptive rollback can produce better images for
-marginal datasets, but it makes the behaviour data-dependent at run time
-— the same config can produce different numbers of iterations on
-different MSes, which complicates publication-grade reproducibility.
-AJISAI chooses determinism over adaptivity.
+Open MAIN, resolve the field selection and read the selected rows before
+reading ANTENNA.NAME. Check the FLAG column shapes before reading blocks
+of values. A change in correlation or channel count within a selected
+DATA_DESC_ID, even across blocks, is a read error. Return no counts on
+failure. Read each FLAG cell once, including the first. Shapes may differ
+between data descriptions.
 
-Anomalies (iterations where, e.g., the dynamic range drops by more
-than 50%, or gaincal returns no solutions) are still detected, but
-they are *logged* into the justification file rather than altering the
-pipeline flow.
+When all of MAIN has one shape, read it in table order. A fixed
+column supplies its shape once. For a variable column, ask TaQL for the
+first row with a different shape, checking both axes together. If the
+shape cannot be verified, split the selection by DATA_DESC_ID and check
+each group before reading it. Use bounded batches of per-row shape strings
+when the native check cannot establish uniformity.
+
+For a field selection, scan FIELD_ID in bounded blocks without retaining
+a row number for every match. Filter after reducing FLAG only when the
+shape proof covers all of MAIN, including unselected rows in the block.
+Otherwise verify the selected runs of each data description across block
+boundaries, then rescan and read FLAG only within those runs.
+
+Check antenna ids after reading ANTENNA.NAME. Preserve the exceptions
+of counting all selected rows together. Check totals before fully flagged
+counts, adding the first endpoint to the second excluding autocorrelations
+in each case. Preserve the type and text of errors from negative indices
+and incompatible histogram lengths. After both sums, a total length
+different from the ANTENNA row count raises
+`ValueError("MAIN antenna id outside ANTENNA")`.
+
+When a strategy skips flag measurement, as for a manually specified row,
+`antenna_row_counts` is `None` (JSON `null`). The zeros in
+`antenna_flag_frac` then stand for unmeasured fractions.
+
+Choose the reference once. Hybrid takes the row nearest the 3-D centroid
+of rows with data among those below the flag threshold, dropping the
+threshold if necessary. Break ties in table order. An integer selects a
+row. A unique manual name selects its row. For a repeated manual name use
+hybrid restricted to its rows with data, keeping the same centroid, and
+fail if none has data. Record the reason and `refant_id`. Use that row for
+evaluation, solving, checks and amplitude calibration.
+At the gaincal boundary keep a unique
+name unchanged and send the decimal row for a repeated name. The stage
+re-solve of a stage recorded by name alone compares with the first row of
+a repeated name and sends the name to gaincal, as that stage's own solve
+did; it records `refant_rows` and `refant_id_from`. Check
+NAME, STATION and POSITION in order before reusing row numbers, including
+the amplitude receiving copy, original gate table and fresh skeleton.
+A concat selection may supply the populated field ids from the row scan.
+
+Record the substitute and reason per affected solution interval. Phase
+solutions use the largest baseline count and Fisher grounding uses the
+largest information row sum. Names play no part. Record missing solutions
+separately. CASA's internal choices are independent. In `refant_fallbacks`,
+`solve_index` counts solves from zero, including those with no substitution.
+For an ML table the full solution comes first, followed by the two band
+halves. The record gives the candidate, observation, spectral group,
+interval index, time and actual `refant_id` (null without a solution).
+The `gaincal_refant` string records the request sent to CASA.
+Read ANTENNA2 before editing each gaincal table. Treat a table as
+amplitude only if its solve record gives `calmode='a'` or identifies an
+`ap` skeleton with `applied='amplitude only'` whose gains are replaced
+by amplitudes at zero phase. This includes the line re-solve. A phase
+solution, including an ML phase skeleton or an `ap` solve retaining
+phase, requires a valid reference on every valid row.
+
+In `casa_references` count each row with any unflagged cell once.
+Use `counts_by_id` for actual references and `unrecorded_count` for
+ANTENNA2 = −1 (no reference recorded). Allow −1 only for amplitude-only
+tables, without a substitution or a phase-origin comparison. Reject all
+other out-of-range ids on valid rows. Record CASA substitutions by
+observation, spectral window, time and row. Warn on a same-name substitution.
+A complete correction has its own phase origin, including when applied
+before another solve. A skeleton contributes no phase after the ML or
+amplitude write. In a common-first stage each component cancels its
+phase origin across the baseline when both ends use the same components.
+If a common-only or residual-only correction is mixed with a different
+combination, require matching actual origins for that observation,
+window and polarisation before writing the merged phases. For a line re-solve joining different antennas from
+separate CASA phase solves of one stage, the surviving groups must share a
+constant reference or identical reference sequences by time in each
+observation and window. Check membership even for one partial table.
+
+Row-indexed records include unrounded rates, candidate G1 medians and
+failed ids, reference SNR, Fisher scores, proposed assignments and reasons,
+applied intervals and gate counts. Missing numbers are null. Name fields
+retain the last finite rate or G1 median, last assignment and Fisher entry,
+last available ML fraction and summed gaincal counts. Plot indices follow
+table order including repeats. Re-read the restricted tables before use.
+Require disjoint row groups and no unflagged solution outside its group.
+A member may have no good solution. These checks leave thresholds,
+candidate order, held-out tests and assignment by row unchanged.
+
+### Deterministic and data-driven
+
+The default `SelfcalSchedule(mode="data")` chooses phase intervals using
+predictions and held-out evidence. Same-data image quality can improve
+when a short interval fits noise. A fixed multiple of the integration
+time can also represent very different durations across execution blocks
+(EBs). The default schedule therefore tests the correction on other data
+and checks for a decline in image dynamic range before retaining it.
+
+**What decides a solution interval.** A long interval leaves atmospheric
+phase changes uncorrected. A short interval increases solution noise.
+A useful approximation to the residual variance per antenna is
+
+    V(T) = a (T/tau0)^beta + kappa L(SNR(T)),   SNR_i(T) = r_i sqrt(T)
+
+The approximate long-baseline coherence is `exp(-V)`. The terms are
+
+- `s`, a noise scale estimated per window from adjacent integrations.
+- `r_i`, the solution SNR rate derived from model power and weights.
+  It predicts `SNR_i(T) = r_i sqrt(T)`. CASA's SNR column measures the
+  solution obtained by `gaincal`.
+- `D_eff(tau) = (tau/tau0)^beta`, the phase structure function from
+  model-weighted lag correlation. Its numerator is free of additive
+  thermal noise bias.
+- `kappa`, the interpolation weight factor, and `a`, the atmospheric
+  coefficient. Both depend on the time sampling and interpolation.
+- `L(SNR) = -ln C`, the solver's coherence loss. Stage 1 and the constants
+  solves use the CASA table. Eligible later stages use the maximum
+  likelihood (ML) table when solved with ML.
+
+Within one stage, `s` and `D_eff` use the same stable ascending order by
+observation, spw, antenna 1, antenna 2 and time. Equal keys retain input
+order. Scan boundaries affect adjacency only. Use the input order directly
+only if the five keys and `geom.k_in_scan` all have shape `(vs.n_rows,)`,
+every time is finite and every adjacent pair is in order. Otherwise use
+a stable sort on those five keys and index by the integer permutation.
+The same conditions apply to standalone measurements. Check each stage
+independently and discard any permutation after the two measurements.
+
+The analytic optimum `T* = [kappa tau0^beta / (a beta r^2)]^(1/(beta+1))`
+illustrates the trade-off between phase variation and solution noise.
+AJISAI records it as a diagnostic when available. It predicts candidate
+variance numerically using sampled times, interpolation weights and
+the loss table of the selected solver.
+
+**How a phase stage is selected**
+
+1. **Instrumental offsets.** Stage 1 fits one solution per EB. Automatic
+   grouping prefers separate spectral windows. If no candidate passes
+   the predicted SNR test (G1) per window, AJISAI tries combined windows.
+   It stops if no candidate passes. It can solve per polarisation if
+   the per-polarisation SNR also passes G1.
+2. **Candidate intervals.** Later stages start with divisors of the median
+   scan length. Extra intervals fill gaps larger than a factor of two.
+   The grid also includes the scan and EB when distinct. For mixed
+   integration times, AJISAI seeks a common multiple within 1% up to
+   four times the longest integration. It falls back to the median.
+3. **Predicted SNR.** G1 requires a median predicted solution SNR of at
+   least 5. Every field of a mosaic must also pass. AJISAI flags individual
+   solutions below 5. CASA solutions have a separate `minsnr` floor of 3
+   by default. ML requires a valid solution and `z_cv ≥ 2` in addition
+   to G1.
+4. **Held-out choice (G2).** Start with promising intervals near the
+   predicted minimum and the EB. Solve on even integrations and evaluate
+   on odd integrations, then reverse the roles. Use frequency halves
+   instead when the median scan has fewer than four integrations and
+   these halves are available. For each direction `h`, let `N_h` be the
+   weighted visibility–model cross sum and `D_h` the weighted model
+   power on the held-out rows. Coherence is `sum_h abs(N_h) / sum_h D_h`.
+   A paired antenna jackknife estimates the uncertainty.
+5. **Choose the interval.** Rule A optimises the loss-corrected score.
+   Rule B chooses one step shorter than the raw optimum, or the shortest
+   candidate if already there. Keep the longer answer. The default
+   window walk tests adjacent intervals when the optimum lies at an edge.
+   If `2 D_eff > 1 rad²`, nearest interpolation can replace linear when
+   it wins by more than two paired standard errors at the chosen interval.
+   Short stages start with combined windows. An available per-window or
+   per-baseband alternative needs a corrected advantage greater than
+   `max(2σ, 0.001)` to replace that grouping.
+6. **Accept or skip.** Stage 1 needs a corrected change ≥ −2σ and finite
+   σ. Otherwise it is skipped and the main loop can continue. Later stages
+   require a corrected improvement strictly greater than 1σ. There is no
+   absolute improvement floor. Nonfinite σ or σ below 10⁻¹⁰ stops the
+   attempt. The loss correction includes the previous stage's term when
+   the new interval is no longer than the previous one.
+7. **Apply and check.** NumPy scores candidates from the stage visibility
+   summary. A second read may be needed for frequency halves. Common-first
+   solving or writing per-antenna tables can require several `gaincal`
+   calls. The loop stops if there are no usable solutions. From stage 2, a strict
+   fall in image dynamic range relative to the previous applied stage
+   vetoes the correction if both values are finite. This check uses
+   the same data as the solve.
+8. **Stop or re-solve.** Up to three main attempts run unless a decision
+   is `stop`. After the loop, automatic grouping with multiple windows
+   and an accepted short stage triggers a per-EB, per-window constants
+   attempt. Acceptance depends on current evidence. An accepted constants
+   stage allows up to five re-solves against successively updated models.
+   The first unaccepted re-solve ends this sequence. The last accepted
+   stage wins, or the initial CLEAN if none passed.
+
+Each numbered data-driven attempt has a `selection` record in
+`justification.json`, including the reason for a skip or stop.
+
+
+**Additional measurements on the same rows and images**
+
+`selection.flag_reasons` lists the applied tables in application order.
+Each entry gives `table`, `n_rows`, `n_solutions`, `n_flagged` and `fraction`.
+A row counts as flagged only when every entry is flagged. The placeholder
+rows (`no_data.count` and `no_data.fraction` of all rows) are excluded from
+the solution count, as in `flagged_solution_fraction`. The first flag that
+survives determines the reason. The keys of `counts` and `fractions` are
+`solve` for the original solve, `g1` for the predicted signal-to-noise gate,
+`zcv` for the remaining cross-validation failures, `assignment` for an antenna
+served by another interval or the previous stage, and `other`. Counts sum to
+`n_flagged`. Fractions use `n_solutions`. For expanded tables,
+`before_expansion` gives the same record before rows were copied to each
+window. Use that record for comparison with the original solve.
+
+`selection.correction_reach` gives `source`, `interp`, `total`, `by_spw`,
+`by_antenna` and `by_uv`. Each summary holds `weight` and `fractions` of
+that weight under `own`, `interpolated` and `previous`. The window and
+antenna splits use decimal row numbers. Count each baseline once overall
+and once for each endpoint in the antenna split. A zero denominator gives
+null fractions.
+
+`by_uv` groups the same weight by projected baseline length. For each row,
+multiply `sqrt(u² + v²)` in metres by the centre frequency of its data
+window in hertz and divide by the speed of light in metres per second.
+The result is in wavelengths. Among rows with positive weight in the
+stage, take the smallest and largest positive lengths. Divide that range
+into 12 equal steps in log10 length. `edges_klambda` lists the 13 edges
+in thousands of wavelengths. Each interior edge belongs to the higher
+bin. The final edge belongs to the last bin. Zero lengths go in the first
+bin. If there is only one distinct positive length, all edges equal it
+and it goes in the last bin.
+
+`bins` lists the 12 summaries in order of increasing length. Each adds
+`weight_fraction`, its weight divided by the stage total. An empty bin
+has zero weight, zero weight fraction and null class fractions. If any
+row with positive weight lacks a usable length, or no such row has a
+positive length, `by_uv` is null. The other summaries remain available.
+
+With `source` set to `summary`, the stage uses the selected rows before
+applying its correction. The weight is the solve weight of the row, split
+equally between the two parallel hands. Only channels with both hands
+usable contribute to that weight. When both hands have the same gain
+flags, the whole weight goes to one class.
+
+The fixed schedule and stages whose summary lacks integration times or
+weights use `source` set to `measurement set`. They sum each unflagged
+hand's positive finite weights on the selected cross-correlations,
+excluding flagged rows. They use channel weights where defined and repeat
+the row weight per channel otherwise.
+
+Use the mapped window or the data window itself after expansion. `perobs`
+limits the search to one observation. `PD` scales phase and leaves flags
+unchanged. Nearest uses one solution (the earlier on a tie). Linear uses
+both neighbours between solution times and just one at a solution time or
+beyond an edge. A baseline is `previous` if either antenna has no usable
+solution or a required solution is flagged, even without a `flag` suffix.
+For each table, the distinct solution times of all antennas in the selected
+window and observations form the slots. The datum's slot is the nearest
+one in time, with ties going to the earlier slot. An antenna has that slot
+if its nearest solution time differs from the slot time by at most half
+the visibility row's integration time. If the integration time is missing
+or non-positive, use half the smallest positive spacing between slots.
+When correction is possible at both ends, the baseline is `own` if both
+antennas have that slot and `interpolated` if either antenna lacks it.
+
+These records describe the trial application even if its image is later
+rejected. Without an application the list is empty and the reach is null.
+The conditional amplitude stage keeps the same keys in
+`amplitude_stage_engine.selection`. A failed read gives an `error` in the
+affected record. Neither diagnostic enters a decision.
+
+For each evaluated G2 candidate, `phase_sums` accumulates the signed
+`weighted_cross_sum = sum(d y h)` and `weighted_prediction_square_sum = sum(d h²)`
+over both held-out halves. Here d is the row model power with its weights,
+d y is the imaginary part of the data times the conjugate model after the
+reference correction, and h is the extra row phase in radians. Use the
+same time or band split, including its interpolation and gate. The ratio
+of these sums clipped to [0, 1] minimizes the linearized squared residual.
+Mask the prediction as well as the data and weights to the held rows,
+leaving the inputs intact. Confine numerical error handling to the two
+extra sums. Record unavailable sums as null. Zero or unavailable prediction
+power leaves `best_fraction` null. Keep these diagnostics
+with the corresponding window mode. Coherence, selection and the phase
+actually applied are unchanged.
+
+Record `peak_tracking` for each imaged stage, including the initial CLEAN,
+from the restored plane already in memory for its statistics. Sample the
+preceding imaged stage's brightest pixel on the current grid only when the
+direction coordinates, pixel increments, reference pixel and shape agree.
+Use zero-based x, y. Record a unique peak at the same pixel as stationary.
+For different pixels compare the two strongest positive local maxima
+among eight neighbours. An exchange of ranks at fixed locations indicates
+a switch. A common pixel displacement preserving both heights is consistent
+with translation. Leave ties, missing evidence and incompatible grids
+undetermined. Check both signed increments and the measured direction
+coordinates, including frame, projection, reference values and rotation.
+Missing grid information precludes comparison. A candidate touching an
+equal neighbour or a missing sample cannot establish a unique peak.
+Do not promote a weaker maximum in its place. A remake replaces the
+measurement for that stage and invalidates comparisons against the
+superseded plane. Clear its position and sample in those later stages
+and record the reason. The
+measurements are optional in the summary and never affect the image centre,
+image metrics, calibration or decisions.
+
+**Conditional amplitude calibration** is off by default. With
+`amplitude="conditional"` a converged phase image can trigger one
+amplitude attempt. The checks include measurable gain scatter and
+a comparison with the combined coherent limit when peak SNR is
+available. The default held-out test requires an improvement above 2σ.
+AJISAI applies only amplitudes. It checks short-baseline flux with the
+model fixed, then checks closure, dynamic range and corrected flux
+after re-imaging. See [Configuration](configuration.md#selfcalschedule).
+
+**Fixed mode** attempts each configured step. A step without usable
+solutions can be skipped. AJISAI selects the highest available
+`quality_metric`. In either mode, `on_iter_anomaly` controls reporting.
+The data-driven stop and veto rules operate separately. For benchmarks,
+`acceptance="same_data_snr"` uses an increase in same-data image SNR for
+acceptance while retaining the held-out interval tests.
+
+## Checking the continuum selection before imaging
+
+Before combining continuum data, check that the selected rows cover
+the intended fields, windows and observations. Compare row counts,
+including duplicates, and effective natural weights for each input and
+the combined MS. A calling pipeline can do this before starting AJISAI.
+
+By default AJISAI selects the lowest populated field ID. A field ID
+or name selects one field. Use `field="*"` to process all populated fields
+together. AJISAI combines fields in the gain solve. Multiple pointings
+need a primary-beam-aware gridder such as `"mosaic"`. Joint multi-field
+runs require `phase_shift=False`.
 
 ## Anatomy of a run
 
-```
-AJISAI(cfg).run() pipeline order:
+1. Validate the configuration and create the work directory.
+2. Read the MS, resolve the field selection and choose a reference antenna.
+   Use the mean integration time from metadata or the median applicable
+   `INTERVAL` as a fallback. Relabel a copy of eligible pre-Cycle-3 ALMA
+   data when requested.
+3. Derive the default cell from `1/(5 u_max)`. Here `u_max` is the
+   maximum usable projected UV distance in wavelengths across windows.
+   Size the image to the smallest dish's 20% primary-beam response.
+4. Make a dirty image. Check the predicted beam against the measured
+   beam and shift a single field if requested.
+5. Estimate noise from Q or V, correcting for leakage of I if possible.
+   Without a parallel-hand pair, use the dirty Stokes I off-source RMS.
+6. Choose default scales of zero, one and three measured beams. Check
+   them against the PSF. Make the initial CLEAN to three times the
+   noise by default. Stage 0 retains the model images. The input MS
+   remains unchanged.
+7. Run the chosen schedule described above. Apply CASA or ML solutions
+   with the selected interpolation to a working copy. Re-image the
+   calibrated data, run the applicable imaging and prediction checks
+   and record decisions, including any dynamic-range veto.
+8. Write the selected data to `final_selfcal.ms`. Try the configured
+   final CLEAN depths until convergence or a stopping condition.
+   If conditional amplitude calibration succeeds, retain the phase MS,
+   add `final_selfcal_amplitude.ms` and deliver the remade image.
+9. Write the [outputs](outputs.md). If no final CLEAN is delivered,
+   `final.*` uses the selected stage image.
 
- 1. validate inputs
- 2. set up working directory
- 3. inspect MS
-    - choose refant (hybrid strategy)
-    - average integration time
-    - on-source time, median frequency
-    - resolve target field
-    - relabel J2000 frames to ICRS (CASA hygiene)
- 4. compute imaging parameters
-    - synthesized beam from 90-percentile baseline
-    - cell size = (effective) beam / cellpix
-    - imsize covers down to 20% primary-beam attenuation
- 5. make dirty image (niter=0)
-    - measure initial off-source RMS
-    - verify actual vs predicted beam (uvtaper check)
- 6. apply phase shift if requested (off by default)
- 7. make initial CLEAN (iteration 0)
-    - save model column for the first gaincal
-    - save the mask file for reuse
- 8. for each iteration in the schedule:
-    - gaincal -> caltable
-    - applycal (calonly mode)
-    - split out corrected data -> new MS
-    - tclean with saved mask -> new image
-    - compute peak/RMS/SNR/DR
-    - detect anomalies (log only)
- 9. select best iteration by DR
-10. write summary CSV, PNG, and justification.json
-```
+### Stage mask growth
+
+Without a search, the attached-growth rule checks for persistent emission
+touching the mask. Caller-supplied candidates can still be tested.
+AJISAI ranks search results and supplied candidates by local significance.
+It subtracts the response of accepted detached parts and, when candidates
+remain, accepted attached parts. A point uses the common peak. A resolved
+source uses a shared fitted shape convolved with each image's own PSF.
+AJISAI repeats discovery and validation on the updated full and split
+residuals. See [Stage-growth validation](configuration.md#stage-growth-validation).
 
 ## At a glance
 
 | Aspect                          | AJISAI                                  |
 |---------------------------------|-----------------------------------------|
-| Self-cal schedule               | Fixed (3 phase + 1 amp by default)      |
-| Behaviour on anomalies          | Log only; pipeline continues            |
-| Number of iterations per run    | Always the same for a given config      |
-| Reference antenna selection     | Flag-stats + geometric center (hybrid)  |
-| RMS estimator                   | Sigma-clip + center exclusion (default) |
-| Best-image criterion            | Dynamic range over all iterations       |
-| Decision audit log              | `justification.json` (structured)       |
-| Supported targets               | ALMA continuum, single field, multi-EB  |
-| Codebase size (LOC)             | ~3000 (focused)                         |
-| Primary use                     | Reproducible production + audit         |
+| Data-driven phase attempts | Up to three main, one constants and five re-solves |
+| Anomalies | Logged separately from stop and veto decisions |
+| Reproducibility | Fix the MS, configuration, software and mask inputs |
+| Reference antenna | Hybrid flag and three-dimensional distance rule |
+| Default RMS | Sigma clipping with central exclusion |
+| Data-mode selection | Last accepted stage, subject to the dynamic-range veto from stage 2 |
+| Fixed-mode selection | Highest available configured image-quality metric |
+| Decision record | `justification.json` |
+| Supported data | ALMA continuum, single field or joint mosaic, one or more EBs |
 
-Use AJISAI when reproducibility, explainability, or educational
-transparency matter more than raw image quality on marginal data.
+## Scope
 
-## Locked-in design choices
-
-These choices were debated during AJISAI's design and are now considered
-load-bearing. Changing them would alter AJISAI's identity:
-
-- **All iterations complete; best chosen by DR; anomalies log-only.**
-  Phase plateau followed by amp recovery is a common pattern on ALMA;
-  rollback would prematurely stop the pipeline in that case.
-
-- **Sigma-clipping with center exclusion for off-source RMS.** Eliminates
-  the user-supplied `target_radius` of the legacy AJISAI script while
-  agreeing with the legacy annulus method to within 1%.
-
-- **Hybrid reference-antenna selection.** Flag-fraction filter + nearest
-  to XY geometric center. Robust on combined / re-imaged MS files where
-  pipeline-derived refant logs are not available.
-
-- **Pixel-accurate phase center via `imstat` max pixel.** Sub-pixel
-  Gaussian fits introduce failure modes for faint or resolved sources;
-  pixel accuracy is sufficient because the first phase self-cal absorbs
-  the residual sub-pixel offset into per-antenna phases.
-
-- **English everywhere in code and docs.** AJISAI is aimed at worldwide
-  ALMA users.
-
-## What AJISAI is not
-
-- It is **not** a general radio-astronomy imaging package. It targets
-  ALMA continuum imaging.
-
-- It is **not** an adaptive optimizer. It does not try to squeeze the
-  best possible image out of a marginal dataset at the expense of
-  reproducibility.
-
-- It does **not** perform continuum-line separation, flagging, or any
-  step that should be done before self-cal. Bring AJISAI a clean,
-  continuum-ready MS.
+Start with a calibrated, flagged, continuum-ready measurement set.
+Prepare the continuum selection and remove unwanted line channels
+before running AJISAI.

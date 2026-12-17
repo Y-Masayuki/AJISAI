@@ -20,7 +20,7 @@ assignees: ""
 
 ## Fit with AJISAI's design policy
 
-AJISAI is built around a deterministic, fixed self-calibration schedule and
+AJISAI is built around a deterministic self-calibration schedule decided from the data and
 explainability through `justification.json`. Proposals that add adaptive
 rollback or heuristic decision-making will not be accepted. See
 [CONTRIBUTING.md](../blob/main/CONTRIBUTING.md#design-policy).

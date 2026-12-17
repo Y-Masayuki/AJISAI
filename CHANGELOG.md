@@ -4,36 +4,127 @@ All notable changes to AJISAI are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.2] - 2026-12-17
+
+This first public 0.3 release covers changes since 0.2.1. The companion API version is `ajisai.ASEBI_API = 17`.
+
+### Changes that alter results of 0.2 runs
+
+- `SelfcalSchedule(mode="data")` now chooses up to three main phase stages and their solution intervals from the data.
+  AJISAI selects the last accepted stage, or the initial image and data if no stage passes.
+- `SelfcalSchedule(mode="fixed")` restores the 0.2 sequence of phase at `inf`, `6*IT`, `3*IT`, then amplitude at `inf`.
+  Fixed mode selects by `AJISAIConfig.quality_metric` and accepts custom `steps` in place of `FIXED_SCHEDULE_STEPS`.
+- `SelfcalSchedule.amplitude="never"` makes data mode phase-only by default. Fixed mode follows `steps`.
+- Data mode requires `gaintype="T"`, `applymode="calonly"`, `applycal_interp` starting with `linear` and only `scan` or `spw` in `combine`.
+- `GainCalConfig` now defaults to `minsnr=3.0` (was 1.5) and `calwt=False` (was `True`), preserving visibility weights.
+  `applycal_interp="linearPDperobs"` replaces `"linearPD"` to keep interpolation within each observation.
+- `ImagingConfig.cell_rule="umax"` sets `cell` to `1/(5 u_max)` using the longest unflagged projected
+  baseline in wavelengths. `cell_rule="percentile"` restores the 90th-percentile rule with `cellpix`.
+- The default `imsize` covers the primary beam down to 20% at the lowest frequency, using the smallest dish (12 m fallback).
+  AJISAI rounds up to an even 5-smooth size (prime factors 2, 3 and 5 only). Set `cell` and `imsize` to fix the grid.
+- `ImagingConfig.gain` rises from 0.05 to 0.1. Default `scales` are now 0, 1 and 3 times the measured
+  dirty beam width in pixels. Use `gain=0.05` and `scales=(0, 10, 30)` for the old defaults.
+- `ImagingConfig.threshold_mode="pure_noise"` sets the same CLEAN threshold for every round at three times
+  the thermal noise (`threshold_nsigma=3`). `threshold_mode="image_rms"` uses `threshold_factor` times the previous RMS.
+- `ImagingConfig.final_depth=(3, 2, 1, 0.5)` continues the selected CLEAN at successively lower multiples
+  of thermal noise until flux converges or the steps run out. `final_depth=()` keeps the selected image.
+- `rms_method="sigma_clip_excl"` and `"sigma_clip"` correct for clipping. At `rms_sigma=3`, dividing by
+  0.98485 raises RMS about 1.5% and lowers S/N and dynamic range by about 1.5% on the same image.
+- AJISAI leaves the input measurement set (`AJISAIConfig.vis`) read-only. Allow extra disk space for copies.
+  Read calibrated visibilities from `DATA` in `final_selfcal.ms`. AJISAI no longer adds `CORRECTED_DATA` to the input.
+- `refant_strategy="hybrid"` uses 3-D distances to the centroid of antennas with data. Flag counts,
+  reference selection and per-antenna intervals distinguish repeated names by zero-based `ANTENNA` row.
 
 ### Added
 
-- `examples/full_config_template.py`: every configuration option with its
-  default value and the allowed alternatives in the comments. Running it
-  unchanged (after setting `vis`) is equivalent to the defaults. Shown on
-  the configuration page of the documentation and linked from the README.
-- `AJISAIConfig.rms_target_radius_arcsec` (default `None`): inner radius,
-  in arcsec, of the off-source annulus for the legacy
-  `rms_method="annulus"`. The pipeline passes it to `compute_rms` for every
-  image, and it is recorded in the `rms_info` of `justification.json`.
+- `mode="data"` first tests one solution per execution block (EB). AJISAI ranks intervals using the noise scale,
+  solution S/N rate and phase structure function. Candidates need a median predicted S/N of at least 5.
+- `AJISAIConfig.acceptance="heldout"` tests gains on alternate integrations or, for short scans, band halves.
+  Stage 1 tolerates a loss of up to 2σ. Later stages need more than 1σ improvement after noise correction
+  and are rejected if dynamic range falls, the uncertainty is unusable or the solution repeats with negligible change.
+- For benchmarks, `acceptance="same_data_snr"` requires S/N to rise on the fitted data. AJISAI still selects intervals on held-out data.
+- `GainCalConfig.spw_mode="auto"` starts with separate windows (SPWs). If stage 1 fails the S/N test, it
+  retries with combined windows. `"spw"` keeps windows separate. Either `"all"` or `combine="scan,spw"` combines them.
+- In `spw_mode="auto"`, shorter stages combine windows unless separate basebands or windows test better.
+  After an accepted short stage, AJISAI can refit per-window constants and repeat the fit up to five times.
+- `stage1_per_polarisation=True` separates polarisations when S/N permits. `stage1_rule="common_first"`
+  fits a common phase before the offsets. The default `"per_part"` fits each part independently.
+- Later short stages use `phase_solver="ml"` for maximum-likelihood (ML) phases with cross-validated S/N ≥ 2.
+  `phase_solver="casa"` selects `gaincal`, also used when the band cannot be split or an ML table fails validation.
+- `h3_rule="walk_ab"` searches neighbouring intervals on held-out data. `"ajisai"` limits the search.
+  For rapid phase changes, `applycal_interp` can switch to nearest if it beats linear by more than 2σ.
+- `per_antenna="on"` lets combined ML solves use different intervals if they beat a common interval by over 1σ.
+  Use `per_antenna="off"` to keep one interval. `applied_by_id` lists the intervals assigned to each antenna row.
+  `per_antenna_band_correction="two_sided"` corrects both tables for noise loss in band comparisons (default `"one_sided"`).
+- `phase_apply="expanded"` scales phases per window before interpolation. The default `"linearPD"` leaves scaling to CASA.
+- `SelfcalSchedule(amplitude="conditional")` can fit amplitudes after the final image converges. AJISAI tests
+  gains per EB, per scan or per EB and window, checks for baseline trends and common variations across antennas,
+  and normalises gains per EB and window group. The default held-out test requires more than 2σ improvement.
+  If closure, image quality and corrected flux checks pass, AJISAI keeps `final_selfcal_amplitude.ms` alongside the phase data.
+- `AJISAIConfig.field="*"` combines all fields with rows for phase and amplitude solves. Data mode checks S/N
+  per field. Multiple fields require `phase_shift=False`. For multiple pointings use a gridder such as `gridder="mosaic"`.
+- `ImagingConfig.phasecenter` sets the image centre. `startmodel` supplies an initial model per Taylor term.
+  `mask_mode="user"` accepts a CRTF region file or CASA mask image through `user_mask`.
+- `ImagingConfig.mask_growth="sfg"` grows a copy of a user CRTF in data mode. Once the peak changes by
+  less than 2%, it can add attached emission seen in successive accepted stages. Growth defaults to `"off"`.
+- `mask_growth_search` sets smoothing scales in beams to search for both attached and detached emission.
+  `mask_growth_search_detached_at_level=True` also tests peaks that separate at a higher threshold.
+- `mask_growth_candidates` accepts a CRTF or a mapping of names to files. AJISAI clips and tests each region
+  for excess residual variance, saves additions by origin and fills holes smaller than a beam.
+- Detached regions need local significance and support in both data halves. `AJISAI(config, halves=...)` can
+  supply residuals and point spread functions. AJISAI subtracts accepted sources before retesting the rest.
+- `mask_growth="sfg"` undoes additions that no accepted gain solve confirms. A stalled stage CLEAN retries
+  once without the newest addition. AJISAI remakes affected images and models while retaining the gains.
+- `ImagingConfig.stall_check=True` monitors CLEAN in chunks of `stall_chunk_niter` iterations for flux
+  oscillations, CASA divergence and runaway residuals. `stall_window` and `stall_false_rate` tune the checks.
+- `final_aperture_arcsec` overrides the mask for flux measurements. `final_image.steps` records flux and bias by depth.
+  AJISAI measures each mask component and estimates errors from noise correlations. CLEAN stops when residual flux
+  or the change in corrected flux falls within the larger of three standard errors and 1% of corrected flux.
+- `AJISAI(config, progress=callback)` reports events also saved in `progress.jsonl`. `AJISAI.stages` and
+  `justification.json` record decisions in `selection` and gain tables, models and settings in `solve` (`ajisai.SOLVE_INFO_KEYS`).
+- `selection.flag_reasons` explains solution flags. `selection.correction_reach` shows the weight receiving
+  direct, interpolated or previous corrections by window, antenna row and projected baseline length (12 logarithmic bins).
+- `selection.phase_sums.best_fraction` estimates how much of the predicted phase fits held-out data.
+  On matching grids, `ajisai.peaks` records a stationary peak, a swap in brightness rank or a shared shift in `peak_tracking`.
+- `ajisai.selfcal_measurement`, `selfcal_amplitude` and `amplitude_closure_after` expose individual steps to
+  pipelines. `AJISAI.selfcal_summary()` returns stages and products. `caller="asebi"` disables interactive masking.
+- `ajisai.core.amplitude_resolve` refits line data with the original flags. `ajisai.core.phase_resolve` can return a new
+  CASA table if the final model improves a per-window phase fit by over 1σ on held-out data. Neither applies its table.
 
 ### Changed
 
-- The install instructions (README, documentation) give a single command
-  that installs the latest version from the `main` branch; the per-release
-  tag is no longer quoted.
+- `ImagingConfig.noise_leakage="subtract_i"` fits and removes Stokes I leakage from dirty Q or V when at least
+  50 pixels have |I| above 5σ. `"none"` uses raw Q or V noise. Without paired hands AJISAI uses the dirty image RMS.
+- `nterms>1` selects `mtmfs` with optional `reffreq`. Statistics, FITS exports and plots use term zero.
+  With `gridder="standard"`, `ft` predicts the model from all Taylor terms. Other gridders use `tclean`.
+- With `refant_strategy="manual"`, `refant_manual` accepts a row or name. Repeated names use the hybrid rule
+  among matches with data. `refant_id`, `gaincal_refant` and `casa_references` show the choice and any substitutions.
+- `results_dir` keeps `intermediate/selfcal_<N>.ms` with calibrated data and model for each applied round.
+  `metrics.csv` adds `image_base`, `threshold_jy`, `solint_s` and `caltable`. `deleted_files` records cleanup.
+- `selfcal_summary.png` and `selfcal_images.png` mark rejections. AJISAI skips gain plots without `casaplotms` or a display.
 
 ### Fixed
 
-- `rms_method="annulus"` could not be used from `AJISAIConfig`: the pipeline
-  never passed a target radius to `compute_rms`, so `_validate_inputs` only
-  warned and the run then failed with `ValueError` at the dirty-image
-  statistics, after `tclean` had already run. Input validation now raises
-  `ValueError` before any imaging when `rms_method="annulus"` is used
-  without a positive `rms_target_radius_arcsec`, and warns when the radius
-  is set for a method that does not use it.
+- `phase_shift=True` uses the exact dirty image peak or reads colon-separated `phase_center` declinations as degrees.
+  It follows renumbered fields and updates FIELD and SOURCE in their own frames. `icrs_to_j2000` now requires CASA.
+- `relabel_j2000_to_icrs=True` changes J2000 labels only on copies of ALMA data from before Cycle 3.
+- `rms_method="annulus"` requires a positive `rms_target_radius_arcsec`. Below 100 off-source pixels, it and
+  `sigma_clip_excl` use the whole-image MAD by default. `rms_min_beams` lets `sigma_clip_excl` fall back to residuals.
+- `uvtaper` accepts unitless widths in wavelengths and a position angle. With `nterms=1`, `mtmfs` runs as multiscale CLEAN.
+- AJISAI filters unsupported `scales` and stops on an empty initial CLEAN when `niter>0`. It checks frequency
+  coverage, image weights and model channels. `ft` uses temporary copies to cover Doppler-shifted band edges.
+- Even with `stall_check=False`, a runaway final CLEAN falls back to the selected stage for `final.image` and `final.fits`.
+- `GainCalConfig.spwmap` controls fixed runs. Data mode derives maps from gain-table labels per observation
+  and maps separate windows to themselves. Combined gains use bandwidth-weighted reference frequencies.
+- `get_on_source_time` separates scans by observation. Integration time follows `field`. Data mode accounts for
+  flagged scan starts and time averaging, aligns mixed integration times when possible and falls back to `WEIGHT` per row.
+- Full disks, exceeded quotas and read-only errors during `gaincal` or final copies in `results_dir` now stop the run.
 
-## [0.2.1] - 2026-10-02
+### Removed
+
+- AJISAI no longer writes `intermediate/selfcal_<N>_avg.ms` or the `selfcal_avg_ms` column in `metrics.csv`.
+
+## [0.2.1]
 
 ### Added
 
@@ -47,16 +138,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   options: colour map, the two `gamma` values, field of view (in beams or
   arcsec), and centring on the phase center or the source peak.
 - `ajisai.plotting` module holding the figure code, and
-  `plot_from_workdir(workdir, ...)` to regenerate the three PNGs from an
+  `plot_from_workdir(workdir,...)` to regenerate the three PNGs from an
   existing output directory without CASA, e.g. with a different `gamma`.
-- JOSS paper draft under `paper/` (`paper.md`, `paper.bib`) and a workflow
-  that compiles it with the Open Journals toolchain on every change
-  (`.github/workflows/draft-pdf.yml`).
 
 ### Changed
 
 - `selfcal_summary.png`: one tick per round, labelled with what the round
-  did (`no self-cal`, `1st: phase / inf`, `2nd: phase / 36 s`, ...)
+  did (`no self-cal`, `1st: phase / inf`, `2nd: phase / 36 s`,...)
   instead of fractional iteration numbers; the best round is marked in
   every panel and named in the legend; integer tick labels; the beam panel
   keeps a minimum y range so that a sub-percent beam change is not drawn as
@@ -72,7 +160,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `plot_refant_selection()` moved to `ajisai.plotting` (still importable
   from `ajisai`); `outpath` is now optional and the figure is returned.
 
-## [0.2.0] - 2026-10-01
+## [0.2.0]
 
 ### Added
 
@@ -161,7 +249,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   configuration.
 - CI status badge in README.
 
-## [0.1.0] - 2026-05-25
+## [0.1.0]
 
 Initial public release.
 
@@ -224,7 +312,7 @@ Initial public release.
 - `imdata` runtime dependency. FITS image loading is implemented
   directly on top of astropy.
 
-[Unreleased]: https://github.com/Y-Masayuki/AJISAI/compare/v0.2.1...HEAD
+[0.3.2]: https://github.com/Y-Masayuki/AJISAI/compare/v0.2.1...v0.3.2
 [0.2.1]: https://github.com/Y-Masayuki/AJISAI/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Y-Masayuki/AJISAI/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Y-Masayuki/AJISAI/releases/tag/v0.1.0

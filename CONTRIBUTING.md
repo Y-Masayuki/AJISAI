@@ -7,26 +7,26 @@ the [design policy](#design-policy) below before proposing new features.
 ## Reporting bugs and asking questions
 
 Please use [GitHub Issues](https://github.com/Y-Masayuki/AJISAI/issues). For
-bug reports, use the bug report template and attach the `justification.json`
-from the affected run; it lets us reproduce the pipeline's decisions without
-access to your data.
+bug reports, use the issue template and attach `justification.json` from
+the affected run. This helps trace decisions. Recomputing them may
+require the original visibilities and models.
 
 ## Development setup
 
 ```bash
-git clone https://github.com/Y-Masayuki/AJISAI.git
+git clone --branch v0.3.2 https://github.com/Y-Masayuki/AJISAI
 cd AJISAI
-pip install -e ".[dev]"
+python -m pip install -e ".[dev]"
 ```
 
-The `dev` extra installs `pytest`, `pytest-cov`, and `ruff`. Python 3.8 or
-newer is required by the package; CI runs on Python 3.10, 3.11, and 3.12.
+The base installation includes SciPy. The `dev` extra adds `pytest`,
+`pytest-cov` and `ruff`. AJISAI requires Python 3.8 or newer. CI tests
+Python 3.10, 3.11 and 3.12.
 
 ### Is CASA required?
 
-- **For development and the unit tests: no.** The test suite is CASA-free.
-  Tests marked `@pytest.mark.casa` are skipped automatically when `casatools`
-  and `casatasks` are not importable, which is how CI runs them.
+- **Unit tests** run without CASA in CI. Pytest skips tests marked
+  `@pytest.mark.casa` when the CASA modules are unavailable.
 - **For running the pipeline on real data: yes.** AJISAI needs CASA at
   runtime, either a monolithic CASA distribution or modular CASA
   (`pip install -e ".[casa]"`, which installs `casatools` and `casatasks`).
@@ -71,10 +71,10 @@ Please make sure this passes before opening a pull request. The `legacy/` and
    (for example `fix/phaseshift-dec-parsing` or `feat/short-description`).
 2. Make focused changes; keep unrelated refactoring out of the same PR.
 3. Run `pytest` and `ruff check .` locally.
-4. Update `CHANGELOG.md` under `[Unreleased]` for any user-visible change,
+4. Update `CHANGELOG.md` for any user-visible change,
    and update the documentation in `docs/` if behavior or options change.
 5. Open a pull request against `main` and fill in the PR template.
-   CI (pytest and ruff) must pass before review.
+   CI runs pytest and builds the documentation. The Ruff check is advisory.
 
 ## Commit messages
 
@@ -95,15 +95,18 @@ and rationale in the commit body when the summary is not enough.
 
 ## Design policy
 
-AJISAI's first principles are a **deterministic, fixed self-calibration
-schedule** and **explainability through `justification.json`**. Every
-parameter choice is recorded with its rationale, and the same input must
-produce the same sequence of steps, independent of run order.
+Keep automated decisions reproducible for fixed data, configuration,
+masks and software. Record the inputs and the evidence for principal
+decisions in `justification.json`.
 
-For this reason, **we do not accept proposals that add adaptive rollback or
-heuristic decision-making** (for example, reverting an iteration or changing
-the schedule based on intermediate results). Pull requests and feature
-requests of this kind will be closed.
+The default schedule selects solution intervals using held-out data.
+From stage 2, a decrease in dynamic range on the solve data can veto
+a phase stage. Fixed mode selects the best configured image metric.
+The `same_data_snr` acceptance option is for benchmark comparisons only.
+
+For changes to these rules, explain the measurement or precision limit
+behind each threshold. Include tests that demonstrate the effect on
+acceptance and update the [design guide](docs/design.md) and run records.
 
 Contributions that fit the design are welcome, for example:
 
@@ -111,12 +114,10 @@ Contributions that fit the design are welcome, for example:
 - Better data-derived defaults, provided the derivation is deterministic and
   recorded in `justification.json`.
 - Additional diagnostics, documentation, tests, and tutorials.
-- Support for additional data layouts that the fixed schedule can handle.
+- Support for additional data layouts that the rules can handle.
 
-AI-assisted contributions are welcome, provided the contributor has reviewed
-and tested the code and discloses the assistance in the PR description. The
-contributor remains responsible for the correctness and design fit of every
-change submitted.
+Review and test every change. Disclose any assistance in the pull request
+description and check that the contribution fits the design.
 
 If you are unsure whether an idea fits, please open an issue to discuss it
 before investing time in an implementation.

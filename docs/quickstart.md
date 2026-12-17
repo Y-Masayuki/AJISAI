@@ -1,7 +1,8 @@
 # Quickstart
 
-This page shows the minimum AJISAI usage pattern. For a complete worked
-example with public ALMA data, see the [TW Hya tutorial](tutorials/twhya.md).
+[Install AJISAI 0.3.2](installation.md) in your CASA environment.
+For a worked example with public ALMA data, see the
+[TW Hya tutorial](tutorials/twhya.md).
 
 ## Minimal usage
 
@@ -14,61 +15,82 @@ cfg = AJISAIConfig(vis="/path/to/data.ms")
 aj  = AJISAI(cfg).run()
 ```
 
-That's it. AJISAI takes care of everything else:
+With these defaults, AJISAI works on copies and leaves the input MS intact.
 
-- Selects a reference antenna using flag statistics + geometric center.
-- Computes the appropriate cell size and image size from the baseline
-  distribution.
-- Runs an initial CLEAN to set the noise threshold.
-- Iterates three rounds of phase self-cal then one round of amplitude
-  self-cal (the deterministic schedule from the AJISAI design paper).
-- Picks the best image by dynamic range and copies it to
-  `<workdir>/final.image` and `<workdir>/final.fits`.
+- It selects a reference antenna from the flag statistics and array geometry.
+  The cell size is `1/(5 u_max)` radians, where `u_max` is the largest
+  usable projected UV distance in wavelengths across spectral windows.
+  The smallest dish sets the primary beam used for image sizing.
+- It estimates thermal noise from dirty Q or V, correcting for leakage
+  of Stokes I when possible. Without a parallel-hand pair it uses the
+  off-source RMS of dirty I. Each self-calibration CLEAN targets three
+  times this noise estimate.
+- It tries up to three main phase stages. Stage 1 fits one solution per
+  execution block and allows a corrected coherence change down to −2σ
+  with finite uncertainty. Later stages require a gain greater than 1σ
+  with finite σ ≥ 10⁻¹⁰. Validation uses held-out integrations or available
+  frequency halves when the median scan has fewer than four integrations.
+  A drop in image dynamic range can veto a stage from stage 2 onward.
+- With multiple windows and an accepted short stage, automatic grouping
+  can add a constants stage and up to five re-solves against updated models.
+  The last accepted stage wins, or the initial CLEAN if none pass.
+- AJISAI writes `final_selfcal.ms` and tries the final CLEAN depth sequence.
+  It can converge at the first threshold. If no final CLEAN is delivered,
+  `final.image` and `final.fits` use the selected stage image.
 
 ## What you get back
 
-The returned `AJISAI` object exposes everything that was decided and
-measured:
+Use the returned `AJISAI` object to review the run.
 
 ```python
 print(aj.workdir)               # output directory (./ajisai_<projname>/)
-print(aj.best_image)            # path to the best CLEAN image
-print(aj.best_fits)             # path to the best FITS
-print(aj.best_metric_value)     # achieved dynamic range
+print(aj.best_image)            # CLEAN image of the best (last accepted) stage
+print(aj.best_fits)             # its FITS
+print(aj.best_metric_value)     # dynamic range by default
 print(aj.metrics)               # list of per-iteration dicts
-print(aj.justification)         # full structured rationale
+print(aj.stages)                # per-stage MS, image, model and solve information
+print(aj.final_image)           # final CLEAN image, if delivered
+print(aj.final_ms)              # final_selfcal.ms (self-calibrated DATA only)
+print(aj.justification)         # settings, measurements and key decisions
 ```
 
 The same information is also written to disk:
 
 - `<workdir>/metrics.csv` — one row per iteration
 - `<workdir>/selfcal_summary.png` — 4-panel diagnostic plot
-- `<workdir>/selfcal_images.png` — CLEAN image of every iteration, side by side
-- `<workdir>/justification.json` — every parameter choice with its reason
+- `<workdir>/selfcal_images.png` — available images and status placeholders
+- `<workdir>/justification.json` — configuration, measurements and key decisions
+- `<workdir>/progress.jsonl` — run events
 - `<workdir>/ajisai_refant_selection.png` — refant choice visualization
-- `<workdir>/final.{image,fits}` — the best image
+- `<workdir>/final.{image,fits}` — the final image (Taylor term 0 when `nterms > 1`)
+- `<workdir>/final_selfcal.ms` — the self-calibrated visibilities of the best round
 
-See [Output artifacts](outputs.md) for full details on each file.
+With `amplitude="conditional"` in the data schedule, an accepted amplitude
+stage adds `final_selfcal_amplitude.ms`. Then `aj.final_ms` points to it
+and `final.*` contains the remade image. See [Output artifacts](outputs.md).
 
 ## Required vs optional inputs
 
-Only **one** parameter is required: `vis`. Everything else is auto-derived
-from the data, but you can override any default:
+Only `vis` is required. You can override both fixed and data-derived
+defaults. With no field selector, AJISAI uses the lowest populated
+`FIELD_ID` and warns if several are present. The project name defaults
+to the MS basename without `.ms`. Explicit selectors add `_field<field>`
+or `_mosaic`.
 
 ```python
 from ajisai import AJISAI, AJISAIConfig, ImagingConfig, GainCalConfig
 
 cfg = AJISAIConfig(
     vis      = "/path/to/data.ms",
-    projname = "my_target",          # default: derived from vis basename
-    field    = "0",                  # default: auto-detect single field
+    projname = "my_target",
+    field    = "0",
     imaging  = ImagingConfig(
         robust  = 0.5,
-        cellpix = 10,                # pixels per beam
+        nterms  = 2,                 # mtmfs (Taylor terms); default 1
         uvtaper = ("1arcsec",),      # optional taper
     ),
     gaincal  = GainCalConfig(
-        minsnr      = 1.5,
+        minsnr      = 3.0,
         minblperant = 4,
     ),
 )
@@ -90,12 +112,26 @@ for f in list_target_fields(vis):
     cfg = AJISAIConfig(
         vis      = vis,
         field    = f["id"],                # the FIELD_ID as a string
-        projname = f"run_{f['name']}",     # one output dir per field
+        projname = f"run_{f['id']}_{f['name']}",
     )
     AJISAI(cfg).run()
 ```
 
-Each field gets its own output directory, so results are never mixed.
+The ID keeps directories distinct even when names repeat.
+
+To process **all populated fields** together, use the following settings.
+Multiple pointings need a gridder that applies the primary beam.
+A joint multi-field run requires `phase_shift=False`.
+
+```python
+from ajisai import AJISAI, AJISAIConfig, ImagingConfig
+
+cfg = AJISAIConfig(
+    vis="/path/to/mosaic.ms", field="*", phase_shift=False,
+    imaging=ImagingConfig(gridder="mosaic"),
+)
+AJISAI(cfg).run()
+```
 
 ## Running from inside CASA
 

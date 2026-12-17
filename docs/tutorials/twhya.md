@@ -5,18 +5,26 @@ public ALMA dataset of the protoplanetary disk TW Hya, observed at Band 7
 (~372 GHz) with the ALMA 12 m array under
 [Project 2011.0.00340.S](https://almascience.eso.org/aq/?result_view=observation).
 
+```{note}
+The run log, figures and numbers on this page were made with AJISAI 0.3.1
+and CASA 6.7.4.8 with the default science settings. AJISAI 0.3.2 uses
+the [data-driven phase schedule](../design.md) by default. Logs can
+differ between versions. The alternative `SelfcalSchedule(mode="fixed")`
+defaults to three phase attempts and one amplitude attempt.
+```
+
 By the end of this tutorial you will have:
 
 - Downloaded and pre-processed the calibrated MS,
-- Run AJISAI end-to-end with default settings,
+- Run AJISAI with the default science settings,
 - Located the final image and the justification log,
-- Understood what the per-iteration metrics tell you.
+- Understood what the per-stage metrics tell you.
 
 ## Prerequisites
 
 - AJISAI installed (see [Installation](../installation.md)).
-- ~5 GB of free disk space (the raw MS tarball is ~1.7 GB; intermediate
-  AJISAI products consume another 1-2 GB).
+- Free disk space for the raw MS tarball (about 420 MB), the extracted MS
+  and the intermediate AJISAI products. Accepted stages retain their MSs.
 - A working CASA environment.
 
 ## The one-command demo
@@ -36,15 +44,17 @@ exec(open("examples/run_twhya_demo.py").read())
 The script will:
 
 1. Download `twhya_calibrated.ms.tar` from the NRAO casaguides server
-   (~1.7 GB; cached locally on subsequent runs).
+   (about 420 MB; cached locally on subsequent runs).
 2. Extract `twhya_calibrated.ms`.
 3. Run `split(vis=..., field='5', width=8, datacolumn='data')` to extract
    the TW Hya field and channel-average for continuum imaging. Output:
    `twhya_continuum.ms`.
-4. Run AJISAI with default settings.
-5. Print the path to the final image and the achieved dynamic range.
+4. Run AJISAI with the default science settings and project name `TWHya_demo`.
+5. Print the paths to the best image and the output files, and the dynamic
+   range of the best stage.
 
-Expected total runtime: 10-30 minutes depending on hardware.
+The script reuses an existing calibrated MS or a cached archive.
+It skips the split if `twhya_continuum.ms` already exists.
 
 ## Step-by-step explanation
 
@@ -71,8 +81,10 @@ This produces the directory `twhya_calibrated.ms`.
 ### Step 2: Pre-process for continuum
 
 `twhya_calibrated.ms` contains calibrator fields in addition to the science
-target, and the full spectral coverage. AJISAI expects a continuum-ready
-MS with the target only. From a CASA-aware Python:
+target and the full spectral coverage. This tutorial prepares a target-only
+continuum MS. AJISAI can also select one field from a multi-field MS or
+process all populated fields as a [joint mosaic](../quickstart.md#multi-field-measurement-sets).
+For this example, run the following in Python with CASA.
 
 ```python
 from casatasks import split, rmtables
@@ -92,7 +104,7 @@ measurement set ready for AJISAI.
 
 ### Step 3: Run AJISAI
 
-The simplest invocation uses every default:
+Use the default science settings and set the project name for this demo.
 
 ```python
 from ajisai import AJISAI, AJISAIConfig
@@ -109,31 +121,73 @@ print(f"Working directory: {aj.workdir}")
 ```
 
 While AJISAI runs, you will see a banner, then progress messages. The
-reference run produced the following (exact numbers may vary slightly with
-CASA version and the random initialization of the deconvolver, but the
-magnitudes match closely):
+reference run (AJISAI 0.3.1, CASA 6.7.4.8) printed the following (abridged:
+`...` stands for omitted lines, among them the lines of the other candidate
+intervals of stages 2 and 3). This run used a cell of 1/(5 u_max) and
+a self-calibration CLEAN threshold of 3 sigma_th. The phase stages
+passed the held-out tests. The final CLEAN reached 2 sigma_th.
 
 ```
-[AJISAI] refant = DA42 (hybrid: nearest to XY geometric center among
-                       19 antennas with flag_fraction < 0.25)
-[AJISAI] refant selection plot: ajisai_TWHya_demo/ajisai_refant_selection.png
-[AJISAI] median frequency       : 372.650 GHz
-[AJISAI] integration time       : 6.048 s
-[AJISAI] on-source time         : 30.64 min
-[AJISAI] cell                   : 0.066 arcsec
-[AJISAI] imsize                 : [375, 375]
-[AJISAI] MRS                    : 4.51 arcsec
-[AJISAI] iter 0 (no selfcal)    : DR= 81.06, peak=333.59 mJy/bm, RMS=4115.18 uJy/bm
-[AJISAI] --- iter 1 (phase_inf) calmode=p solint=inf ---
-[AJISAI]   -> ok. DR=176.15, peak=341.47 mJy/bm, RMS=1938.51 uJy/bm  (19 solutions)
-[AJISAI] --- iter 2 (phase_6IT) calmode=p solint=36.288s ---
-[AJISAI]   -> ok. DR=235.13, peak=351.94 mJy/bm, RMS=1496.76 uJy/bm  (1016 solutions)
-[AJISAI] --- iter 3 (phase_3IT) calmode=p solint=18.144s ---
-[AJISAI]   -> ok. DR=240.81, peak=354.83 mJy/bm, RMS=1473.48 uJy/bm  (1926 solutions)
-[AJISAI] --- iter 4 (amp_inf) calmode=a solint=inf ---
-[AJISAI]   -> ok. DR=246.49, peak=355.91 mJy/bm, RMS=1443.90 uJy/bm  (19 solutions)
-[AJISAI] best iteration: #4, dynamic_range = 246.49
+[AJISAI] refant = DA42 (hybrid: nearest to the geometric center (3-D distance) among 19 antennas with flag_fraction < 0.25)
+...
+[AJISAI] integration time      : 6.05 s
+[AJISAI] on-source time        : 30.64 min
+[AJISAI] median frequency      : 372.650 GHz
+[AJISAI] spectral windows      : 1 (channels: [48])
+[AJISAI] cell                  : 0.09636 arcsec (umax)
+[AJISAI] imsize                : [250, 250]
+...
+[AJISAI] MRS                   : 4.51 arcsec
+...
+[AJISAI] sigma_th              : 1585.399 uJy/bm (Stokes Q dirty image, Stokes I copy a = 0.1071 removed; raw 2331.238 uJy/bm)
+[AJISAI] multiscale scales     : [0, 5, 15] pix
+[AJISAI] iter 0 (no selfcal)   : DR=95.3, peak=322.406 mJy/bm, RMS=3381.38 uJy/bm (threshold 4756.20 uJy)
+[AJISAI] --- stage 1 (mode='data') ---
+...
+[AJISAI]   rule A EB, rule B EB -> EB: apply (stage 1 (one solution per EB): corrected held-out improvement +0.01070 >= -2 sigma (-0.01078); applied)
+[AJISAI]   -> stage 1 applied (EB). DR=148.7 (diagnostic), RMS=2252.79 uJy/bm
+[AJISAI] --- stage 2 (mode='data') ---
+...
+[AJISAI]     42.34s: G1 pass (SNR 17.4), V_pred 0.0049, dV_held -0.0075 +- 0.0020, corrected improvement +0.0090
+...
+[AJISAI]   rule A 42.34s, rule B 42.34s -> 42.34s: apply (corrected held-out improvement +0.00897 > 1 sigma = 0.00202; accepted)
+[AJISAI]   -> stage 2 applied (42.34s). DR=197.7 (diagnostic), RMS=1746.43 uJy/bm
+[AJISAI] --- stage 3 (mode='data') ---
+...
+[AJISAI]     187.5s: G1 pass (SNR 40.4), V_pred 0.0013, dV_held -0.0003 +- 0.0002, corrected improvement +0.0008
+...
+[AJISAI]   rule A 187.5s, rule B 187.5s -> 187.5s: apply (corrected held-out improvement +0.000773 > 1 sigma = 0.00022; accepted)
+[AJISAI]   -> stage 3 applied (187.5s). DR=209.1 (diagnostic), RMS=1665.62 uJy/bm
+[AJISAI] self-cal (mode='data'): accepted stages [1, 2, 3]; the limit of 3 phase stages was reached
+[AJISAI] best iteration: #3, dynamic_range = 209.1067156277804
+...
+[AJISAI] final image 3 sigma : F_model=2088.432, F_unc=not measurable, F_corr=2088.432 mJy -> continue (no part of the CLEAN mask has a measurable F_unc: F_corr = F_model (no previous stage to compare with))
+[AJISAI] final image 2 sigma : F_model=2109.237, F_unc=not measurable, F_corr=2109.237 mJy -> stop (F_corr changed by 20.8 mJy since the previous stage <= max(3 sigma_F, 1% F_corr) = 21.1 mJy)
 ```
+
+The `sigma_th` line shows a property of this dataset. sigma_th is measured
+on the Stokes Q dirty image, `(XX-YY)/2`, taken as free of signal, but in
+this MS that image holds a copy of the Stokes I dirty image with all its
+sidelobes. AJISAI measures the copy where the source dominates, on the 189
+pixels where the absolute Stokes I value exceeds five times its MAD-based
+standard deviation. The fitted `a_hat` is 0.1071. The scaled copy of I
+explains 99.0% of the Q sum of squares there. The amplitude scales of
+the two hands in the public MS differ by a
+factor of about 1.24, `(1 + a_hat)/(1 - a_hat)`; where this difference comes
+from is not established. The raw MAD of the Q image, 2331.238 uJy/beam, is
+therefore 1.47 times the value without the copy, and taken as sigma_th it
+would put every CLEAN threshold 1.47 times too high (3 sigma_th = 6.99 mJy
+instead of 4.76 mJy). AJISAI removes the copy (the default
+`ImagingConfig.noise_leakage="subtract_i"`). With `d` the MAD of
+`Q - a_hat I`, the noise lies between 1549.415 uJy/beam,
+`d/sqrt(1 + a_hat^2)`, if the hands differ in their signal only, and
+1585.399 uJy/beam, `d sqrt(1 + a_hat^2)/(1 - a_hat^2)`, if their gains
+differ and scale their noise too. sigma_th is the second, the safe end (a
+higher sigma_th CLEANs less deep); the thermal noise estimated from a
+time-differenced copy of the data is 1.41-1.48 mJy/beam. The raw value,
+`a_hat`, the number of pixels it was fitted on and both ends are recorded in
+`justification.json` under `derived.sigma_th.leakage` (see the excerpt in
+Step 4).
 
 ### Step 4: Inspect the results
 
@@ -142,19 +196,21 @@ When AJISAI finishes, the working directory contains:
 ```
 ajisai_TWHya_demo/
 ├── ajisai_refant_selection.png    ← which antenna AJISAI chose
-├── metrics.csv                     ← one row per iteration
+├── metrics.csv                     ← one row per stage
 ├── selfcal_summary.png             ← 4-panel diagnostic plot
-├── selfcal_images.png              ← CLEAN image of every iteration, side by side
-├── justification.json              ← every parameter choice + reason
-├── final.image  / final.fits       ← the best image AJISAI produced
-├── intermediate/                   ← all intermediate MS and image products
-└── diagnostics/                    ← per-iteration phase/amp gain plots
+├── selfcal_images.png              ← initial CLEAN and three phase images
+├── justification.json              ← settings, measurements and key decisions
+├── progress.jsonl                  ← run events
+├── final.image  / final.fits       ← the final image (made from the best stage's data)
+├── final_selfcal.ms                ← the best stage's self-calibrated visibilities (DATA only)
+├── intermediate/                   ← retained MSs, images and tables
+└── diagnostics/                    ← optional gain plots (casaplotms and X display)
 ```
 
 Open `selfcal_summary.png` first: it shows how dynamic range, peak, RMS,
-and beam evolved across iterations, with one tick per round labelled with
-what the round did. You should see DR climbing through the three phase
-iterations and a further bump from the amplitude iteration.
+and beam evolved across the stages, with one tick per stage labelled with
+what the stage did. You should see DR climbing through the three phase
+stages; with the default settings there is no amplitude stage.
 
 The reference run produced the following result on the TW Hya Band 7 demo:
 
@@ -164,47 +220,50 @@ The reference run produced the following result on the TW Hya Band 7 demo:
 :align: center
 ```
 
-`selfcal_images.png` shows the CLEAN image of every round side by side on
-a shared colour scale (top row linear, bottom row with a `gamma = 0.3`
-stretch that brings up the noise pattern). The sidelobe structure visible
-around TW Hya before self-calibration disappears after the first phase
-round, and the `best` panel (the amplitude round) is framed:
+In `selfcal_images.png`, the four images share a colour scale. The top
+row is linear. The bottom row uses `gamma = 0.3` to show the noise.
+The large-scale pattern around TW Hya weakens after self-calibration.
+The frame marks stage 3, the last accepted stage.
 
 ```{image} ../_static/selfcal_images.png
-:alt: TW Hya self-cal images, one panel per round
+:alt: TW Hya self-cal images, one panel per stage
 :width: 100%
 :align: center
 ```
 
-Full per-iteration metrics:
+Full per-stage metrics:
 
-| iter | label       | calmode | solint   | peak [mJy/bm] | RMS [uJy/bm] | DR       | gain solutions |
-| ---- | ----------- | ------- | -------- | ------------- | ------------ | -------- | -------------- |
-| 0    | no_selfcal  | -       | -        | 333.59        | 4115.18      |  81.06   | -              |
-| 1    | phase_inf   | p       | inf      | 341.47        | 1938.51      | 176.15   | 19             |
-| 2    | phase_6IT   | p       | 36.288 s | 351.94        | 1496.76      | 235.13   | 1016           |
-| 3    | phase_3IT   | p       | 18.144 s | 354.83        | 1473.48      | 240.81   | 1926           |
-| 4    | amp_inf     | a       | inf      | 355.91        | 1443.90      | 246.49   | 19             |
+| stage | label        | calmode | solint  | peak [mJy/bm] | RMS [uJy/bm] | DR       | gain solutions |
+| ----- | ------------ | ------- | ------- | ------------- | ------------ | -------- | -------------- |
+| 0     | no_selfcal   | -       | -       | 322.41        | 3381.38      |  95.35   | -              |
+| 1     | phase_EB     | p       | EB      | 335.00        | 2252.79      | 148.71   | 19             |
+| 2     | phase_42.34s | p       | 42.34 s | 345.31        | 1746.43      | 197.72   | 878            |
+| 3     | phase_187.5s | p       | 187.5 s | 348.29        | 1665.62      | 209.11   | 207            |
 
-Overall improvement (iter 0 -> iter 4):
+Overall improvement (no self-cal -> stage 3):
 
 | metric                  | change                          |
 | ----------------------- | ------------------------------- |
-| Dynamic range           | 81.06 -> 246.49 (**3.04x up**)  |
-| Peak [mJy/beam]         | 333.59 -> 355.91 (+22.32, +6.7%) |
-| RMS  [uJy/beam]         | 4115.18 -> 1443.90 (**2.85x down**) |
-| Beam [mas, geom. mean]  | 482.8 -> 480.1 (essentially unchanged) |
+| Dynamic range           | 95.35 -> 209.11 (**2.19x up**)  |
+| Peak [mJy/beam]         | 322.41 -> 348.29 (+25.89, +8.0%) |
+| RMS  [uJy/beam]         | 3381.38 -> 1665.62 (**2.03x down**) |
+| Beam [mas, geom. mean]  | 481.4 -> 481.4 (unchanged)      |
 
-All four iterations completed with `status="ok"` (no anomalies). Note how
-the amplitude iteration (iter 4) provided a final 2.4% bump in DR after the
-phase iterations had nearly plateaued at iter 3 -- this is the typical ALMA
-pattern AJISAI's "all iterations complete + best by DR" design is built to
-capture.
+All three stages have `status="ok"`. Stage 1 (one solution per execution
+block) was applied, and stages 2 (42.34 s) and 3 (187.5 s) were accepted on
+the held-out integrations. The main loop reached its three-attempt limit.
+This MS has one window, so no constants stage followed. From stage 2,
+a decrease in dynamic range can veto a stage. No veto occurred here.
+Stage 3 was the last accepted stage. With `amplitude="never"`, the
+default, no amplitude stage ran. The final image continued the CLEAN of
+stage 3 and stopped at 2 sigma_th (3.17 mJy), where its flux had
+converged (F_corr 2088.4 -> 2109.2 mJy, a change within 1 %): dynamic range
+217.79, peak 347.86 mJy/beam, RMS 1597.24 uJy/beam.
 
-The reference-antenna selection picked `DA42`, the antenna closest to the
-XY geometric center of the array among the 19 antennas (out of 26) that
-passed the flag-fraction threshold (<25%). The seven excluded antennas
-are crossed out in grey:
+The reference-antenna selection picked `DA42`, the antenna nearest to the
+geometric center of the array (3-D distance) among the 19 antennas (out of
+26) that passed the flag-fraction threshold (<25%). The seven excluded
+antennas are crossed out in grey:
 
 ```{image} ../_static/ajisai_refant_selection.png
 :alt: TW Hya reference antenna selection
@@ -212,92 +271,126 @@ are crossed out in grey:
 :align: center
 ```
 
-The exact output files from this run are committed to the repository for
-reference, so you can compare your own run byte-by-byte:
+Compare your results with these reference outputs. The files use example
+paths and the run timestamps are redacted.
 
-- `docs/_static/metrics.csv` -- per-iteration metrics in CSV form
-- `docs/_static/justification.json` -- full structured rationale
+- `docs/_static/metrics.csv` -- per-stage metrics in CSV form
+- `docs/_static/justification.json` — settings, measurements and key decisions
 
-If you want to know *why* AJISAI made each choice, read
-`justification.json`. An abbreviated example (real output is fully valid
-JSON; ellipses below are placeholders for omitted fields):
+Read `justification.json` to trace decisions. The excerpt uses ellipses
+for omitted fields. Python's JSON encoder can also write nonfinite values
+such as `NaN` in a real run. Normalise them before using a strict JSON
+reader.
 
 ```text
 {
-  "ajisai_version": "0.1.0",
+  "ajisai_version": "0.3.1",
+  "casa_version": "6.7.4.8",
+  ...
   "derived": {
     "refant": {
-      "value": "DA42",
+      "refant": "DA42",
       "strategy": "hybrid",
       "flag_threshold": 0.25,
       "fallback_used": false,
-      "reason": "hybrid: nearest to XY geometric center among 19 antennas
-                 with flag_fraction < 0.25",
+      "reason": "hybrid: nearest to the geometric center (3-D distance)
+                 among 19 antennas with flag_fraction < 0.25",
       ...
     },
-    "avg_int_time_sec": {"value":  6.048, ...},
-    "onsource_time_sec": {"value": 1838.59, ...},
-    "median_freq_hz":    {"value": 3.7265e11, ...},
-    "mrs_arcsec":        {"value":  4.51, ...},
-    "cellsize":          {"value_arcsec": 0.066, ...},
-    "imsize":            {"value": [375, 375], ...},
+    ...
+    "avg_int_time_sec":  {"value": 6.047999999999997, ...},
+    "onsource_time_sec": {"value": 1838.592001914978, ...},
+    "median_freq_hz":    {"value": 372649968750.1997, ...},
+    ...
+    "mrs_arcsec":        {"value": 4.513516449903234, ...},
+    "cellsize":          {"value_arcsec": 0.09636, "rule": "umax", ...},
+    "imsize":            {"value": [250, 250], ...},
+    ...
     "phase_shift": {
       "applied": false,
       "reason": "phase_shift=False (default; no correction applied)"
     },
+    "sigma_th": {
+      "value_jy_beam": 0.0015853991056157116,
+      "stokes": "Q",
+      ...
+      "leakage": {
+        "rule": "subtract_i",
+        "value_jy_beam": 0.0015853991056157116,
+        "applied": true,
+        "measured": true,
+        "raw_jy_beam": 0.002331238240003586,
+        "a_hat": 0.10713999208870893,
+        "explained_fraction": 0.9899771657337684,
+        "corrected_jy_beam": 0.0015853991056157116,
+        "corrected_equal_noise_jy_beam": 0.001549414647804635,
+        "corrected_gain_scale_jy_beam": 0.0015853991056157116,
+        "n_pix": 46265,
+        "n_fit_pix": 189,
+        "source_nsigma": 5.0,
+        "few_source_pixels": false,
+        "fallback_reason": null,
+        ...
+      }
+    },
     ...
   },
   "iterations": [
-    {"iteration": 0, "label": "no_selfcal", "dynamic_range":  81.06, ...},
-    {"iteration": 1, "label": "phase_inf",  "dynamic_range": 176.15, "status": "ok", ...},
-    {"iteration": 2, "label": "phase_6IT",  "dynamic_range": 235.13, "status": "ok", ...},
-    {"iteration": 3, "label": "phase_3IT",  "dynamic_range": 240.81, "status": "ok", ...},
-    {"iteration": 4, "label": "amp_inf",    "dynamic_range": 246.49, "status": "ok", ...}
+    {"iteration": 0, "label": "no_selfcal",   ..., "dynamic_range": 95.34737954052216, ...},
+    {"iteration": 1, "label": "phase_EB",     ..., "dynamic_range": 148.70603728377415, ..., "status": "ok", ...},
+    {"iteration": 2, "label": "phase_42.34s", ..., "dynamic_range": 197.72265389653418, ..., "status": "ok", ...},
+    {"iteration": 3, "label": "phase_187.5s", ..., "dynamic_range": 209.1067156277804, ..., "status": "ok", ...}
   ],
-  "best": {"iteration": 4, "metric_key": "dynamic_range", "value": 246.49}
+  ...
+  "best": {"iteration": 3, "rule": "last accepted stage (schedule.mode='data'); ...",
+           "metric_key": "dynamic_range", "value": 209.1067156277804, ...},
+  ...
+  "selfcal": {"mode": "data", ..., "accepted_stages": [1, 2, 3], "best_stage": 3,
+              "stop_reason": "the limit of 3 phase stages was reached", ...},
+  ...
 }
 ```
 
-This file is intended to be cited in publications: it records exactly what
-AJISAI did to your data, so the reduction is reproducible by anyone.
+Keep the run record with the input data, masks and software versions
+to help others reproduce the reduction.
 
 ### Step 5: Compare images
 
-In CASA, you can compare the pre- and post-selfcal images:
+Open both FITS files in CARTA or another FITS viewer. Use the same
+field of view and brightness scale to compare the images.
 
-```python
-from casatasks import imview
+- Before self-calibration, open `ajisai_TWHya_demo/intermediate/clean_iter0.fits`.
+- For the delivered image, open `ajisai_TWHya_demo/final.fits`.
 
-# Before self-cal
-imview("ajisai_TWHya_demo/intermediate/clean_iter0.image")
-
-# After self-cal (best iteration)
-imview("ajisai_TWHya_demo/final.image")
-```
-
-For TW Hya, you should see a dramatic improvement in dynamic range and a
-cleaner background (much less side-lobe structure).
+For TW Hya the final image of the reference run has a dynamic range of
+217.79, against 95.35 without self-calibration.
 
 ## What to do if things look wrong
 
-**The summary plot shows DR decreasing late in the run.** AJISAI always
-runs all iterations to completion and picks the best by DR at the end, so
-this is fine. The `final.image` will be from the iteration that achieved
-peak DR, not the last iteration. The decreasing later iterations are
-recorded as `status="anomaly"` in `justification.json` for inspection.
+**The summary plot shows DR decreasing late in the run.** With the default
+`mode="data"`, a stage from stage 2 on whose image has a lower dynamic range
+than the previous applied stage is not applied, and `final.image` (and
+`final_selfcal.ms`) are made from the last accepted stage. With
+`mode="fixed"`, AJISAI attempts each configured step, records skipped
+failures and chooses the highest available `quality_metric`. The default
+metric is dynamic range.
 
-**Gain calibration produced zero solutions in one iteration.** That
-iteration is recorded as `status="skipped"`. The next iteration tries
-again from the previous good MS state. If this happens on every iteration,
-your data may be too faint or too flagged for self-cal at the requested
-solution intervals; try lengthening solints or relaxing `minsnr`.
+**Gain calibration produced zero solutions in one iteration.** With
+`mode="fixed"` that iteration is recorded as `status="skipped"`, and the
+next iteration tries again from the previous good MS state. If this happens
+on every iteration, your data may be too faint or too flagged for self-cal
+at the requested solution intervals; try lengthening solints or relaxing
+`minsnr`. With `mode="data"` a stage that is evaluated but not applied is
+recorded as `status="rejected"` with the reason of the decision.
 
 **Actual dirty-image beam differs from predicted by more than 20%.**
 This warning appears when AJISAI's predicted effective beam (especially
-under uvtaper) is significantly off from what CASA actually produces. The
-cell size is based on the prediction, so it might be too coarse or fine.
-Override `ImagingConfig.cellpix` (more pixels per beam) or specify cell
-and imsize explicitly to fix.
+under uvtaper) is significantly off from what CASA actually produces. With
+the default `cell_rule="umax"` the cell (1/(5 u_max)) does not depend on
+the prediction. With the legacy `cell_rule="percentile"` the cell is based
+on the prediction, so it might be too coarse or fine: override
+`ImagingConfig.cellpix` (more pixels per beam) or specify `cell` and
+`imsize` explicitly.
 
 ## Next steps
 

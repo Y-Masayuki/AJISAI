@@ -62,7 +62,7 @@ def _write_fits(path, peak_jy, seed, nx=96, cdelt_arcsec=0.05, bmaj=0.5, bmin=0.
 
 @pytest.fixture
 def metrics_df():
-    """Five rounds modelled on the TW Hya reference run, with one anomaly."""
+    """Five rounds based on an observational example, with one anomaly."""
     return pd.DataFrame({
         "iteration": [0, 1, 2, 3, 4],
         "label": ["no_selfcal", "phase_inf", "phase_6IT", "phase_3IT", "amp_inf"],
@@ -202,6 +202,42 @@ def test_plot_selfcal_summary_beam_panel_min_span(metrics_df):
     assert hi - lo >= 0.02 * 482 * 0.99
 
 
+def _many_rounds(n: int, peaks) -> pd.DataFrame:
+    return pd.DataFrame({
+        "iteration": list(range(n)), "label": [f"r{i}" for i in range(n)],
+        "calmode": ["-"] + ["p"] * (n - 1), "solint": ["-", "inf", "12.096s", "151.2s"] + ["inf"] * (n - 4),
+        "peak_jy_beam": peaks, "rms_jy_beam": [1.27e-3] + [3.5e-4] * (n - 1),
+        "snr": [226.0] + [920.0] * (n - 1), "dynamic_range": [226.0] + [920.0] * (n - 1),
+        "bmaj_arcsec": [0.94] * n, "bmin_arcsec": [0.94] * n, "status": ["ok"] * n, "fits_path": [None] * n})
+
+
+def test_plot_selfcal_summary_many_rounds_slants_the_labels():
+    """On a 7-inch plot with ten rounds, two-line labels can overlap. The
+    drawn labels are measured and slanted when they touch. Five rounds stay horizontal."""
+    from ajisai.plotting import _labels_overlap
+    fig = plot_selfcal_summary(_many_rounds(10, [0.2884, 0.2967] + [0.3214] * 8), best_iteration=9)
+    labels = fig.axes[-1].get_xticklabels()
+    assert labels[1].get_rotation() == 40 and labels[1].get_ha() == "right"
+    assert labels[1].get_text() == "1st: phase, inf"            # one line when slanted
+    assert not _labels_overlap(fig, fig.axes[-1])
+    plt.close(fig)
+    fig = plot_selfcal_summary(_many_rounds(5, [0.2884, 0.2967, 0.3214, 0.3214, 0.3214]))
+    assert fig.axes[-1].get_xticklabels()[1].get_rotation() == 0
+    plt.close(fig)
+
+
+def test_plot_selfcal_summary_narrow_range_ticks_differ():
+    """A panel whose range is narrower than the integers it needs gets decimal ticks from the
+    locator; rounded to integers they repeated. Each tick label now differs; whole-unit steps stay integers."""
+    fig = plot_selfcal_summary(_many_rounds(5, [0.32140, 0.32142, 0.32145, 0.32147, 0.32150]))
+    fig.canvas.draw()
+    peak = [t.get_text() for t in fig.axes[1].get_yticklabels() if t.get_text()]
+    assert len(peak) >= 2 and len(set(peak)) == len(peak), peak
+    dr = [t.get_text() for t in fig.axes[0].get_yticklabels() if t.get_text()]
+    assert all("." not in s for s in dr), dr                  # 226 .. 920: integer ticks as before
+    plt.close(fig)
+
+
 def test_plot_functions_do_not_change_global_rcparams(metrics_df, refant_info):
     before = (matplotlib.rcParams["font.family"], matplotlib.rcParams["axes.linewidth"])
     plot_selfcal_summary(metrics_df)
@@ -290,6 +326,23 @@ def test_plot_selfcal_images_two_rows(tmp_path, metrics_df, fits_dir):
     assert [cb.get_ylabel() for cb in colorbars] == ["mJy/beam (gamma = 1)",
                                                      "mJy/beam (gamma = 0.3)"]
     assert all(len(ax.child_axes) == 0 for ax in fig.axes if ax not in (fig.axes[2], fig.axes[5]))
+
+
+def test_rejected_round_is_a_point_off_the_line_and_marked_in_the_gallery(metrics_df, fits_dir):
+    """A stage vetoed by the DR rule is recorded with its image
+    statistics and status 'rejected'; the summary line joins only the rounds whose data were carried on (the point
+    stays), and its gallery panel says 'rejected'."""
+    df = metrics_df.iloc[:4].copy()
+    df.loc[2, "status"] = "rejected"
+    fig = plot_selfcal_summary(df)
+    line = fig.axes[0].lines[0]
+    assert list(line.get_xdata()) == [0, 1, 3]
+    assert fig.axes[0].collections[0].get_offsets().shape[0] == 4     # every round is still a point
+    df = df.iloc[:3].copy()
+    df["fits_path"] = [str(fits_dir / n) for n in ("clean_iter0.fits", "clean_sc1.fits", "clean_sc2.fits")]
+    fig = plot_selfcal_images(panels_from_metrics(df), gamma2=None)
+    assert any(t.get_text() == "rejected" for t in fig.axes[2].texts)
+    assert not any(t.get_text() == "rejected" for t in fig.axes[1].texts)
 
 
 def test_plot_selfcal_images_single_row_and_placeholder(metrics_df, fits_dir):

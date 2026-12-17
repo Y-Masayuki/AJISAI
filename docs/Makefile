@@ -15,7 +15,7 @@ BUILDDIR      := _build
 help:
 	@$(SPHINXBUILD) -M help "$(SOURCEDIR)" "$(BUILDDIR)" $(SPHINXOPTS) $(O)
 
-.PHONY: help clean html livehtml linkcheck Makefile
+.PHONY: help clean livehtml Makefile
 
 clean:
 	rm -rf "$(BUILDDIR)"

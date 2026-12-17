@@ -50,7 +50,8 @@ AJISAI_PURPLE = "#280a69"
 AJISAI_LIGHT_PURPLE = "#ddccff"
 
 #: Point colour per iteration ``status`` in the summary plot.
-STATUS_COLORS = {"ok": AJISAI_PURPLE, "anomaly": "orange", "skipped": "red"}
+STATUS_COLORS = {"ok": AJISAI_PURPLE, "anomaly": "orange", "skipped": "red",
+                 "rejected": "gray"}
 
 CALMODE_NAMES = {"p": "phase", "a": "amp", "ap": "amp+phase"}
 
@@ -88,7 +89,7 @@ PLOT_RC = {
 # ---------------------------------------------------------------------------
 
 def ordinal(n: int) -> str:
-    """``1 -> '1st'``, ``2 -> '2nd'``, ``3 -> '3rd'``, ``11 -> '11th'``, ..."""
+    """The English ordinal of ``n``: ``1 -> '1st'``, ``2 -> '2nd'``, ``3 -> '3rd'``, ``11 -> '11th'``, ..."""
     n = int(n)
     if 10 <= n % 100 <= 20:
         return f"{n}th"
@@ -98,6 +99,54 @@ def ordinal(n: int) -> str:
 def round_half_up(value: float) -> int:
     """Round to the nearest integer with .5 always rounded up (unlike ``round``)."""
     return int(np.floor(float(value) + 0.5))
+
+
+def _panel_text(panel: Dict[str, Any]) -> List[str]:
+    """The DR and RMS lines printed on an image panel; a value that is missing or not finite (the image of an
+    interrupted run is all NaN) gives no line, where ``round_half_up`` of a NaN raised ``ValueError``."""
+    text = []
+    dr = panel.get("dynamic_range")
+    if dr is not None and np.isfinite(dr):
+        text.append(f"DR = {round_half_up(dr)}")
+    rms = panel.get("rms_jy_beam")
+    if rms is not None and np.isfinite(rms):
+        text.append(f"RMS = {round_half_up(rms * 1e6)} μJy/beam")
+    return text
+
+
+def _tick_label_for(ax):
+    """A y tick label function for ``ax``: an integer rounded half up when the major ticks are a whole unit or more
+    apart, otherwise as many decimals as the tick step needs, so that no two ticks read the same."""
+    def label(v: float, _pos: Any) -> str:
+        locs = np.sort(np.asarray(ax.yaxis.get_majorticklocs(), dtype=float))
+        steps = np.diff(locs)
+        steps = steps[steps > 0]
+        step = float(np.min(steps)) if steps.size else 1.0
+        if step >= 1.0 - 1e-9:
+            return f"{round_half_up(v)}"
+        # the fewest decimals in which the step is exact: 0.5 -> 1, 0.25 -> 2, 0.025 -> 3
+        nd = next((d for d in range(0, 9) if abs(step * 10 ** d - round(step * 10 ** d)) < 1e-6 * max(1.0, step * 10 ** d)), 8)
+        return f"{v:.{nd}f}"
+    return label
+
+
+def _labels_overlap(fig: plt.Figure, ax: plt.Axes, gap_px: float = 2.0) -> bool:
+    """True when two neighbouring x tick labels of ``ax``, as drawn, are closer than ``gap_px`` or overlap.
+    Horizontal labels are compared by their drawn boxes; slanted labels are parallel strips, which clear each other
+    when the tick spacing measured across the strips exceeds the height of a label. Draws the canvas to measure."""
+    fig.canvas.draw()
+    rend = fig.canvas.get_renderer()
+    texts = [t for t in ax.get_xticklabels() if t.get_text()]
+    if len(texts) < 2:
+        return False
+    rot = float(texts[0].get_rotation()) % 180.0
+    if rot == 0.0:
+        boxes = sorted((t.get_window_extent(rend) for t in texts), key=lambda b: b.x0)
+        return any(b.x0 - a.x1 < gap_px for a, b in zip(boxes, boxes[1:]))
+    xs = np.sort([ax.transData.transform((t.get_position()[0], 0.0))[0] for t in texts])
+    across = float(np.min(np.diff(xs))) * abs(np.sin(np.radians(rot)))
+    height = max(t.get_fontsize() * 1.2 * (t.get_text().count("\n") + 1) for t in texts) * fig.dpi / 72.0
+    return across - height < gap_px
 
 
 def format_solint(solint: Any) -> str:
@@ -117,13 +166,15 @@ def format_solint(solint: Any) -> str:
 
 
 def round_labels(df: pd.DataFrame, style: str = "step") -> List[str]:
-    """One x-axis label per row of the metrics table.
+    """One x-axis label per row of the metrics table (columns ``iteration``, ``calmode``, ``solint``).
 
     ``style="step"`` (default)
         ``'no self-cal'``, ``'1st: phase\\ninf'``, ``'2nd: phase\\n36 s'``, ...
         i.e. the calibration mode and solution interval of each round.
     ``style="ordinal"``
         ``'no self-cal'``, ``'1st self-cal'``, ``'2nd self-cal'``, ...
+
+    Raises ``ValueError`` for another style.
     """
     labels = []
     for _, row in df.iterrows():
@@ -164,16 +215,24 @@ def plot_selfcal_summary(
         ``peak_jy_beam``, ``rms_jy_beam``, ``bmaj_arcsec``, ``bmin_arcsec``.
     best_iteration
         Iteration selected as best; drawn as a dashed line in every panel.
+    projname
+        Project name shown in the title.
     xtick_style
         ``"step"`` labels each round with its calibration mode and solution
         interval on two lines; ``"ordinal"`` uses ``'1st self-cal'`` etc.,
         rotated by 90 degrees unless ``xtick_rotation`` is given.
+    xtick_rotation
+        Rotation of the x tick labels in degrees. With the default ``"step"``
+        labels (0 degrees), labels that touch as drawn are joined to one line
+        and slanted by 40 degrees, or set upright if they still touch.
     beam_min_rel_span
         Minimum y range of the beam panel as a fraction of the median beam,
         so that a sub-percent beam change is not drawn as a large jump.
         ``None`` lets matplotlib autoscale.
     outpath
         If given, the figure is saved there (PNG) at ``dpi``.
+    dpi
+        Resolution of the saved PNG.
 
     Returns
     -------
@@ -196,15 +255,20 @@ def plot_selfcal_summary(
             (beam_mas, r"Beam $\sqrt{\rm{bmaj}\times\rm{bmin}}$ [mas]"),
         ]
 
+        # The line joins the rounds whose data were carried on; a rejected round (the DR veto records one with
+        # its image statistics) is drawn as a point only.
+        chain = status != "rejected"
         fig, axes = plt.subplots(4, 1, figsize=(7, 10), sharex=True)
         for ax, (y, ylabel) in zip(axes, panels):
-            ax.plot(x, y, "-", color="gray", alpha=0.5, zorder=2)
+            ax.plot(x[chain], np.asarray(y)[chain], "-", color="gray", alpha=0.5, zorder=2)
             ax.scatter(x, y, c=colors, s=80, zorder=3)
             ax.set_ylabel(ylabel)
             ax.grid(True, ls=":", alpha=0.5)
-            # Integer tick labels, rounded half up.
+            # Integer tick labels, rounded half up; a range narrower than the integers it needs gets decimal ticks
+            # from the locator, and those carry as many decimals as their step (rounded to integers they would
+            # repeat, e.g. 321 321 321).
             ax.yaxis.set_major_locator(MaxNLocator(nbins=4, integer=True))
-            ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{round_half_up(v)}"))
+            ax.yaxis.set_major_formatter(FuncFormatter(_tick_label_for(ax)))
             ax.tick_params(axis="both", which="both", direction="in", right=True)
             if best_iteration is not None:
                 ax.axvline(best_iteration, color=AJISAI_PURPLE, ls="--", alpha=0.6, zorder=1)
@@ -228,6 +292,15 @@ def plot_selfcal_summary(
 
         fig.suptitle(f"AJISAI self-calibration summary: {projname}", fontsize=18)
         fig.tight_layout()
+        # Many rounds: the horizontal two-line labels can run into each other (8 rounds on 7 inches do);
+        # measured on the drawn labels, they are then slanted.
+        if xtick_rotation == 0 and _labels_overlap(fig, axes[-1]):
+            # one line each ("4th: phase, EB"), slanted; upright when even that touches
+            axes[-1].set_xticklabels([s.replace("\n", ", ") for s in labels], ha="right", rotation_mode="anchor",
+                                     rotation=40)
+            if _labels_overlap(fig, axes[-1]):
+                plt.setp(axes[-1].get_xticklabels(), rotation=90)
+            fig.tight_layout()
         if outpath:
             fig.savefig(outpath, dpi=dpi, bbox_inches="tight")
     return fig
@@ -244,11 +317,12 @@ def draw_refant_selection(
     norm_mode: str = "threshold",
     title: Optional[str] = None,
     step: float = 0.25,
+    zoom_half_m: Optional[float] = None,
 ):
     """Draw the reference-antenna selection on ``ax``; returns the scatter mappable.
 
     ``info`` is the ``derived["refant"]`` record of ``justification.json``
-    (the return value of :func:`ajisai.select_refant`): antenna names,
+    (the return value of :func:`ajisai.core.select_refant`): antenna names,
     positions, flagged fractions, the flag threshold, the geometric center,
     and the index of the chosen antenna.
 
@@ -256,6 +330,13 @@ def draw_refant_selection(
     fraction. With ``norm_mode="threshold"`` the colour map is centred on the
     flag threshold, so antennas on either side of the selection rule get
     clearly different colours; ``norm_mode="linear"`` is a plain 0-1 scale.
+
+    ``zoom_half_m`` draws the same selection in a square of that half-width
+    centred on the chosen antenna (the zoom panel of ASEBI's report, so that
+    the chosen antenna and its neighbours can be told apart in a large array).
+
+    ``cmap`` is the matplotlib colour map name; ``title`` replaces the
+    default panel title. Draws on ``ax`` only (with its colour bar).
     """
     xs = np.asarray(info["antenna_x"], dtype=float)
     ys = np.asarray(info["antenna_y"], dtype=float)
@@ -263,6 +344,8 @@ def draw_refant_selection(
     names = info["antenna_names"]
     cx, cy = info["center_xy"]
     idx = info["chosen_index"]
+    if len(set(names)) != len(names):
+        names = [f"{n} [{i}]" for i, n in enumerate(names)]
     threshold = float(info["flag_threshold"])
     dx, dy = xs - cx, ys - cy
 
@@ -289,8 +372,26 @@ def draw_refant_selection(
     ax.scatter(dx[idx], dy[idx], s=420, facecolors="none", edgecolors="black",
                linewidth=4.5, zorder=0)
     ax.scatter(dx[idx], dy[idx], s=420, facecolors="none", edgecolors=AJISAI_LIGHT_PURPLE,
-               linewidth=2.5, zorder=1, label=f"refant = {info['refant']}")
+               linewidth=2.5, zorder=1, label=f"refant = {names[idx]}")
     ax.plot(0, 0, "k+", markersize=18, markeredgewidth=2, zorder=5, label="XY geometric center")
+    if zoom_half_m is not None:
+        # the zoom: a square about the chosen antenna; only the antennas inside are labelled (larger text)
+        x0, y0 = float(dx[idx]), float(dy[idx])
+        inside = (np.abs(dx - x0) <= zoom_half_m) & (np.abs(dy - y0) <= zoom_half_m)
+        for x, y, n in zip(dx[inside], dy[inside], np.asarray(names, dtype=object)[inside]):
+            ax.annotate(str(n), (x, y), fontsize=9, xytext=(5, 5), textcoords="offset points")
+        ax.set_xlim(x0 - zoom_half_m, x0 + zoom_half_m)
+        ax.set_ylim(y0 - zoom_half_m, y0 + zoom_half_m)
+        ax.set_aspect("equal", adjustable="box")
+        ax.grid(True, ls=":", alpha=0.5)
+        ax.set_xlabel("X offset from array center [m]")
+        ax.set_ylabel("Y offset from array center [m]")
+        ax.set_title(title or f"zoom on refant = {names[idx]} (±{zoom_half_m:.0f} m)", fontsize=15)
+        cax = make_axes_locatable(ax).append_axes("right", size="4%", pad=0.08)
+        cb = ax.figure.colorbar(sc, cax=cax, label="flagged fraction")
+        cb.set_ticks(sorted({0.0, threshold, 0.5, 0.75, 1.0}))
+        cb.ax.axhline(threshold, color="black", lw=1.5)
+        return sc
     for x, y, n in zip(dx, dy, names):
         ax.annotate(str(n), (x, y), fontsize=7, xytext=(4, 4), textcoords="offset points")
 
@@ -302,7 +403,7 @@ def draw_refant_selection(
     ax.grid(True, ls=":", alpha=0.5)
     ax.set_xlabel("X offset from array center [m]")
     ax.set_ylabel("Y offset from array center [m]")
-    ax.set_title(title or f"refant = {info['refant']}", fontsize=15)
+    ax.set_title(title or f"refant = {names[idx]}", fontsize=15)
     ax.legend(loc="upper left", fontsize=12, framealpha=0.9, markerscale=0.5)
 
     cax = make_axes_locatable(ax).append_axes("right", size="4%", pad=0.08)
@@ -310,6 +411,23 @@ def draw_refant_selection(
     cb.set_ticks(sorted({0.0, threshold, 0.5, 0.75, 1.0}))
     cb.ax.axhline(threshold, color="black", lw=1.5)
     return sc
+
+
+def refant_zoom_half_m(refant_info: Dict[str, Any], n_neighbours: int = 8, minimum_m: float = 30.0) -> float:
+    """Half-width of the zoom square about the chosen antenna: 1.15 x the distance to its ``n_neighbours``-th
+    nearest antenna, at least ``minimum_m`` (so that a compact array still shows a few neighbours).
+
+    ``refant_info`` is the ``derived["refant"]`` record (antenna positions in m); returns metres.
+    """
+    xs = np.asarray(refant_info["antenna_x"], dtype=float)
+    ys = np.asarray(refant_info["antenna_y"], dtype=float)
+    idx = int(refant_info["chosen_index"])
+    d = np.hypot(xs - xs[idx], ys - ys[idx])
+    d = np.sort(d[d > 0])
+    if d.size == 0:
+        return minimum_m
+    k = min(n_neighbours, d.size) - 1
+    return float(max(1.15 * d[k], minimum_m))
 
 
 def plot_refant_selection(
@@ -320,6 +438,7 @@ def plot_refant_selection(
     norm_mode: str = "threshold",
     step: float = 0.25,
     dpi: int = 150,
+    zoom: bool = False,
 ) -> plt.Figure:
     """Square scatter plot that shows why the reference antenna was chosen.
 
@@ -328,16 +447,32 @@ def plot_refant_selection(
     - Antennas at or above the flag threshold are crossed out in grey.
     - The chosen antenna is ringed in light purple; the geometric center is a
       black ``+``.
+    - ``zoom=True`` adds a second panel below: the same selection in a square
+      about the chosen antenna (``refant_zoom_half_m``), so that the chosen
+      antenna is easy to find in a large array (used in ASEBI's report).
 
     Intended as a justification artifact: one PNG that visually defends the
-    refant choice. ``outpath`` saves the figure; the figure is returned and
-    the caller is responsible for closing it.
+    refant choice. ``refant_info`` is the ``derived["refant"]`` record of
+    ``justification.json``; ``title``, ``cmap``, ``norm_mode`` and ``step``
+    are passed to :func:`~ajisai.plotting.draw_refant_selection`. ``outpath`` saves the figure
+    (PNG at ``dpi``); the figure is returned and the caller is responsible
+    for closing it.
     """
     with plt.rc_context(PLOT_RC):
-        fig, ax = plt.subplots(figsize=(7.5, 7))
-        ax.tick_params(axis="both", which="both", direction="in", right=True)
-        draw_refant_selection(ax, refant_info, cmap=cmap, norm_mode=norm_mode, title=title,
-                              step=step)
+        if zoom:
+            fig, (ax, ax2) = plt.subplots(2, 1, figsize=(7.5, 14.5))
+            for a in (ax, ax2):
+                a.tick_params(axis="both", which="both", direction="in", right=True)
+            draw_refant_selection(ax, refant_info, cmap=cmap, norm_mode=norm_mode, title=title, step=step)
+            half = refant_zoom_half_m(refant_info)
+            draw_refant_selection(ax2, refant_info, cmap=cmap, norm_mode=norm_mode, step=step, zoom_half_m=half,
+                                  title=f"zoom on refant = {refant_info['refant']} (±{half:.0f} m)")
+            fig.tight_layout()
+        else:
+            fig, ax = plt.subplots(figsize=(7.5, 7))
+            ax.tick_params(axis="both", which="both", direction="in", right=True)
+            draw_refant_selection(ax, refant_info, cmap=cmap, norm_mode=norm_mode, title=title,
+                                  step=step)
         if outpath:
             fig.savefig(outpath, dpi=dpi, bbox_inches="tight")
     return fig
@@ -358,6 +493,11 @@ def panels_from_metrics(
     ``fits_dir`` is given, the file is looked up there by name instead, which
     lets an output directory be re-plotted after it has been moved. Rounds
     whose FITS file is missing get ``fits=None`` and are drawn as placeholders.
+    ``label_style`` is passed to :func:`round_labels`.
+
+    Returns one dict per row with ``iteration``, ``label``, ``status``,
+    ``fits`` (a ``Path`` or None), ``dynamic_range`` and ``rms_jy_beam``
+    (Jy/beam; None where not recorded).
     """
     panels = []
     for (_, row), label in zip(df.iterrows(), round_labels(df, style=label_style)):
@@ -386,9 +526,11 @@ def panels_from_fits_dir(
 
     Picks up ``clean_iter0.fits`` and ``clean_sc<N>.fits`` in ``fits_dir``
     (sorted by ``N``) and measures peak and off-source RMS with
-    :func:`ajisai.compute_rms`, so that an interrupted run can still be
+    :func:`ajisai.core.compute_rms`, so that an interrupted run can still be
     plotted. ``exclude_beam_factor`` is the RMS exclusion radius in beams
     (``AJISAIConfig.rms_exclude_beam_factor``).
+
+    Returns panels in the form of :func:`panels_from_metrics`.
     """
     from .core import compute_rms, load_fits_image  # local import: core imports this module
 
@@ -438,7 +580,7 @@ def plot_selfcal_images(
     Parameters
     ----------
     panels
-        From :func:`panels_from_metrics` or :func:`panels_from_fits_dir`. The
+        From :func:`~ajisai.plotting.panels_from_metrics` or :func:`~ajisai.plotting.panels_from_fits_dir`. The
         number of panels follows the number of rounds, so a run that stopped
         early simply has fewer panels; a panel whose ``fits`` is ``None`` is
         drawn as a grey placeholder.
@@ -462,8 +604,14 @@ def plot_selfcal_images(
     exclusion_radius_arcsec
         If given, the off-source exclusion circle used for the RMS is drawn
         as a dashed circle around the phase center.
+    panel_size
+        Size of one panel in inches.
+    projname
+        Project name shown in the title.
     outpath
         If given, the figure is saved there (PNG) at ``dpi``.
+    dpi
+        Resolution of the saved PNG.
 
     Returns
     -------
@@ -554,13 +702,13 @@ def _draw_selfcal_image_row(axes, panels, cutouts, norm, gamma, cmap, x0, y0, fo
         if exclusion_radius_arcsec:
             ax.add_patch(Circle((0, 0), exclusion_radius_arcsec, fill=False, ec="white",
                                 ls="--", lw=0.8))
-        text = []
-        if panel.get("dynamic_range") is not None:
-            text.append(f"DR = {round_half_up(panel['dynamic_range'])}")
-        if panel.get("rms_jy_beam") is not None:
-            text.append(f"RMS = {round_half_up(panel['rms_jy_beam'] * 1e6)} μJy/beam")
+        text = _panel_text(panel)
         ax.text(0.04, 0.96, "\n".join(text), transform=ax.transAxes, ha="left", va="top",
                 color="white", fontsize=12)
+        if panel.get("status") == "rejected":
+            # an image of a stage that was not applied (the DR veto keeps it for inspection)
+            ax.text(0.96, 0.04, "rejected", transform=ax.transAxes, ha="right", va="bottom",
+                    color="0.75", fontsize=14, fontweight="bold")
         if best_iteration is not None and panel["iteration"] == best_iteration:
             for spine in ax.spines.values():
                 spine.set_edgecolor(AJISAI_LIGHT_PURPLE)
@@ -595,7 +743,7 @@ def plot_from_workdir(
         from ajisai import plot_from_workdir
         plot_from_workdir("ajisai_myproj", gamma=0.5, fov_beam_factor=15)
 
-    ``image_options`` are passed to :func:`plot_selfcal_images`. The PNGs are
+    ``image_options`` are passed to :func:`~ajisai.plotting.plot_selfcal_images`. The PNGs are
     written to ``out_dir`` (default: ``workdir``). Returns the written paths
     keyed by file name.
     """

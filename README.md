@@ -1,4 +1,3 @@
-
 # AJISAI: Automated Justification-based Imaging and Self-calibration for ALMA Infrastructure <img src="docs/_static/ajisai_logo.png" align="right" height="139" />
 
 [![CI](https://github.com/Y-Masayuki/AJISAI/actions/workflows/ci.yml/badge.svg)](https://github.com/Y-Masayuki/AJISAI/actions/workflows/ci.yml)
@@ -7,86 +6,116 @@
 [![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
 [![DOI](https://zenodo.org/badge/1248874800.svg)](https://doi.org/10.5281/zenodo.23053992)
 
-# AJISAI
-
-AJISAI is a fully automated, reproducible, and explainable self-calibration pipeline for ALMA continuum data, built on top of CASA. The name is inspired by the Japanese word for hydrangea (紫陽花).
-
+**AJISAI 0.3.2** automates self-calibration and imaging of ALMA continuum
+data in CASA. Its name comes from the Japanese word for hydrangea (紫陽花).
 
 ## Design principles
 
-1. **Fire-and-forget.** Minimum required input is the measurement set path.
-   All other parameters have sensible defaults derived from the data itself.
-2. **Justification-based.** Every parameter choice (reference antenna,
-   cell size, image size, solution intervals, masking strategy, ...) is
-   recorded in a structured `justification.json` file with the rationale,
-   so the run is auditable and the choices are reproducible in publications.
-3. **Deterministic.** A fixed self-calibration schedule (3 phase iterations
-   + 1 amplitude iteration by default) runs to completion; the best image is
-   selected by dynamic range at the end. No adaptive rollback that would
-   make the result depend on run-order.
+1. **Start with a measurement set (MS).** Only `vis` is required. AJISAI
+   combines fixed defaults with settings measured from the data.
+2. **Trace the decisions.** `justification.json` contains the configuration,
+   measurements and reasons for key choices such as the reference antenna,
+   image geometry and solution intervals.
+3. **Check gains on held-out data.** Gains are solved on the even
+   integrations and tested on the odd ones, and vice versa (on the two
+   halves of the band when scans are short). The first stage is applied
+   unless it degrades the held-out data by more than 2σ; each later stage
+   must improve them by more than 1σ and must not lower the image
+   dynamic range.
 
+Automatic grouping prefers separate spectral windows in stage 1. If the
+predicted signal-to-noise test (G1) fails, AJISAI combines the windows
+and tries G1 again. Shorter intervals start with combined windows.
+Held-out tests can favour separate windows or basebands.
+The automated rules are deterministic for fixed data, configuration,
+software versions and mask inputs. The [design guide](docs/design.md)
+also explains the fixed schedule and its image-quality metric.
+
+AJISAI reads the input MS and works on copies. Accepted stages keep
+their MSs. The default phase product is `final_selfcal.ms` (DATA only).
+If conditional amplitude calibration succeeds, AJISAI also writes
+`final_selfcal_amplitude.ms` and delivers the image made from it.
 
 ## Installation
 
-AJISAI requires CASA at runtime (either a monolithic CASA distribution or
-modular CASA installed via pip). The current install method is from GitHub
-source; a PyPI release is planned for a future version.
+Use Python in a CASA-compatible environment.
 
 ```bash
-pip install "git+https://github.com/Y-Masayuki/AJISAI.git@main"
+git clone --branch v0.3.2 https://github.com/Y-Masayuki/AJISAI
+python -m pip install -e ./AJISAI
 ```
 
-For development (editable install with tests):
+See the [installation guide](docs/installation.md) for CASA requirements,
+offline setup and verification.
 
-```bash
-git clone https://github.com/Y-Masayuki/AJISAI.git
-cd AJISAI
-pip install -e ".[dev]"
-```
+## Optional mask growth
 
-Full documentation is hosted on Read the Docs:
-**https://ajisai.readthedocs.io**
+Without a search or supplied candidates, mask growth checks whether
+emission attached to the mask persists across accepted stages.
+For search results and supplied candidates, AJISAI ranks the regions
+and checks their support. It subtracts the point-spread function (PSF)
+response of accepted detached regions and of accepted attached regions
+when more candidates need testing. It then retests the remaining regions.
+See the [stage-growth rules](docs/configuration.md#stage-growth-validation)
+and [output records](docs/outputs.md).
 
 ## Example results: TW Hya Band 7 demo
 
 To verify the pipeline end-to-end, AJISAI was run on the public
 [ALMA TW Hya Band 7 dataset](https://casaguides.nrao.edu/index.php?title=First_Look_at_Imaging_CASA_6)
-(Project 2011.0.00340.S) via `examples/run_twhya_demo.py`. With default
-settings, three phase + one amplitude self-cal iterations completed
-without any anomalies.
+(Project 2011.0.00340.S) via `examples/run_twhya_demo.py`. The figures and
+numbers below come from AJISAI 0.3.1 with the default settings
+(`SelfcalSchedule(mode="data")`) and CASA 6.7.4.8.
 
 <p align="center">
   <img src="docs/_static/selfcal_summary.png" alt="TW Hya self-cal summary" width="500"/>
 </p>
 
-| metric           | iter 0 (no self-cal) | iter 4 (best) | change                    |
-| ---------------- | -------------------- | ------------- | ------------------------- |
-| Dynamic range    | 81.06                | 246.49        | **3.04x up**              |
-| Peak [mJy/beam]  | 333.59               | 355.91        | +22.32 mJy (+6.7%)        |
-| RMS  [uJy/beam]  | 4115.18              | 1443.90       | **2.85x down**            |
-| Beam [mas]       | 482.8                | 480.1         | essentially unchanged     |
+| metric           | no self-cal   | stage 3 (best) | change                    |
+| ---------------- | ------------- | -------------- | ------------------------- |
+| Dynamic range    | 95.35         | 209.11         | **2.19x up**              |
+| Peak [mJy/beam]  | 322.41        | 348.29         | +25.89 mJy (+8.0%)        |
+| RMS  [uJy/beam]  | 3381.38       | 1665.62        | **2.03x down**            |
+| Beam [arcsec]    | 0.559 x 0.415 | 0.559 x 0.415  | unchanged                 |
 
-`selfcal_images.png` shows the CLEAN image of every round side by side on a
-shared colour scale (top row linear, bottom row with a gamma = 0.3 stretch
-that brings up the noise pattern); the best round is framed:
+Three phase stages were applied: one solution per execution block
+(stage 1), then solution intervals of 42.34 s (stage 2) and 187.5 s
+(stage 3), both chosen from the data and accepted on the held-out
+integrations. This single-window dataset reached the main loop limit.
+There was no constants stage. Stage 3 was the last accepted stage.
+Amplitude calibration was off (`amplitude="never"`). The final CLEAN
+stopped at 2 sigma_th (3.17 mJy) with dynamic range 217.79,
+peak 347.86 mJy/beam, RMS 1597.24 uJy/beam. The thermal noise sigma_th
+(1.585 mJy/beam) is measured on the `(XX-YY)/2` dirty image with its copy of
+the Stokes I image removed: in this dataset that image holds 0.107 times
+Stokes I (see the
+[tutorial](docs/tutorials/twhya.md)).
+With the v0.2 fixed schedule
+(`SelfcalSchedule(mode="fixed")` with the settings listed in
+[CHANGELOG.md](CHANGELOG.md) as closest to v0.2.1), AJISAI 0.3.1 gives on
+the same data a dynamic range of 246.3 and an RMS of 1439 uJy/beam; the
+v0.2.1 documentation showed 246.49 and 1444 uJy/beam.
+
+In this run, `selfcal_images.png` shows the initial CLEAN and three
+phase images on a shared colour scale. The top row is linear. The bottom
+row uses a gamma of 0.3 to show the noise pattern. The frame marks stage 3.
 
 <p align="center">
-  <img src="docs/_static/selfcal_images.png" alt="TW Hya self-cal images, one panel per round" width="900"/>
+  <img src="docs/_static/selfcal_images.png" alt="TW Hya self-cal images, one panel per stage" width="900"/>
 </p>
 
 AJISAI's hybrid reference-antenna selection chose `DA42`, the antenna
-closest to the XY geometric center of the array among the 19 antennas
-(out of 26) that passed the flag-fraction threshold (<25%):
+nearest to the geometric center of the array (3-D distance) among the 19
+antennas (out of 26) that passed the flag-fraction threshold (<25%):
 
 <p align="center">
   <img src="docs/_static/ajisai_refant_selection.png" alt="TW Hya refant selection" width="500"/>
 </p>
 
-Reference output files from this run are committed to the repository for
-exact comparison: [`metrics.csv`](docs/_static/metrics.csv) and
-[`justification.json`](docs/_static/justification.json). See the
-[TW Hya tutorial](https://ajisai.readthedocs.io/en/latest/tutorials/twhya.html)
-for the full walk-through.
+The TW Hya examples include [per-stage metrics](docs/_static/metrics.csv)
+and [the run record](docs/_static/justification.json). The record uses
+example paths and omits the original timestamps. See the
+[TW Hya tutorial](docs/tutorials/twhya.md) for the full walk-through.
 
 ## Quick start
 
@@ -96,10 +125,13 @@ from ajisai import AJISAI, AJISAIConfig
 cfg = AJISAIConfig(vis="/path/to/data.ms")
 aj = AJISAI(cfg).run()
 
-print(aj.best_image)         # path to the best CLEAN image
-print(aj.best_metric_value)  # the dynamic range achieved
-print(aj.metrics)            # per-iteration metrics (DataFrame)
-print(aj.justification)      # full structured rationale
+print(aj.best_image)         # CLEAN image of the best (last accepted) stage
+print(aj.best_metric_value)  # dynamic range with the default settings
+print(aj.final_image)        # final CLEAN image, if delivered
+print(aj.final_ms)           # delivered measurement set
+print(aj.metrics)            # per-iteration metrics (list of dicts)
+print(aj.stages)             # per-stage MS, image, model, solve and decision record
+print(aj.justification)      # settings, measurements and key decisions
 ```
 
 After the run, the working directory contains:
@@ -107,14 +139,21 @@ After the run, the working directory contains:
 ```
 ajisai_<projname>/
   ajisai_refant_selection.png   # which antenna was chosen, and why
-  metrics.csv                    # per-iteration peak / RMS / SNR / DR / beam
+  metrics.csv                    # per-stage peak / RMS / SNR / DR / beam
   selfcal_summary.png            # 4-panel diagnostic plot
-  selfcal_images.png             # CLEAN image of every iteration, side by side
-  justification.json             # structured rationale for every decision
-  final.image / final.fits       # the best CLEAN image
-  intermediate/                  # all intermediate MS files and images
-  diagnostics/                   # per-iteration gain plots
+  selfcal_images.png             # images or status panels for each attempt
+  justification.json             # configuration, measurements and key decisions
+  progress.jsonl                 # run events
+  final.image / final.fits       # delivered image (tt0 when nterms > 1)
+  final_selfcal.ms               # selected iteration's DATA
+  final_selfcal_amplitude.ms     # only after successful conditional amplitude calibration
+  intermediate/                  # retained stage MSs, images and gain tables
+  diagnostics/                   # optional gain plots
 ```
+
+The final CLEAN can converge at its first threshold or continue deeper.
+If it is disabled or runs away, `final.*` uses the selected stage image.
+Gain plots require `casaplotms` and a working X display.
 
 ## Multi-field workflow
 
@@ -129,15 +168,18 @@ for f in list_target_fields(vis):
     cfg = AJISAIConfig(
         vis=vis,
         field=f["id"],                # field ID as string
-        projname=f"run_{f['name']}",  # one output dir per field
+        projname=f"run_{f['id']}_{f['name']}",  # names can repeat
     )
     AJISAI(cfg).run()
 ```
 
+For a joint mosaic, use `field="*"`, `phase_shift=False` and
+`imaging=ImagingConfig(gridder="mosaic")`. This includes all populated fields.
+
 ## Advanced configuration
 
 `AJISAIConfig` exposes sub-configs for imaging, gain calibration, the
-self-cal schedule, and the diagnostic figures. All have defaults; override
+self-cal stages, and the diagnostic figures. All have defaults; override
 only what you need. For example:
 
 ```python
@@ -150,35 +192,46 @@ cfg = AJISAIConfig(
     vis="/path/to/data.ms",
     # Optional: shift the source to the phase center first
     phase_shift=True,
-    # Optional: supply phase center manually (frame is required)
+    # Supply the frame. Use colons, spaces or h/m/s for RA in hours.
+    # Dec in degrees also accepts dots and uses d/m/s for unit labels.
     phase_center=("16:25:45.0", "-24:12:23.0", "ICRS"),
     # Sub-configs
     imaging=ImagingConfig(robust=0.5, mask_mode="auto-multithresh"),
-    gaincal=GainCalConfig(minsnr=1.5, gaintype="T"),
-    schedule=SelfcalSchedule(steps=(
-        SelfcalStep("p", "inf",  label="phase_inf"),
-        SelfcalStep("p", "6*IT", label="phase_6IT"),
-        SelfcalStep("p", "3*IT", label="phase_3IT"),
-        SelfcalStep("a", "inf",  solnorm=True, label="amp_inf"),
-    )),
+    # spw_mode="auto" (default): stage 1 per spw (combined if per spw fails G1),
+    # shorter stages combined,
+    # per-baseband/per-spw only when the held-out test adopts it
+    gaincal=GainCalConfig(minsnr=3.0, gaintype="T", spw_mode="auto"),
+    # Up to three main phase attempts, then a constants stage and up to
+    # five re-solves when eligible.
+    schedule=SelfcalSchedule(mode="data"),
 )
 AJISAI(cfg).run()
 ```
 
-Every option, with its default value and the allowed alternatives, is listed
-in [`examples/full_config_template.py`](examples/full_config_template.py).
-Running it unchanged (after setting `vis`) is the same as the defaults; copy
-it and change only the lines you need. The
-[configuration reference](https://ajisai.readthedocs.io/en/latest/configuration.html)
-explains each parameter.
+For each numbered data-driven attempt, `stages[k]["selection"]` in
+`justification.json` records the decision and available evidence.
+Stage 0 is the initial CLEAN. To use the fixed schedule, set
+
+```python
+schedule = SelfcalSchedule(mode="fixed", steps=(
+    SelfcalStep("p", "inf",  label="phase_inf"),
+    SelfcalStep("p", "6*IT", label="phase_6IT"),
+    SelfcalStep("p", "3*IT", label="phase_3IT"),
+    SelfcalStep("a", "inf",  solnorm=True, label="amp_inf"),
+))
+```
+
+Copy [the configuration template](examples/full_config_template.py)
+and set `vis` to run with the defaults. Comments show optional growth
+settings. See the [configuration reference](docs/configuration.md)
+for the options and their effects.
 
 ## Tools
 
-The `tools/` directory contains standalone diagnostic utilities:
+`tools/sigma_clip_rms_test.py` compares off-source RMS estimators on a
+CASA-exported FITS image. Supply `--target-radius` to include the annulus
+estimator. The pipeline also corrects for clipping bias.
 
-* `sigma_clip_rms_test.py` — compares five off-source RMS estimators on a
-  CASA-exported FITS image to validate the sigma-clipping-based default
-  used in AJISAI.
 
 ## Support and contributing
 
@@ -188,9 +241,8 @@ reports, please include your AJISAI and CASA versions, the command you ran,
 and the `justification.json` from the affected run. Support is provided on a
 best-effort basis; we usually reply within one to two weeks.
 
-Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) for
-the development setup, testing and lint instructions, and the project's design
-policy (a deterministic fixed schedule; no adaptive rollback or heuristics).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, testing
+and the design policy on held-out selection and the dynamic-range veto.
 
 ## License
 
@@ -203,35 +255,14 @@ If AJISAI helps your work, please cite both the paper describing the method and 
 **Paper** (the self-calibration procedure is described in Appendix B):
 Yamaguchi, M., Machida, M. N., Tominaga, R. T., et al. 2026, ApJ, 1006, 232, [doi:10.3847/1538-4357/ae819b](https://doi.org/10.3847/1538-4357/ae819b)
 
-**Software**:
-Yamaguchi, M. 2026, AJISAI: Automated Justification-based Imaging and Self-calibration for ALMA Infrastructure, Zenodo, [doi:10.5281/zenodo.23094438](https://doi.org/10.5281/zenodo.23094438)
+For **AJISAI 0.3.2**, use the software citation in [CITATION.cff](CITATION.cff).
 
-Each release has its own version DOI on Zenodo; cite the one matching the version you used. The concept DOI [10.5281/zenodo.23053992](https://doi.org/10.5281/zenodo.23053992) always resolves to the latest release. You can also use the "Cite this repository" button on GitHub, which reads `CITATION.cff`.
-
-```bibtex
-@article{yamaguchi2026v1094sco,
-  author  = {Yamaguchi, Masayuki and Machida, Masahiro N. and Tominaga, Ryosuke T. and Sai, Jinshi and Muto, Takayuki and Takami, Michihiro and Liu, Hauyu Baobab and Shoshi, Ayumu and Tsukagoshi, Takashi and Ishibashi, Shu},
-  title   = {A Hybrid Origin for the Multiple Ring-gap Structures in the Large Protoplanetary Disk V1094 Sco: A Low-mass Planet and Secular Gravitational Instability},
-  journal = {The Astrophysical Journal},
-  year    = {2026},
-  volume  = {1006},
-  pages   = {232},
-  doi     = {10.3847/1538-4357/ae819b}
-}
-
-@software{yamaguchi2026ajisai,
-  author    = {Yamaguchi, Masayuki},
-  title     = {{AJISAI}: Automated Justification-based Imaging and Self-calibration for {ALMA} Infrastructure},
-  version   = {v0.2.1},
-  publisher = {Zenodo},
-  year      = {2026},
-  doi       = {10.5281/zenodo.23094438},
-  url       = {https://doi.org/10.5281/zenodo.23094438}
-}
-```
+For an archived release, cite its version-specific Zenodo DOI (for
+example, [v0.2.1](https://doi.org/10.5281/zenodo.23094438)).
+The [AJISAI concept DOI](https://doi.org/10.5281/zenodo.23053992)
+identifies the software across its archived releases.
 
 
 ## Author
 
 Masayuki Yamaguchi (Kyushu Univ. / NAOJ)
-

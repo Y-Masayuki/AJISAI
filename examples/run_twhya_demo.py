@@ -14,11 +14,12 @@ What this script does (one command, from start to finish):
     3. Pre-processes for continuum imaging: splits out the science target
        (TW Hya, field='5') and averages 8 channels together. The output
        is ``twhya_continuum.ms``.
-    4. Runs AJISAI on the prepared continuum MS with default settings
-       (3 phase + 1 amp self-cal iterations, dynamic-range best selection,
-       sigma-clip RMS, hybrid refant).
-    5. Prints the paths to the resulting image, FITS, summary plot, and
-       justification log.
+    4. Runs AJISAI with the default science settings and project name
+       ``TWHya_demo``. Phase selection uses held-out data. A drop in
+       dynamic range can veto a stage from stage 2 onward.
+    5. Prints the best-stage image and FITS paths, stage dynamic range,
+       and paths to the metrics, summary, justification and reference
+       antenna plot. The final CLEAN can produce a different image.
 
 Usage:
 
@@ -33,8 +34,9 @@ Usage:
     From a shell using CASA's batch mode:
         casa --nogui --nologger -c examples/run_twhya_demo.py
 
-Total runtime is typically 10-30 minutes depending on hardware. The data
-download is ~1.7 GB, so the first run requires good network bandwidth.
+The first download is about 420 MB. The script reuses an existing
+calibrated MS or a cached archive. It skips the split if the continuum
+MS already exists.
 
 Reference:
     https://casaguides.nrao.edu/index.php?title=First_Look_at_Imaging_CASA_6
@@ -200,7 +202,7 @@ def split_continuum(raw_ms: str) -> str:
 # Step 4: Run AJISAI on the prepared continuum MS
 # ============================================================================
 def run_ajisai(cont_ms: str):
-    """Run the AJISAI pipeline with default settings on the prepared MS."""
+    """Run AJISAI with the demo project name and default science settings."""
     from ajisai import AJISAI, AJISAIConfig
 
     cfg = AJISAIConfig(
@@ -210,8 +212,7 @@ def run_ajisai(cont_ms: str):
         #   phase_shift=False  (TW Hya is already at the phase center)
         #   rms_method='sigma_clip_excl'
         #   refant_strategy='hybrid'
-        #   quality_metric='dynamic_range'
-        #   schedule = 3 phase iterations + 1 amp iteration
+        #   schedule = SelfcalSchedule(mode="data") (stages from the data)
         verbose=True,
     )
 
@@ -220,7 +221,7 @@ def run_ajisai(cont_ms: str):
     print("  Running AJISAI on TW Hya")
     print(f"  Input MS  : {cont_ms}")
     print(f"  Projname  : {PROJ_NAME}")
-    print(f"  Schedule  : {[s.label for s in cfg.schedule.steps]}")
+    print(f"  Self-cal  : schedule.mode={cfg.schedule.mode!r}")
     print("=" * 72)
 
     aj = AJISAI(cfg).run()
@@ -232,9 +233,9 @@ def run_ajisai(cont_ms: str):
     print(f"  Working directory : {aj.workdir}")
     print(f"  Best image        : {aj.best_image}")
     print(f"  Best FITS         : {aj.best_fits}")
-    print(f"  Best dynamic range: {aj.best_metric_value:.1f}"
+    print(f"  Best stage DR     : {aj.best_metric_value:.1f} (diagnostic)"
           if aj.best_metric_value is not None
-          else "  Best dynamic range: (n/a)")
+          else "  Best stage DR     : (n/a)")
     print()
     print(f"  Metrics CSV       : {os.path.join(str(aj.workdir), 'metrics.csv')}")
     print(f"  Summary plot      : {os.path.join(str(aj.workdir), 'selfcal_summary.png')}")
@@ -248,13 +249,7 @@ def run_ajisai(cont_ms: str):
 # ============================================================================
 
 def _running_inside_casa():
-    """Return True if running inside CASA (monolithic or modular).
-
-    Inside CASA's execfile/exec context, ``__name__`` is ``'<run_path>'``
-    rather than ``'__main__'``, so the standard main guard does not fire.
-    Detecting CASA via its always-imported modules lets the demo run from
-    a CASA prompt with ``execfile(...)`` as documented.
-    """
+    """Return True if casatasks or casashell is already in sys.modules."""
     import sys
     return "casatasks" in sys.modules or "casashell" in sys.modules
 
