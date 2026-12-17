@@ -33,6 +33,19 @@ For monolithic CASA, replace `python` with the Python interpreter from
 that distribution. To install modular CASA along with AJISAI, use
 `python -m pip install -e ".[casa]"` for the last step.
 
+### Runtime data of modular CASA
+
+Modular CASA (`casatools` and `casatasks` from PyPI) needs its runtime data,
+including the measures tables, before its first import. With the default
+location, create the folder and fetch the data once (about 340 MB):
+
+```bash
+mkdir -p ~/.casa/data
+python -m casaconfig --pull-data
+```
+
+Later imports keep the data up to date. Monolithic CASA includes its data.
+
 ### Offline installation
 
 On a connected system with matching Python and platform, collect wheels
@@ -54,7 +67,17 @@ python -m pip install -e ".[dev]"
 ```
 
 This installs AJISAI in editable mode along with development tools (`pytest`,
-`ruff`). To also build the documentation locally:
+`ruff`). Tests that need CASA are skipped. To run them as well, install
+modular CASA with the development tools, fetch its runtime data (see above)
+and select the CASA tests; they build small simulated measurement sets and
+take a few minutes:
+
+```bash
+python -m pip install -e ".[dev,casa]"
+pytest -m casa
+```
+
+To also build the documentation locally:
 
 ```bash
 python -m pip install -e ".[dev,docs]"

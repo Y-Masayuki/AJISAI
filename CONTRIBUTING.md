@@ -62,8 +62,7 @@ We use [ruff](https://docs.astral.sh/ruff/); the configuration lives in
 ruff check .
 ```
 
-Please make sure this passes before opening a pull request. The `legacy/` and
-`analysis_scripts/` directories are excluded from linting.
+Please make sure this passes before opening a pull request.
 
 ## Branches and pull requests
 
@@ -121,6 +120,23 @@ description and check that the contribution fits the design.
 
 If you are unsure whether an idea fits, please open an issue to discuss it
 before investing time in an implementation.
+
+## Support, maintenance and governance
+
+- **Questions and support.** Ask on
+  [GitHub Issues](https://github.com/Y-Masayuki/AJISAI/issues) with the
+  question template. Support is best effort; the maintainer usually replies
+  within one to two weeks.
+- **Maintenance.** AJISAI is maintained by Masayuki Yamaguchi. Releases follow
+  the [versioning policy](docs/versioning.md); each release has a
+  `CHANGELOG.md` entry and a Zenodo archive.
+- **Decisions.** Changes are proposed in issues and made through pull requests
+  that pass CI. A change to a decision rule or a threshold needs the measurement
+  or precision limit behind it, tests and an updated design guide (see the
+  design policy above). The maintainer decides on merges and releases and
+  explains a refusal in the issue or pull request.
+- **Code of conduct.** Everyone taking part in the project follows the
+  [code of conduct](CODE_OF_CONDUCT.md).
 
 ## License
 

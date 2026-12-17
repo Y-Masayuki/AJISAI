@@ -61,6 +61,47 @@ jobs:
           retention-days: 14
 
   # -------------------------------------------------------------------------
+  # CASA tests on simulated measurement sets, with modular CASA from PyPI
+  # -------------------------------------------------------------------------
+  casa:
+    name: pytest -m casa (modular CASA, Python 3.11)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install AJISAI with modular CASA
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,casa]"
+
+      - name: Restore the CASA runtime data
+        uses: actions/cache@v4
+        with:
+          path: ~/.casa/data
+          key: casarundata-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
+
+      - name: Fetch the CASA runtime data when the cache is empty
+        run: |
+          mkdir -p ~/.casa/data
+          if [ ! -f ~/.casa/data/readme.txt ]; then python -m casaconfig --pull-data; fi
+          python -c "import casatools, casatasks; print('casatools', casatools.version_string())"
+
+      - name: Run the CASA tests
+        env:
+          OMP_NUM_THREADS: "2"
+        run: |
+          pytest -m casa -v --tb=short
+
+  # -------------------------------------------------------------------------
   # Documentation build (sanity check that Sphinx still works)
   # -------------------------------------------------------------------------
   docs:
