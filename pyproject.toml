@@ -53,6 +53,8 @@ casa = [
     # In the v0.3.2 source checkout, run python -m pip install -e ".[casa]".
     "casatools>=6.5",
     "casatasks>=6.5",
+    # casatasks imports six without declaring it (6.7.0 wheels on PyPI).
+    "six",
 ]
 dev = [
     "pytest>=7.0",
