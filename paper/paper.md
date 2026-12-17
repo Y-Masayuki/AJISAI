@@ -58,9 +58,9 @@ held-out data, so a short-interval stage is accepted only if it improves data
 it was not fitted to.
 
 Second, **auditability**. A reader with the same measurement set and the
-`justification.json` file can trace every decision: the measured noise, signal
-rates and phase structure, the candidate intervals and the reasons each was
-accepted or rejected, the gain tables, and the final imaging parameters.
+`justification.json` file can trace every decision, from the measured noise and
+phase structure to the reasons each candidate interval was accepted or
+rejected.
 
 Third, **use as an engine**. The data-combination tool `ASEBI`, which aligns
 and flux-scales ALMA execution blocks before they are combined, calls `AJISAI`
@@ -72,19 +72,30 @@ or continuum-line separation.
 
 # State of the field
 
-ALMA self-calibration is assembled from general-purpose CASA tasks for solving
-antenna gains (`gaincal`), applying them (`applycal`) and imaging (`tclean`),
-most often in hand-written scripts that follow a common ladder of solution
-intervals (one solution per execution, then progressively shorter intervals,
-then an amplitude stage) and judge each stage by the image peak
-signal-to-noise ratio. Such scripts differ between groups and record their
-choices only implicitly. The trade-off behind the interval is well understood:
-a shorter interval follows the atmosphere better but each solution is noisier,
-and the optimum follows from the phase structure function and the solution
-signal-to-noise ratio, as derived for VLBI fringe fitting by @blackburn2019 and
-@pesce2024. What `AJISAI` adds is to measure these quantities for each dataset,
-to confirm the predicted choice on held-out data, and to record the whole
-chain, as one recorded workflow layered on the general-purpose CASA tasks.
+Most ALMA self-calibration is still done with hand-written scripts around the
+general-purpose CASA tasks for solving antenna gains (`gaincal`), applying them
+(`applycal`) and imaging (`tclean`). They step through a ladder of solution
+intervals (one solution per execution, then shorter intervals, then an
+amplitude stage) and judge each step by the image peak signal-to-noise ratio.
+Two open tools automate this. `auto_selfcal` [@autoselfcal], from which the
+self-calibration stage of the ALMA pipeline [@hunter2023] derives, runs such
+a ladder and accepts a step when the image made from the same data does not
+lose signal-to-noise ratio and its beam and noise do not grow by more than a
+few per cent. `Wenuray` [@wenuray] runs a recipe of rounds written by the user,
+for any interferometer, and by default keeps a round when the image peak
+signal-to-noise ratio rises. In both, a step is judged on the data it was
+solved from. The trade-off behind the interval is well understood: the
+optimum follows from the phase structure function and the solution
+signal-to-noise ratio, as derived for VLBI fringe fitting by @blackburn2019
+and @pesce2024.
+
+`AJISAI` measures these quantities for each dataset, confirms the predicted
+choice on held-out data and records the whole chain. It is a separate package
+rather than an option of the existing tools because these changes replace the
+core of their loop: the candidate intervals, the acceptance rule and the
+record. `auto_selfcal` supports more observing modes, such as spectral scans
+and ephemeris targets, and remains the choice for results that must match the
+ALMA pipeline.
 
 # Software design
 
@@ -97,10 +108,7 @@ lag correlation of model-weighted visibilities, whose numerator carries no
 thermal-noise bias. The residual phase variance of an interval $T$ is then
 approximately $V(T) = a\,(T/\tau_0)^{\beta} + \kappa/(r^{2}T)$, where the
 first term is the atmosphere left within an interval and the second the noise
-of the solutions; the prediction for each candidate also accounts for the
-sampled times, the interpolation and the loss of the solver. Candidates are
-multiples of the integration time that divide the scan, with intermediate
-values where neighbours are far apart, plus one solution per scan and per
+of the solutions. Candidates run from the integration time to one solution per
 execution.
 
 **Gates and held-out validation.** A candidate is admitted only where the
@@ -110,28 +118,24 @@ are flagged, so those antennas keep the previous correction. The promising
 candidates are tested by gate G2: gains are solved on the even integrations
 and applied to the odd ones and vice versa (or on the two halves of the band
 when scans are short), and the coherence of the held-out data is measured with
-a delete-one-antenna jackknife error. The held-out result is corrected for the
-known loss of half-data solutions; the corrected optimum and the interval one
-step shorter than the raw optimum are compared, and the longer is taken. The
-first stage, which solves once per execution, is applied unless it degrades the
+a delete-one-antenna jackknife error. Testing on half of the data costs
+signal-to-noise ratio and run time; `AJISAI` accepts that cost because a step
+judged on the data it was fitted to cannot separate a real improvement from
+fitted noise. The first stage, which solves once per execution, is applied unless it degrades the
 held-out data by more than two standard errors; each later stage must improve
 them by more than one standard error and must not lower the image dynamic
-range. At most three such phase stages are run. The amplitude stage is off by default
-(`SelfcalSchedule(amplitude="never")`); when it is enabled
-(`amplitude="conditional"`), it is kept only when it passes the
+range. At most three such phase stages are run. An optional amplitude stage is kept only when it passes the
 held-out test and checks of the short-baseline flux (gate G3), the closure
 quantities and the dynamic range. The number of stages therefore depends on the
 data, but the rule does not: in a fixed software environment the same data and
-configuration give the same result. After the shorter stages, the
-per-window offsets of the first stage are solved again against the newest model
-for as long as the held-out test accepts them. The final image is the one made
+configuration give the same result. The final image is the one made
 after the last accepted stage. Mosaics are solved with their fields combined
 and imaged with a primary-beam gridder.
 
-**The input is never modified.** Each stage solves and applies its gains on a
-copy of the previous stage's data, and each accepted stage keeps its own
-measurement set for inspection; the product is a data-only measurement set of
-the selected stage, and the input can be shared between tools.
+**The input is never modified.** Each stage works on a copy of the previous
+stage's data and keeps its own measurement set; the product is a data-only
+measurement set of the selected stage, so the input can be shared between
+tools.
 
 **Imaging rules from the data.** The pixel size is one fifth of the finest
 fringe spacing of the unflagged data, the image covers the primary beam of the
@@ -141,18 +145,15 @@ and masks can be supplied as text region files. Inside the loop the image is
 cleaned to three times a noise level measured on a source-free polarization
 image where the data allow one; the final image is cleaned in steps until the
 flux left in the residual, counted in the units of the dirty beam
-[@jorsater1995], or its change between steps falls within its noise, and the
-remaining bias of the restored image is recorded. Weighting is Briggs [@briggs1995]. Optionally, the mask grows from
-stage to stage: emission left in the residual joins the mask only where it is
-significant against the local noise, and a part detached from the mask joins
-only if it is also found in images made from two independent halves of the
+[@jorsater1995], or its change between steps falls within its noise. Weighting is Briggs [@briggs1995]. Optionally, the mask grows between
+stages, but only with emission that is significant against the local noise
+and, if detached from the mask, confirmed in two independent halves of the
 data.
 
 **One structured record.** Each measured quantity, candidate, gate result,
 decision and reason is stored in `justification.json`, together with the
-per-stage solution settings, why each solution was flagged, how much of the
-data weight each stage corrected, by baseline length, antenna and window, and
-checks that every image and model prediction covered the data. `AJISAI` adds orchestration, measurement and decision rules on
+solution settings, the reasons for flagged solutions and the share of the
+data each stage corrected. `AJISAI` adds orchestration, measurement and decision rules on
 top of CASA rather than new imaging algorithms.
 
 # Research impact statement
@@ -170,9 +171,8 @@ protostellar and protoplanetary disks from the eDisk [@ohashi2023] and DSHARP
 on one server: three phase stages are accepted on held-out data and the
 dynamic range rises from 95 to 209, as in the committed reference outputs.
 The software is MIT-licensed, archived on Zenodo, documented on Read the
-Docs, and tested: continuous integration runs the tests
-that need no CASA, and the CASA tests, run outside it on simulated data, check
-among other things that the contents of the input are left unchanged.
+Docs and tested in continuous integration; CASA tests on simulated data
+check, among other things, that the input is left unchanged.
 
 # AI usage disclosure
 
@@ -194,7 +194,9 @@ for the software and this paper.
 
 We acknowledge the developers of CASA, on which this package is built. This
 work was supported by JSPS KAKENHI Grant Numbers JP26K17220 and JP26K00741 and
-by the NAOJ ALMA Scientific Research Grant Code 2022-22B.
+by the NAOJ ALMA Scientific Research Grant Code 2022-22B. The funders had no
+role in the design of the software or in this paper. The author declares no
+competing interests.
 
 This paper makes use of the following ALMA data: ADS/JAO.ALMA#2011.0.00340.S.
 ALMA is a partnership of ESO (representing its member states), NSF (USA) and
