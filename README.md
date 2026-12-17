@@ -241,8 +241,10 @@ reports, please include your AJISAI and CASA versions, the command you ran,
 and the `justification.json` from the affected run. Support is provided on a
 best-effort basis; we usually reply within one to two weeks.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, testing
-and the design policy on held-out selection and the dynamic-range veto.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, testing,
+the design policy on held-out selection and the dynamic-range veto, and how
+the project is maintained. Participants follow the
+[code of conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
