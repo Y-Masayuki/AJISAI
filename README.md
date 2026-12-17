@@ -255,9 +255,10 @@ If AJISAI helps your work, please cite both the paper describing the method and 
 **Paper** (the self-calibration procedure is described in Appendix B):
 Yamaguchi, M., Machida, M. N., Tominaga, R. T., et al. 2026, ApJ, 1006, 232, [doi:10.3847/1538-4357/ae819b](https://doi.org/10.3847/1538-4357/ae819b)
 
-For **AJISAI 0.3.2**, use the software citation in [CITATION.cff](CITATION.cff).
+**Software**: Yamaguchi, M. 2026, AJISAI 0.3.2, Zenodo,
+[doi:10.5281/zenodo.25315761](https://doi.org/10.5281/zenodo.25315761) (see also [CITATION.cff](CITATION.cff)).
 
-For an archived release, cite its version-specific Zenodo DOI (for
+For another release, cite its version-specific Zenodo DOI (for
 example, [v0.2.1](https://doi.org/10.5281/zenodo.23094438)).
 The [AJISAI concept DOI](https://doi.org/10.5281/zenodo.23053992)
 identifies the software across its archived releases.
