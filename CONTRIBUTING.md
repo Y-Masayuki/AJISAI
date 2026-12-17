@@ -129,7 +129,10 @@ before investing time in an implementation.
   within one to two weeks.
 - **Maintenance.** AJISAI is maintained by Masayuki Yamaguchi. Releases follow
   the [versioning policy](docs/versioning.md); each release has a
-  `CHANGELOG.md` entry and a Zenodo archive.
+  `CHANGELOG.md` entry and a Zenodo archive. Publishing a GitHub release
+  builds the package and uploads it to PyPI
+  (`.github/workflows/release.yml`); the tag must be `v` followed by the
+  version in `pyproject.toml`.
 - **Decisions.** Changes are proposed in issues and made through pull requests
   that pass CI. A change to a decision rule or a threshold needs the measurement
   or precision limit behind it, tests and an updated design guide (see the
