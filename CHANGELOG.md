@@ -4,6 +4,32 @@ All notable changes to AJISAI are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.3] - 2026-12-18
+
+A packaging and maintenance release. The computations are those of 0.3.2: the same data and configuration give the same
+results. `ajisai.ASEBI_API` stays 17.
+
+### Fixed
+
+- The `casa` extra installs `six`. The `casatasks` 6.7.0 wheels on PyPI import it without declaring it, so
+  `import casatasks` failed in a clean environment and every CASA test was skipped.
+
+### Added
+
+- AJISAI is published on PyPI: `pip install ajisai`, or `pip install "ajisai[casa]"` with modular CASA. Each GitHub
+  release builds and checks the package and uploads it with trusted publishing.
+- Continuous integration runs the CASA tests with modular CASA from PyPI. The job fails if CASA does not import.
+- A code of conduct, an issue template for questions, and a section in `CONTRIBUTING.md` on support, maintenance and
+  decisions.
+
+### Documentation
+
+- How to fetch the runtime data of modular CASA, and how to run the CASA tests.
+- The links in the README point to the repository, so that they also work on PyPI.
+- `LICENSE` keeps the copyright notice on one line, so that the MIT text is recognised.
+- Paper: related tools and why AJISAI is a separate package, the cost of testing on held-out data, funding and
+  competing interests.
+
 ## [0.3.2] - 2026-12-17
 
 This first public 0.3 release covers changes since 0.2.1. The companion API version is `ajisai.ASEBI_API = 17`.
@@ -312,6 +338,7 @@ Initial public release.
 - `imdata` runtime dependency. FITS image loading is implemented
   directly on top of astropy.
 
+[0.3.3]: https://github.com/Y-Masayuki/AJISAI/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/Y-Masayuki/AJISAI/compare/v0.2.1...v0.3.2
 [0.2.1]: https://github.com/Y-Masayuki/AJISAI/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Y-Masayuki/AJISAI/compare/v0.1.0...v0.2.0

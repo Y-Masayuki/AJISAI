@@ -129,7 +129,7 @@ from .stage_growth import StageHalfReader
 
 # Version is defined in ajisai/__init__.py. This local copy is used for
 # the justification log and for the standalone __main__ smoke test.
-__version__ = "0.3.2"
+__version__ = "0.3.3"
 # The interface ASEBI relies on: the entry points (selfcal_measurement, AJISAI(cfg).run() with
 # schedule mode "data"), the configuration fields ASEBI sets (ImagingConfig: cell, imsize, scales, user mask,
 # final_depth, startmodel, stall_*; GainCalConfig: spw_policy, minsnr, applymode) and the records ASEBI reads
