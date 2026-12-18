@@ -1,6 +1,6 @@
 # Quickstart
 
-[Install AJISAI 0.3.3](installation.md) in your CASA environment.
+[Install AJISAI 0.3.4](installation.md) in your CASA environment.
 For a worked example with public ALMA data, see the
 [TW Hya tutorial](tutorials/twhya.md).
 

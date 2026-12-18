@@ -109,7 +109,7 @@ from .ms_utils import (
     icrs_to_j2000,
 )
 
-__version__ = "0.3.3"
+__version__ = "0.3.4"
 from .core import ASEBI_API  # noqa: E402 - the interface number ASEBI checks (see core.py)
 
 __all__ = [

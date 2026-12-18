@@ -4,6 +4,17 @@ All notable changes to AJISAI are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.4] - 2026-12-18
+
+A metadata release. The code is that of 0.3.3: the same data and configuration give the same results.
+`ajisai.ASEBI_API` stays 17.
+
+### Documentation
+
+- The package summary on PyPI gives the full name, "Automated Justification-based Imaging and Self-calibration for
+  ALMA Infrastructure", as in the README, `CITATION.cff` and the Zenodo archive.
+- The README images use absolute addresses, so that they also show on the PyPI page.
+
 ## [0.3.3] - 2026-12-18
 
 A packaging and maintenance release. The computations are those of 0.3.2: the same data and configuration give the same
@@ -338,6 +349,7 @@ Initial public release.
 - `imdata` runtime dependency. FITS image loading is implemented
   directly on top of astropy.
 
+[0.3.4]: https://github.com/Y-Masayuki/AJISAI/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/Y-Masayuki/AJISAI/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/Y-Masayuki/AJISAI/compare/v0.2.1...v0.3.2
 [0.2.1]: https://github.com/Y-Masayuki/AJISAI/compare/v0.2.0...v0.2.1

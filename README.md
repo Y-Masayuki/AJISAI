@@ -6,7 +6,7 @@
 [![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
 [![DOI](https://zenodo.org/badge/1248874800.svg)](https://doi.org/10.5281/zenodo.23053992)
 
-**AJISAI 0.3.3** automates self-calibration and imaging of ALMA continuum
+**AJISAI 0.3.4** automates self-calibration and imaging of ALMA continuum
 data in CASA. Its name comes from the Japanese word for hydrangea (紫陽花).
 
 ## Design principles
@@ -46,7 +46,7 @@ python -m pip install "ajisai[casa]"     # with modular CASA from PyPI
 ```
 
 To install from the source, clone the tagged release
-(`git clone --branch v0.3.3 https://github.com/Y-Masayuki/AJISAI`) and run
+(`git clone --branch v0.3.4 https://github.com/Y-Masayuki/AJISAI`) and run
 `python -m pip install -e ./AJISAI`.
 
 See the [installation guide](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/installation.md) for CASA requirements,
