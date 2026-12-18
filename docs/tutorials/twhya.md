@@ -7,7 +7,7 @@ public ALMA dataset of the protoplanetary disk TW Hya, observed at Band 7
 
 ```{note}
 The run log, figures and numbers on this page were made with AJISAI 0.3.1
-and CASA 6.7.4.8 with the default science settings. AJISAI 0.3.2 uses
+and CASA 6.7.4.8 with the default science settings. AJISAI 0.3.2 and later use
 the [data-driven phase schedule](../design.md) by default. Logs can
 differ between versions. The alternative `SelfcalSchedule(mode="fixed")`
 defaults to three phase attempts and one amplitude attempt.

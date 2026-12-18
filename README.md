@@ -6,7 +6,7 @@
 [![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
 [![DOI](https://zenodo.org/badge/1248874800.svg)](https://doi.org/10.5281/zenodo.23053992)
 
-**AJISAI 0.3.2** automates self-calibration and imaging of ALMA continuum
+**AJISAI 0.3.3** automates self-calibration and imaging of ALMA continuum
 data in CASA. Its name comes from the Japanese word for hydrangea (紫陽花).
 
 ## Design principles
@@ -28,7 +28,7 @@ predicted signal-to-noise test (G1) fails, AJISAI combines the windows
 and tries G1 again. Shorter intervals start with combined windows.
 Held-out tests can favour separate windows or basebands.
 The automated rules are deterministic for fixed data, configuration,
-software versions and mask inputs. The [design guide](docs/design.md)
+software versions and mask inputs. The [design guide](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/design.md)
 also explains the fixed schedule and its image-quality metric.
 
 AJISAI reads the input MS and works on copies. Accepted stages keep
@@ -41,11 +41,15 @@ If conditional amplitude calibration succeeds, AJISAI also writes
 Use Python in a CASA-compatible environment.
 
 ```bash
-git clone --branch v0.3.2 https://github.com/Y-Masayuki/AJISAI
-python -m pip install -e ./AJISAI
+python -m pip install ajisai             # CASA already in this Python
+python -m pip install "ajisai[casa]"     # with modular CASA from PyPI
 ```
 
-See the [installation guide](docs/installation.md) for CASA requirements,
+To install from the source, clone the tagged release
+(`git clone --branch v0.3.3 https://github.com/Y-Masayuki/AJISAI`) and run
+`python -m pip install -e ./AJISAI`.
+
+See the [installation guide](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/installation.md) for CASA requirements,
 offline setup and verification.
 
 ## Optional mask growth
@@ -56,8 +60,8 @@ For search results and supplied candidates, AJISAI ranks the regions
 and checks their support. It subtracts the point-spread function (PSF)
 response of accepted detached regions and of accepted attached regions
 when more candidates need testing. It then retests the remaining regions.
-See the [stage-growth rules](docs/configuration.md#stage-growth-validation)
-and [output records](docs/outputs.md).
+See the [stage-growth rules](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/configuration.md#stage-growth-validation)
+and [output records](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/outputs.md).
 
 ## Example results: TW Hya Band 7 demo
 
@@ -89,10 +93,10 @@ peak 347.86 mJy/beam, RMS 1597.24 uJy/beam. The thermal noise sigma_th
 (1.585 mJy/beam) is measured on the `(XX-YY)/2` dirty image with its copy of
 the Stokes I image removed: in this dataset that image holds 0.107 times
 Stokes I (see the
-[tutorial](docs/tutorials/twhya.md)).
+[tutorial](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/tutorials/twhya.md)).
 With the v0.2 fixed schedule
 (`SelfcalSchedule(mode="fixed")` with the settings listed in
-[CHANGELOG.md](CHANGELOG.md) as closest to v0.2.1), AJISAI 0.3.1 gives on
+[CHANGELOG.md](https://github.com/Y-Masayuki/AJISAI/blob/main/CHANGELOG.md) as closest to v0.2.1), AJISAI 0.3.1 gives on
 the same data a dynamic range of 246.3 and an RMS of 1439 uJy/beam; the
 v0.2.1 documentation showed 246.49 and 1444 uJy/beam.
 
@@ -112,10 +116,10 @@ antennas (out of 26) that passed the flag-fraction threshold (<25%):
   <img src="docs/_static/ajisai_refant_selection.png" alt="TW Hya refant selection" width="500"/>
 </p>
 
-The TW Hya examples include [per-stage metrics](docs/_static/metrics.csv)
-and [the run record](docs/_static/justification.json). The record uses
+The TW Hya examples include [per-stage metrics](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/_static/metrics.csv)
+and [the run record](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/_static/justification.json). The record uses
 example paths and omits the original timestamps. See the
-[TW Hya tutorial](docs/tutorials/twhya.md) for the full walk-through.
+[TW Hya tutorial](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/tutorials/twhya.md) for the full walk-through.
 
 ## Quick start
 
@@ -221,9 +225,9 @@ schedule = SelfcalSchedule(mode="fixed", steps=(
 ))
 ```
 
-Copy [the configuration template](examples/full_config_template.py)
+Copy [the configuration template](https://github.com/Y-Masayuki/AJISAI/blob/main/examples/full_config_template.py)
 and set `vis` to run with the defaults. Comments show optional growth
-settings. See the [configuration reference](docs/configuration.md)
+settings. See the [configuration reference](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/configuration.md)
 for the options and their effects.
 
 ## Tools
@@ -241,14 +245,14 @@ reports, please include your AJISAI and CASA versions, the command you ran,
 and the `justification.json` from the affected run. Support is provided on a
 best-effort basis; we usually reply within one to two weeks.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, testing,
+See [CONTRIBUTING.md](https://github.com/Y-Masayuki/AJISAI/blob/main/CONTRIBUTING.md) for development setup, testing,
 the design policy on held-out selection and the dynamic-range veto, and how
 the project is maintained. Participants follow the
-[code of conduct](CODE_OF_CONDUCT.md).
+[code of conduct](https://github.com/Y-Masayuki/AJISAI/blob/main/CODE_OF_CONDUCT.md).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](https://github.com/Y-Masayuki/AJISAI/blob/main/LICENSE).
 
 ## Citation
 
@@ -258,7 +262,7 @@ If AJISAI helps your work, please cite both the paper describing the method and 
 Yamaguchi, M., Machida, M. N., Tominaga, R. T., et al. 2026, ApJ, 1006, 232, [doi:10.3847/1538-4357/ae819b](https://doi.org/10.3847/1538-4357/ae819b)
 
 **Software**: Yamaguchi, M. 2026, AJISAI 0.3.2, Zenodo,
-[doi:10.5281/zenodo.25315761](https://doi.org/10.5281/zenodo.25315761) (see also [CITATION.cff](CITATION.cff)).
+[doi:10.5281/zenodo.25315761](https://doi.org/10.5281/zenodo.25315761) (see also [CITATION.cff](https://github.com/Y-Masayuki/AJISAI/blob/main/CITATION.cff)).
 
 For another release, cite its version-specific Zenodo DOI (for
 example, [v0.2.1](https://doi.org/10.5281/zenodo.23094438)).

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ajisai"
-version = "0.3.2"
+version = "0.3.3"
 description = "Automated Justification-based Imaging and Self-calibration for ALMA continuum data"
 readme = "README.md"
 requires-python = ">=3.8"
@@ -50,7 +50,7 @@ dependencies = [
 
 [project.optional-dependencies]
 casa = [
-    # In the v0.3.2 source checkout, run python -m pip install -e ".[casa]".
+    # In the v0.3.3 source checkout, run python -m pip install -e ".[casa]".
     "casatools>=6.5",
     "casatasks>=6.5",
     # casatasks imports six without declaring it (6.7.0 wheels on PyPI).
