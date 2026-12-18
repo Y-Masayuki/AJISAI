@@ -84,8 +84,8 @@ and the specific version of the software you used.
 Yamaguchi, M., Machida, M. N., Tominaga, R. T., et al. 2026, ApJ, 1006, 232,
 `doi:10.3847/1538-4357/ae819b <https://doi.org/10.3847/1538-4357/ae819b>`_
 
-**Software**: Yamaguchi, M. 2026, AJISAI 0.3.3, Zenodo,
-`doi:10.5281/zenodo.25376160 <https://doi.org/10.5281/zenodo.25376160>`_ (see also ``CITATION.cff``).
+**Software**: Yamaguchi, M. 2026, AJISAI 0.3.4, Zenodo,
+`doi:10.5281/zenodo.25376918 <https://doi.org/10.5281/zenodo.25376918>`_ (see also ``CITATION.cff``).
 
 For another release, cite its version-specific Zenodo DOI (for
 example, `v0.2.1 <https://doi.org/10.5281/zenodo.23094438>`_).
