@@ -1,4 +1,4 @@
-# AJISAI: Automated Justification-based Imaging and Self-calibration for ALMA Infrastructure <img src="docs/_static/ajisai_logo.png" align="right" height="139" />
+# AJISAI: Automated Justification-based Imaging and Self-calibration for ALMA Infrastructure <img src="https://raw.githubusercontent.com/Y-Masayuki/AJISAI/main/docs/_static/ajisai_logo.png" align="right" height="139" />
 
 [![CI](https://github.com/Y-Masayuki/AJISAI/actions/workflows/ci.yml/badge.svg)](https://github.com/Y-Masayuki/AJISAI/actions/workflows/ci.yml)
 [![Documentation Status](https://app.readthedocs.org/projects/ajisai/badge/?version=latest)](https://ajisai.readthedocs.io/en/latest/)
@@ -72,7 +72,7 @@ numbers below come from AJISAI 0.3.1 with the default settings
 (`SelfcalSchedule(mode="data")`) and CASA 6.7.4.8.
 
 <p align="center">
-  <img src="docs/_static/selfcal_summary.png" alt="TW Hya self-cal summary" width="500"/>
+  <img src="https://raw.githubusercontent.com/Y-Masayuki/AJISAI/main/docs/_static/selfcal_summary.png" alt="TW Hya self-cal summary" width="500"/>
 </p>
 
 | metric           | no self-cal   | stage 3 (best) | change                    |
@@ -105,7 +105,7 @@ phase images on a shared colour scale. The top row is linear. The bottom
 row uses a gamma of 0.3 to show the noise pattern. The frame marks stage 3.
 
 <p align="center">
-  <img src="docs/_static/selfcal_images.png" alt="TW Hya self-cal images, one panel per stage" width="900"/>
+  <img src="https://raw.githubusercontent.com/Y-Masayuki/AJISAI/main/docs/_static/selfcal_images.png" alt="TW Hya self-cal images, one panel per stage" width="900"/>
 </p>
 
 AJISAI's hybrid reference-antenna selection chose `DA42`, the antenna
@@ -113,7 +113,7 @@ nearest to the geometric center of the array (3-D distance) among the 19
 antennas (out of 26) that passed the flag-fraction threshold (<25%):
 
 <p align="center">
-  <img src="docs/_static/ajisai_refant_selection.png" alt="TW Hya refant selection" width="500"/>
+  <img src="https://raw.githubusercontent.com/Y-Masayuki/AJISAI/main/docs/_static/ajisai_refant_selection.png" alt="TW Hya refant selection" width="500"/>
 </p>
 
 The TW Hya examples include [per-stage metrics](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/_static/metrics.csv)
