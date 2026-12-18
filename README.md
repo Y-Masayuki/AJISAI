@@ -41,9 +41,13 @@ If conditional amplitude calibration succeeds, AJISAI also writes
 Use Python in a CASA-compatible environment.
 
 ```bash
-git clone --branch v0.3.3 https://github.com/Y-Masayuki/AJISAI
-python -m pip install -e ./AJISAI
+python -m pip install ajisai             # CASA already in this Python
+python -m pip install "ajisai[casa]"     # with modular CASA from PyPI
 ```
+
+To install from the source, clone the tagged release
+(`git clone --branch v0.3.3 https://github.com/Y-Masayuki/AJISAI`) and run
+`python -m pip install -e ./AJISAI`.
 
 See the [installation guide](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/installation.md) for CASA requirements,
 offline setup and verification.

@@ -1,7 +1,7 @@
 # Installation
 
-Install AJISAI 0.3.3 from the public repository. Use the Python
-interpreter that will run your analysis.
+Install AJISAI 0.3.3 from PyPI or from the public repository. Use the
+Python interpreter that will run your analysis.
 
 ## Requirements
 
@@ -24,14 +24,23 @@ See the [configuration reference](configuration.md).
 In a Python environment with CASA already available, run
 
 ```bash
+python -m pip install ajisai
+```
+
+For monolithic CASA, replace `python` with the Python interpreter from
+that distribution. To install modular CASA along with AJISAI, use
+`python -m pip install "ajisai[casa]"`.
+
+To work from the source, for example to run the tests, clone the tagged
+release and install it in editable mode:
+
+```bash
 git clone --branch v0.3.3 https://github.com/Y-Masayuki/AJISAI
 cd AJISAI
 python -m pip install -e .
 ```
 
-For monolithic CASA, replace `python` with the Python interpreter from
-that distribution. To install modular CASA along with AJISAI, use
-`python -m pip install -e ".[casa]"` for the last step.
+With the source, `python -m pip install -e ".[casa]"` adds modular CASA.
 
 ### Runtime data of modular CASA
 
