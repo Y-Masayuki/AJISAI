@@ -3,7 +3,7 @@ AJISAI
 
 **Automated Justification-based Imaging and Self-calibration for ALMA Infrastructure**
 
-AJISAI 0.3.3 automates imaging and self-calibration of ALMA continuum
+AJISAI 0.3.4 automates imaging and self-calibration of ALMA continuum
 data with CASA. See :doc:`installation` for setup and :doc:`quickstart`
 for a first run.
 

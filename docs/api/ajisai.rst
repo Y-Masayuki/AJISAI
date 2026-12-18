@@ -3,7 +3,7 @@
 
 .. py:module:: ajisai
 
-AJISAI 0.3.3 records the run configuration, measurements and reasons
+AJISAI 0.3.4 records the run configuration, measurements and reasons
 for principal decisions. Reproducing automated decisions requires the
 same data, configuration, software and masks. The input measurement
 set (MS) stays unchanged. Accepted stages keep their MSs. Rejected
