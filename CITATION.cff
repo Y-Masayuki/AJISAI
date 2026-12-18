@@ -9,8 +9,11 @@ authors:
     affiliation: "Kyushu University / National Astronomical Observatory of Japan"
 version: 0.3.4
 date-released: 2026-12-18
-doi: 10.5281/zenodo.23053992
+doi: 10.5281/zenodo.25376918
 identifiers:
+  - type: doi
+    value: 10.5281/zenodo.25376918
+    description: "DOI of AJISAI 0.3.4."
   - type: doi
     value: 10.5281/zenodo.23053992
     description: "Concept DOI for the archived AJISAI releases."
