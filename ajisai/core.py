@@ -587,8 +587,9 @@ class AJISAIConfig:
     #: ``"sigma_clip_excl"`` — minimum area outside the exclusion circle in beam areas, below which the
     #: residual image is measured instead; ``None``: a minimum of 100 pixels (below it, the MAD of every pixel).
     rms_min_beams: Optional[float] = None
-    #: Best iteration of ``schedule.mode="fixed"`` — ``"dynamic_range"`` or ``"peak_snr"``. With
-    #: ``mode="data"`` the best stage is the last accepted one.
+    #: Best iteration of ``schedule.mode="fixed"`` — ``"dynamic_range"`` or ``"peak_snr"``; both are the peak
+    #: divided by the off-source RMS (:func:`compute_image_stats`), so they pick the same iteration. Any other
+    #: value is refused. With ``mode="data"`` the best stage is the last accepted one.
     quality_metric: str = "dynamic_range"
     #: Handling of an iteration anomaly (e.g. a large dynamic-range drop) — ``"log_only"`` records it in
     #: the justification without changing the pipeline flow.
