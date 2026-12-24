@@ -5,13 +5,14 @@ ajisai.core
 ===========
 Core implementation of the AJISAI self-calibration pipeline.
 
-This module is normally not imported directly; use::
+The names re-exported by the top-level package (``ajisai.__all__``) are the
+usual entry points; use::
 
     from ajisai import AJISAI, AJISAIConfig
 
-instead. Internal use only::
-
-    from ajisai.core import _safe_rmtree_path  # internal helper
+The other public functions of this module (``ajisai.core.<name>``) expose
+the individual calculations and checks of a run for advanced use. Names
+that start with an underscore are internal.
 
 Typical usage (run from within CASA or with modular CASA installed)::
 
@@ -21,13 +22,15 @@ Typical usage (run from within CASA or with modular CASA installed)::
     aj = AJISAI(cfg).run()
     print(aj.best_image, aj.best_metric_value)
 
-Multi-field usage::
+Multi-field usage (field names can repeat, so the field ID is part of each
+project name and every run gets its own work directory)::
 
     from ajisai import AJISAI, AJISAIConfig, list_target_fields
 
     vis = "/path/to/multi_field.ms"
     for f in list_target_fields(vis):
-        cfg = AJISAIConfig(vis=vis, field=f["id"], projname=f["name"])
+        cfg = AJISAIConfig(vis=vis, field=f["id"],
+                           projname=f"run_{f['id']}_{f['name']}")
         AJISAI(cfg).run()
 
 Copyright (c) 2026 Masayuki Yamaguchi (Kyushu Univ./NAOJ).
@@ -130,13 +133,16 @@ from .stage_growth import StageHalfReader
 # Version is defined in ajisai/__init__.py. This local copy is used for
 # the justification log and for the standalone __main__ smoke test.
 __version__ = "0.3.4"
-# The interface ASEBI relies on: the entry points (selfcal_measurement, AJISAI(cfg).run() with
-# schedule mode "data"), the configuration fields ASEBI sets (ImagingConfig: cell, imsize, scales, user mask,
-# final_depth, startmodel, stall_*; GainCalConfig: spw_policy, minsnr, applymode) and the records ASEBI reads
-# (justification.json, stage images and tables). Raise ASEBI_API when any of them changes incompatibly or ASEBI
-# needs a new one, and raise the dev number of __version__ with every change ASEBI depends on; ASEBI requires
-# its own ASEBI_API number exactly and a minimum version.
-# See CHANGELOG.md for the compatibility changes associated with each version.
+# The interface it numbers: the entry points (selfcal_measurement, selfcal_amplitude, amplitude_closure_after,
+# AJISAI(cfg).run() with schedule mode "data"), the configuration fields a calling pipeline sets (ImagingConfig:
+# cell, imsize, scales, user mask, final_depth, startmodel, stall_*; GainCalConfig: minsnr, applymode, the spw
+# grouping) and the records it reads (justification.json, stage images and tables). Raise ASEBI_API when any of
+# them changes incompatibly or a new one is needed, and raise the dev number of __version__ with every change a
+# calling pipeline depends on. See CHANGELOG.md for the compatibility changes associated with each version.
+#: Compatibility number of the interface used by an external calling pipeline (ASEBI): its entry points,
+#: the configuration fields it sets and the records it reads. A pipeline built against this interface
+#: requires this exact number (and a minimum ``__version__``); it is raised whenever the interface changes
+#: incompatibly. See the versioning page of the documentation.
 ASEBI_API = 17
 
 # ``AJISAIConfig.field = MOSAIC_FIELDS`` selects every field with
@@ -236,136 +242,123 @@ def _scalars(d: Any) -> Dict[str, Any]:
 
 @dataclass(frozen=True)
 class ImagingConfig:
-    """tclean-related parameters. Extend by adding fields here.
+    """Settings of the CLEAN images (CASA ``tclean``) of a run.
 
     Every tclean call of a run (dirty image, initial CLEAN, each self-cal
     iteration, the final image) uses the same ``cell``, ``imsize``,
     ``nterms``, ``reffreq``, ``scales`` and mask. ``None`` means "derived
     from the data" (the derivation is recorded in ``justification.json``).
+    The one-line descriptions below are summaries; the configuration page
+    of the documentation describes each field in full.
     """
+    #: Briggs robust parameter (tclean ``robust``).
     robust: float = 0.5
+    #: Visibility weighting scheme (tclean ``weighting``).
     weighting: str = "briggs"
+    #: CLEAN iteration budget at one requested depth (split into chunks by the convergence watch).
     niter: int = 50000
-    # CLEAN loop gain: CASA's default 0.1 (using 0.05 doubled the
-    # minor-cycle iterations, which carry ~90 % of a large mtmfs image's time, for no gain on compact sources)
+    # CASA's default 0.1: a loop gain of 0.05 doubled the minor-cycle iterations, which carry most of a large
+    # mtmfs image's time, for no gain on compact sources.
+    #: CLEAN loop gain (tclean ``gain``).
     gain: float = 0.1
+    #: tclean ``cyclefactor``.
     cyclefactor: float = 1.5
-    deconvolver: str = "multiscale"    # "mtmfs" is used automatically when nterms > 1 (nterms = 1: "multiscale")
+    #: Deconvolver of the science CLEANs; ``"mtmfs"`` is used automatically when ``nterms > 1``.
+    deconvolver: str = "multiscale"
+    #: tclean gridder (``"mosaic"`` for a joint run over several pointings).
     gridder: str = "standard"
+    #: Apply the primary-beam correction in tclean.
     pbcor: bool = False
+    #: Run tclean in parallel mode (mpicasa).
     parallel: bool = False
+    #: tclean ``uvtaper``, e.g. ``("1arcsec",)``; ``()`` — no taper.
     uvtaper: Tuple[str, ...] = ()
-    nterms: int = 1                    # > 1: deconvolver="mtmfs" (multiscale scales kept)
+    #: Number of Taylor terms of the science CLEANs; ``> 1`` selects ``"mtmfs"`` (the scales are kept).
+    nterms: int = 1
     # --- Image geometry (None = derived from the data) ---
-    # cell: tclean cell string, e.g. "0.0062arcsec" or "6.2mas".
+    #: Pixel size, a tclean cell string such as ``"0.0062arcsec"`` or ``"6.2mas"``; ``None`` — derived by ``cell_rule``.
     cell: Optional[str] = None
-    # imsize: N or (Nx, Ny) pixels.
+    #: Image size ``N`` or ``(Nx, Ny)`` in pixels; ``None`` — the smallest dish's primary beam to 20 % response.
     imsize: Optional[Tuple[int, ...]] = None
-    # The image centre of every tclean of the run (a CASA direction string, e.g. "ICRS 16h00m00s -30d00m00s"); None:
-    # tclean's default (the first selected field's phase centre). A mosaic (field = MOSAIC_FIELDS) gives it (ASEBI passes the mosaic image's centre).
+    #: Image centre of every tclean of the run, a CASA direction string (e.g. ``"ICRS 16h00m00s -30d00m00s"``);
+    #: ``None``: tclean's default, the phase centre of the first selected field.
     phasecenter: Optional[str] = None
-    # Rule for the derived cell:
-    #   "umax" (default): cell = 1/(5 u_max), u_max from the longest unflagged
-    #       baseline at the highest frequency.
-    #   "percentile" (legacy): beam from the 90th-percentile baseline at
-    #       the median frequency, divided by ``cellpix``.
+    #: Rule of the derived cell — ``"umax"`` (``1/(5 u_max)``, longest unflagged baseline at the highest
+    #: frequency) or ``"percentile"`` (beam of the 90th-percentile baseline divided by ``cellpix``).
     cell_rule: str = "umax"
-    cellpix: int = 10                  # pixels per beam; used by cell_rule="percentile" only
-    # reffreq: Taylor-expansion reference frequency, e.g. "227.0GHz". None =
-    # CASA's default (the middle of the frequency range). The value actually
-    # used is read back from the image and recorded.
+    #: Pixels per synthesized beam for ``cell_rule="percentile"``.
+    cellpix: int = 10
+    #: Taylor-expansion reference frequency for ``"mtmfs"``, e.g. ``"227.0GHz"``; ``None`` — CASA's default
+    #: (the middle of the frequency range). The value used is read back from the image and recorded.
     reffreq: Optional[str] = None
-    # scales: multiscale scales in pixels. None = (0, b, 3b) from the measured beam b, whatever the mask
-    # (the mask-bounded ladder of multiscale_scales is not used by the run).
+    #: Multiscale scales in pixels; ``None`` — ``(0, b, 3b)`` from the measured beam ``b``. Scales that the
+    #: uv coverage cannot support (checked on the PSF) are dropped and recorded.
     scales: Optional[Tuple[int, ...]] = None
     # --- CLEAN depth of the self-cal loop ---
-    #   "pure_noise" (default): absolute threshold = threshold_nsigma x sigma_th,
-    #       sigma_th measured once on a signal-free dirty image ((XX-YY)/2 or
-    #       (RR-LL)/2), the same for every iteration.
-    #   "image_rms" (legacy): threshold = threshold_factor x the
-    #       off-source RMS of the previous image.
+    #: ``"pure_noise"`` — threshold ``threshold_nsigma x sigma_th``, with ``sigma_th`` measured once on a
+    #: signal-free dirty image ((XX-YY)/2 or (RR-LL)/2); ``"image_rms"``: ``threshold_factor`` x the
+    #: off-source RMS of the previous image.
     threshold_mode: str = "pure_noise"
+    #: Multiple of ``sigma_th`` for ``threshold_mode="pure_noise"``.
     threshold_nsigma: float = 3.0
-    threshold_factor: float = 1.0      # threshold_mode="image_rms" only
-    # Stokes I leakage in the signal-free image of sigma_th (leakage_corrected_noise):
-    #   "subtract_i" (default): a_hat = sum(Q I)/sum(I^2) over the pixels where |I| > 5 x its MAD (at least 50) of
-    #       the Q (or V) and I dirty images of the same grid; sigma_th = min(MAD of Q, d sqrt(1 + a_hat^2)/(1 - a_hat^2)),
-    #       d the MAD of Q - a_hat I (the gain-scale end of the band); a hands' amplitude difference puts a copy of I,
-    #       with its sidelobes, into Q (TW Hya: a_hat = 0.107, sigma_th 2.33 -> 1.585 mJy/beam)
-    #   "none": sigma_th = MAD of the Q (or V) dirty image
+    #: Multiple of the previous image's RMS for ``threshold_mode="image_rms"``.
+    threshold_factor: float = 1.0
+    #: Stokes I leakage in the signal-free image of ``sigma_th`` (:func:`leakage_corrected_noise`) —
+    #: ``"subtract_i"`` fits and removes the copy of I; ``"none"`` uses the MAD of the Q (or V) dirty image.
     noise_leakage: str = "subtract_i"
     # --- Final image (made once, on the selected iteration's data) ---
-    # Depth schedule in units of sigma_th: CLEAN to 3 sigma, then continue to
-    # 2, 1, 0.5 sigma, stopping as soon as the aperture flux has converged
-    # (see AJISAI._make_final_image). () = no final image (in this case
-    # final.image is the selected iteration's image).
+    #: Depth schedule of the final image in units of ``sigma_th`` — CLEAN to the first depth, then continue
+    #: through the next ones until the aperture flux has converged (:func:`final_depth_decision`);
+    #: ``()``: no final image (``final.image`` is then the selected stage's image).
     final_depth: Tuple[float, ...] = (3.0, 2.0, 1.0, 0.5)
-    # Radius (arcsec, about the phase center) of the aperture used for the
-    # flux convergence test. None = the CLEAN mask region, or 5 beams
-    # (rms_exclude_beam_factor) when there is no mask.
+    #: Radius (arcsec, about the phase centre) of the aperture of the flux convergence test; ``None`` — the
+    #: CLEAN mask region, or ``AJISAIConfig.rms_exclude_beam_factor`` beams when there is no mask.
     final_aperture_arcsec: Optional[float] = None
-    # convergence watch: every CLEAN runs in chunks of ``stall_chunk_niter``
-    # iterations and the per-minor-cycle log is checked for a limit cycle (ajisai.convergence) after each chunk
+    #: Convergence watch — run every CLEAN in chunks of ``stall_chunk_niter`` iterations and check the
+    #: minor-cycle log for a limit cycle, a CASA divergence stop or a runaway residual after each chunk.
     stall_check: bool = True
-    # a chunk restart (calcpsf=False, calcres=False) costs about 3 s (measured in one CLEAN log), so the chunk
-    # size only sets how late a stall is noticed; 1500 iterations is about 1 h on a 4374^2 mtmfs image
+    # A chunk restart (calcpsf=False, calcres=False) costs a few seconds, so the chunk size only sets how late a
+    # stall is noticed; 1500 iterations is about 1 h on a 4374^2 mtmfs image.
+    #: Maximum iterations per tclean call when the convergence watch is on.
     stall_chunk_niter: int = 1500
+    #: Number of consecutive alternating increments of the model flux that make a limit cycle.
     stall_window: int = 6
-    # Model images (one per Taylor term) the first CLEAN starts from (tclean startmodel): an image-only run that
-    # re-makes an image after a small change of the data (the flux update). Checked
-    # against the run's image geometry; ignored, with the reason recorded, when they do not match. () = none.
+    #: Model images (one per Taylor term) the first CLEAN starts from (tclean ``startmodel``); ignored, with
+    #: the reason recorded, when they do not match the run's image geometry; ``()``: none.
     startmodel: Tuple[str, ...] = ()
-    stall_false_rate: float = 0.01     # the noise floor of the watch: the mask's largest noise peak at this rate
-    # Mask strategy. Supported values:
-    #   "auto-multithresh" (default): CASA's automatic threshold-based masking.
-    #       Works in any CASA version. Robust for typical ALMA continuum sources.
-    #   "interactive": let the user draw a mask in the CASA viewer at the first
-    #       tclean call. The saved mask is reused by all subsequent self-cal
-    #       iterations. REQUIRES CASA <= 6.6; the casaviewer GUI was removed
-    #       in CASA 6.7+, so interactive tclean is non-functional there.
-    #       Refused when AJISAIConfig.caller == "asebi".
-    #   "user": use a pre-made mask supplied via `user_mask`: a CRTF region
-    #       file (text, first line "#CRTF") or a CASA mask image. It is passed
-    #       to every tclean (initial, each iteration, final).
-    #   "none": no mask at all (cleans without restriction). Rarely useful.
+    #: Noise floor of the convergence watch — the probability that noise alone exceeds the peak in the mask.
+    stall_false_rate: float = 0.01
+    #: Mask strategy — ``"auto-multithresh"`` (CASA's automatic masking), ``"interactive"`` (drawn in the
+    #: CASA viewer; CASA <= 6.6, refused when ``AJISAIConfig.caller="asebi"``), ``"user"`` (``user_mask``)
+    #: or ``"none"``.
     mask_mode: str = "auto-multithresh"
+    #: CRTF region file (first line ``#CRTF``) or CASA mask image for ``mask_mode="user"``.
     user_mask: Optional[str] = None
-    # Growth of the user mask during the self-cal (MASK_GROWTH_MODES):
-    #   "off" (default): the user mask is passed unchanged to every tclean.
-    #   "sfg": stage-wise floor-gated mask growth (ajisai.stage_growth). Tests on simulations and one real
-    #       data set showed no clear benefit. Needs mask_mode="user" with a CRTF user_mask and
-    #       schedule.mode="data". AJISAI copies the CRTF into intermediate/ and passes the copy to every tclean; after
-    #       an accepted stage (k >= 1, status "ok") the copy grows by the emission attached to the mask in that
-    #       stage's residual (inside its pixel mask; at 1 and 3 beams; found at two accepted stages in a row; once the
-    #       image peak changed by less than 2 %); a growth is confirmed by the first accepted stage whose gains used
-    #       the grown model, and is undone otherwise (no later growth); a stage CLEAN that stops in a grown mask is
-    #       redone once without the growth (docs/configuration.md).
+    #: Growth of the user mask during the self-calibration (:data:`MASK_GROWTH_MODES`) — ``"off"`` (the mask
+    #: unchanged) or ``"sfg"`` (stage-wise floor-gated growth, ``ajisai.stage_growth``; needs
+    #: ``mask_mode="user"`` with a CRTF ``user_mask`` and ``SelfcalSchedule(mode="data")``).
     mask_growth: str = "off"
-    # With mask_growth="sfg", an optional CRTF of candidate
-    # regions found by the calling pipeline. At each stage where
-    # SFG may grow, each candidate part outside the mask whose residual supports it (z = the larger variance excess of
-    # the looks at 1 and 3 beams, >= 3; the sigma leaves the candidates out) joins that stage's growth, pending, confirmed and undone as SFG's own
-    # (ajisai.stage_growth.candidate_growth). None (default): no candidates.
-    # A mapping {origin: CRTF} keeps each origin's support test independent.
-    # ASEBI passes {"gate": CRTF} for one correction using regions from its final image.
+    #: With ``mask_growth="sfg"`` — a CRTF of candidate regions, or a mapping ``{origin: CRTF}`` whose origins
+    #: are tested independently; each candidate part joins a stage's growth only when its residual supports
+    #: it. ``None``: no candidates.
     mask_growth_candidates: Optional[Any] = None
-    # With mask_growth="sfg", the smoothing factors (in
-    # restoring beams, e.g. (3, 9)) of a search by ASEBI's final mask growth rule on each stage where SFG may grow:
-    # (a) the parts touching the mask and (b) the detached components, sigma from the run's Stokes Q/V noise image
-    # (the copy of I removed as for sigma_th), the guard "negative_floor"; each region is clipped and supported
-    # (ajisai.stage_growth.stage_search, clip_region, candidate_growth). () (default): no search.
-    # With search factors, the search is the stage's only rule.
-    # The attached growth rule in stage_mask_growth runs only without search factors.
+    #: With ``mask_growth="sfg"`` — smoothing factors in restoring beams (e.g. ``(3, 9)``) of a search for
+    #: emission touching or detached from the mask at each stage where the mask may grow; when given, the
+    #: search replaces the attached-growth rule. ``()``: no search.
     mask_growth_search: Tuple[int, ...] = ()
-    # With mask_growth_search, a component at or above 3 sigma can touch the mask even if a part
-    # at or above max(3, |min| + 1) does not. Set this flag to judge that part as detached using
-    # T_f, the floor and the size threshold. Each part records its rule. Default False.
+    #: With ``mask_growth_search`` — judge a part that touches the mask only below the search level as
+    #: detached (the peak, floor and size tests then apply).
     mask_growth_search_detached_at_level: bool = False
     # auto-multithresh tunables (CASA defaults are conservative for ALMA continuum)
+    #: auto-multithresh ``sidelobethreshold``.
     sidelobethreshold: float = 2.0
+    #: auto-multithresh ``noisethreshold``.
     noisethreshold: float = 4.25
+    #: auto-multithresh ``lownoisethreshold``.
     lownoisethreshold: float = 1.5
+    #: auto-multithresh ``minbeamfrac``.
     minbeamfrac: float = 0.3
+    #: auto-multithresh ``growiterations``.
     growiterations: int = 75
 
 
@@ -374,71 +367,63 @@ class GainCalConfig:
     """Settings of the gain solves (CASA ``gaincal``) and of their application (``applycal``).
 
     A frozen dataclass. Most fields are the gaincal or applycal argument of the same name
-    (``gaincal_interp`` and ``applycal_interp`` are the ``interp`` of each task); the rules of
-    ``mode="data"`` (``spw_mode`` to ``per_antenna``) are described where they are defined.
+    (``gaincal_interp`` and ``applycal_interp`` are the ``interp`` of each task). The fields from
+    ``spw_mode`` to ``stage1_rule`` select the rules of ``SelfcalSchedule(mode="data")``. Each
+    field's one-line description below is a summary; the configuration page of the documentation
+    gives the full rules.
     """
+    #: Minimum number of baselines per antenna for a gain solution (gaincal ``minblperant``).
     minblperant: int = 4
-    # Solutions below this SNR are dropped (the data stay unflagged: calonly).
+    #: SNR floor of the CASA gaincal solutions; solutions below it are flagged (with ``applymode="calonly"``
+    #: the data stay unflagged).
     minsnr: float = 3.0
+    #: gaincal gain type — ``"T"`` (parallel hands averaged) or ``"G"``; ``mode="data"`` requires ``"T"``.
     gaintype: str = "T"
+    #: gaincal ``combine`` of ``mode="fixed"`` (``mode="data"`` chooses its own per stage).
     combine: str = "scan"
+    #: gaincal ``interp`` (time, frequency).
     gaincal_interp: str = "linear,linear"
-    # "perobs": time interpolation never crosses an observation (execution
-    # block) boundary of a concatenated MS; ignored for a single observation.
+    #: applycal ``interp``; ``perobs`` keeps the time interpolation from crossing an observation (execution
+    #: block) boundary of a concatenated MS.
     applycal_interp: str = "linearPDperobs"
+    #: applycal ``applymode``; ``"calonly"`` (required by ``mode="data"``) leaves the data of flagged
+    #: solutions unflagged and uncorrected.
     applymode: str = "calonly"
-    # False: the self-cal tables never change WEIGHT (an amplitude step with
-    # calwt=True would rescale the weights by |g|^2).
+    #: applycal ``calwt``; ``False`` — the self-calibration tables never change WEIGHT (an amplitude step
+    #: with ``calwt=True`` would rescale the weights by ``|g|^2``).
     calwt: bool = False
-    # spwmap passed to applycal for every table, e.g. (0, 0, 0, 0) when the
-    # solve combines spws; () = identity.
+    #: applycal ``spwmap`` for every table of ``mode="fixed"``, e.g. ``(0, 0, 0, 0)`` when the solve combines
+    #: spws; ``()``: identity. ``mode="data"`` derives its maps from the table labels.
     spwmap: Tuple[int, ...] = ()
-    # how the solves are grouped over spectral windows in mode="data".
-    # "auto": stage 1 (one solution per EB) per spw; every shorter stage with the spws combined (combine 'spw',
-    # applied with spwmap and the frequency scaling of 'linearPD'), unless the held-out test adopts a per-baseband
-    # or per-spw solve; after the short stages the per-spw constants are re-measured once (the constants stage).
-    # "spw" or "all" force that grouping for every stage (recorded as an override).
+    #: Grouping of the solves over spectral windows in ``mode="data"`` — ``"auto"`` (stage 1 per spw, shorter
+    #: stages combined unless a per-baseband or per-spw solve wins on held-out data, then a per-spw constants
+    #: stage), ``"spw"`` or ``"all"`` (that grouping for every stage).
     spw_mode: str = "auto"
-    # stage 1 and the constants stage solved per polarisation (gaintype 'G') when the per-polarisation predicted
-    # SNR still passes G1 (the instrumental offsets differ between polarisations); 'T' otherwise
+    #: Solve stage 1 and the constants stage per polarisation (gaintype ``"G"``) when the per-polarisation
+    #: predicted SNR still passes G1; ``"T"`` otherwise.
     stage1_per_polarisation: bool = True
-    # For gaincal tables, a fixed evaluation window and a single interval per stage, set
-    # phase_solver="casa", h3_rule="ajisai" and per_antenna="off". The following settings
-    # apply from stage 2 onward in mode="data", excluding the constants stage.
-    # phase_solver: "ml" solves the phases with AJISAI's maximum-likelihood solver (ajisai.mlphase, 200 iterations),
-    #   keeps a solution iff G1 and the cross-validated z_cv >= 2, writes them into a gaincal table of the same
-    #   solint and combine and applies it with applycal; the stage is evaluated with the ML loss table. "casa":
-    #   gaincal 'p' with minsnr and the G1 gate. Needs gaintype 'T' and spws of more than one channel
-    #   (band halves); otherwise "casa" is used and the reason recorded.
+    # The following settings apply from stage 2 onward in mode="data", excluding the constants stage. For plain
+    # gaincal tables with a fixed evaluation window and a single interval per stage, set phase_solver="casa",
+    # h3_rule="ajisai" and per_antenna="off".
+    #: Phase solver of the later stages — ``"ml"`` (the maximum-likelihood solver of :mod:`ajisai.mlphase`,
+    #: written into a gaincal table) or ``"casa"`` (gaincal ``"p"`` with ``minsnr`` and G1).
     phase_solver: str = "ml"
-    # h3_rule: "walk_ab" chooses the interval of a later stage with the window walk on the held-out curve
-    #   (solint.walk_ab). "ajisai" applies rules A/B to the initial window.
+    #: Interval choice of a later stage — ``"walk_ab"`` (window walk on the held-out curve,
+    #: :func:`ajisai.solint.walk_ab`) or ``"ajisai"`` (rules A and B on the initial window).
     h3_rule: str = "walk_ab"
-    # per_antenna: "on" gives each antenna the shortest interval at which its network Fisher SNR reaches 5
-    #   (ajisai.perant, rule h_fisher_w_5) when the paired held-out test accepts the per-antenna table against the
-    #   uniform one by the stage rule (Delta > 1 sigma); needs phase_solver="ml" and the combined-spw
-    #   solve. "off": one interval for every antenna.
+    #: ``"on"`` — each antenna gets the shortest interval at which its network Fisher SNR reaches 5
+    #: (:mod:`ajisai.perant`) when the held-out test accepts this against one interval; ``"off"``: one
+    #: interval for every antenna.
     per_antenna: str = "on"
-    # per_antenna_band_correction: the loss correction of the
-    #   band-split held-out test of the per-antenna table (scans of fewer than 4 integrations).
-    #   "one_sided" (default) corrects only the moved ends' new terms;
-    #   "two_sided" corrects the uniform table's ends too, as the time split does (perant.global_delta). Both
-    #   differences are recorded; the decision uses this one.
+    #: Loss correction of the band-split held-out test of the per-antenna table — ``"one_sided"`` or
+    #: ``"two_sided"`` (both differences are recorded; the decision uses this one).
     per_antenna_band_correction: str = "one_sided"
-    # phase_apply: how a combined-spw phase table of mode="data" is
-    #   applied. "linearPD" (default, unchanged): the table with the label spwmap and 'linearPD', whose phase
-    #   interpolation depends on the CASA version (6.7.4 unwraps each antenna's solutions in time, 6.5.x and 6.7.0
-    #   interpolate the wrapped difference). "expanded": the table is expanded to one row per data spw with the
-    #   phase scaled by nu_s / nu_ref (expand_combined_phase_table) and applied with 'linear' and the identity map,
-    #   the same on every CASA version; the recorded solve.tables name the expanded tables.
+    #: Application of a combined-spw phase table — ``"linearPD"`` (label spwmap with ``linearPD``; the phase
+    #: interpolation depends on the CASA version) or ``"expanded"`` (one row per data spw, phase scaled by
+    #: ``nu_s / nu_ref``, the same on every CASA version; :func:`expand_combined_phase_table`).
     phase_apply: str = "linearPD"
-    # stage1_rule: "per_part" (default): stage 1
-    #   solves each part (spw, polarisation) on its own. "common_first": first one EB solution per antenna
-    #   with the spws and polarisations combined, and, when G2 finds a
-    #   shorter combined interval on the pre-stage data (T_pre), a solution at T_pre; the parts are then solved on
-    #   top of both (pre-applied in gaincal), and the stage's table holds, per part, nu_s / nu_ref x the common
-    #   phase + the part's own residual (the common phase alone where the residual is flagged). The T_pre
-    #   solution is not applied to the data.
+    #: Stage 1 rule — ``"per_part"`` (each spw and polarisation solved on its own) or ``"common_first"`` (one
+    #: common EB phase with spws and polarisations combined first, the parts solved on top of it).
     stage1_rule: str = "per_part"
 
 
@@ -450,10 +435,14 @@ class SelfcalStep:
     (N times the integration time), ``solnorm`` normalises amplitude solutions and ``label``
     names the step in the justification log.
     """
-    calmode: str                   # "p" (phase) or "a" (amp; phase is preserved as well)
-    solint: str                    # CASA solint string OR "N*IT" where IT = integration time
-    solnorm: bool = False          # set True for amp calibration to preserve flux scale
-    label: Optional[str] = None    # human-readable name for justification log
+    #: gaincal calmode — ``"p"`` (phase) or ``"a"`` (amplitude; the phase is solved as well).
+    calmode: str
+    #: CASA solution interval, or ``"N*IT"`` with IT the integration time.
+    solint: str
+    #: Normalise the gain solutions (set it for amplitude steps to keep the flux scale).
+    solnorm: bool = False
+    #: Name of the step in the justification log and the output file names.
+    label: Optional[str] = None
 
 
 #: The fixed ladder (``SelfcalSchedule(mode="fixed")``).
@@ -475,16 +464,20 @@ AMPLITUDE_SCHEDULES = ("never", "conditional")
 class SelfcalSchedule:
     """How the self-calibration stages are chosen.
 
-    ``mode="data"`` (default): phase stages with solution intervals
-    decided from the data (``ajisai.solint``):
-    stage 1 is one solution per execution block; every later stage measures
-    the noise scale, the solution-SNR rate and the phase structure function,
+    ``mode="data"`` (default): phase stages with solution intervals decided
+    from the data (:mod:`ajisai.solint`). Stage 1 is one solution per
+    execution block (EB); it is skipped when its held-out change is below
+    -2 sigma, and the loop then continues. Every later stage measures the
+    noise scale, the solution-SNR rate and the phase structure function,
     predicts the residual phase variance of candidate intervals (divisors of
-    the scan length, the scan, the EB), gates them on the predicted
-    solution SNR (G1) and chooses and accepts one on held-out integrations
-    (G2). At most three phase stages; the run stops at the first stage that
-    is not accepted, and the best stage is the last accepted one. ``steps``
-    is not used.
+    the scan length, the scan, the EB), gates them on the predicted solution
+    SNR (G1) and chooses and accepts one on held-out integrations (G2, a
+    corrected improvement above 1 sigma). At most three main stages; a later
+    stage that is not accepted ends the main loop. With automatic spw grouping,
+    several spws and an accepted short stage, one per-spw constants stage
+    follows, and after an accepted constants stage up to five re-solves. The
+    best stage is the last accepted one (stage 0, the initial CLEAN, when
+    none is). ``steps`` must keep its default (``ValueError`` otherwise).
 
     ``mode="fixed"``: every step of ``steps`` is run (default: the
     ladder ``inf -> 6*IT -> 3*IT -> amplitude inf``) and the best iteration
@@ -492,12 +485,16 @@ class SelfcalSchedule:
 
     ``amplitude``: the amplitude stage of ``mode="data"``:
     ``"never"`` (default) or ``"conditional"``: after the final image, one amplitude stage is tried
-    (:func:`~ajisai.core.selfcal_amplitude`: precondition 2, E1-E3, the held-out test G2a at 2 sigma, G3), the final image is
-    remade from the pre-stage final model on the stage's data and the stage is kept only when the checks after it
-    pass (closure, DR, F_corr); otherwise the product and the final image stay as before.
+    (:func:`selfcal_amplitude`: its preconditions, the closure tests, the held-out test at 2 sigma
+    and the short-baseline flux test), the final image is remade from the pre-stage final model on
+    the stage's data and the stage is kept only when the checks after it pass (closure, dynamic
+    range, corrected flux); otherwise the product and the final image stay as before.
     """
+    #: Steps of ``mode="fixed"`` (must keep the default with ``mode="data"``).
     steps: Tuple[SelfcalStep, ...] = FIXED_SCHEDULE_STEPS
+    #: ``"data"`` (stages and intervals decided from the data) or ``"fixed"`` (the steps of ``steps``).
     mode: str = "data"
+    #: Amplitude stage of ``mode="data"`` — ``"never"`` or ``"conditional"`` (see :data:`AMPLITUDE_SCHEDULES`).
     amplitude: str = "never"
 
 
@@ -509,12 +506,18 @@ class PlotConfig:
     gallery of the CLEAN image of every self-cal iteration. The summary and
     reference-antenna figures have no options.
     """
+    #: Matplotlib colour map of the gallery.
     images_cmap: str = "inferno"
-    images_gamma: float = 1.0                    # top row: power-law stretch (1 = linear)
-    images_gamma2: Optional[float] = 0.3         # second row; None draws one row only
-    images_fov_beam_factor: float = 10.0         # half-width of the field shown = N * beam
-    images_fov_radius_arcsec: Optional[float] = None  # overrides images_fov_beam_factor
-    images_center: str = "phase"                 # "phase" (phase center) | "peak" (brightest pixel)
+    #: Power-law stretch of the top row (1 = linear).
+    images_gamma: float = 1.0
+    #: Stretch of a second row; ``None`` draws one row only.
+    images_gamma2: Optional[float] = 0.3
+    #: Half-width of the field shown, in units of the geometric-mean beam.
+    images_fov_beam_factor: float = 10.0
+    #: Half-width of the field shown in arcsec; overrides ``images_fov_beam_factor`` when set.
+    images_fov_radius_arcsec: Optional[float] = None
+    #: Panel centre — ``"phase"`` (phase centre) or ``"peak"`` (brightest pixel of the last image).
+    images_center: str = "phase"
 
 
 @dataclass(frozen=True)
@@ -523,90 +526,93 @@ class AJISAIConfig:
     Top-level user-facing configuration.
 
     The minimum required parameter is ``vis``. Everything else has a
-    sensible default or is auto-derived from the data.
+    sensible default or is auto-derived from the data. The one-line
+    descriptions below are summaries; the configuration page of the
+    documentation describes each field in full.
     """
     # === Required ===
+    #: Path to the input measurement set (only read, never written).
     vis: str
 
     # === Recommended / auto-derived if None ===
+    #: Field ID (as a string) or name; ``None`` — the lowest populated FIELD_ID; ``"*"`` — every populated
+    #: field jointly (use ``ImagingConfig(gridder="mosaic")`` for several pointings).
     field: Optional[str] = None
+    #: Project name; ``None`` — the basename of ``vis`` without ``.ms``, plus ``_field<field>`` (or
+    #: ``_mosaic``) when a field is selected explicitly.
     projname: Optional[str] = None
+    #: Output directory; ``None`` — ``./ajisai_<projname>/``.
     results_dir: Optional[str] = None
 
     # === Sub-configs (composition) ===
+    #: Imaging settings (:class:`ImagingConfig`).
     imaging: ImagingConfig = _dc_field(default_factory=ImagingConfig)
+    #: Gain-solve and application settings (:class:`GainCalConfig`).
     gaincal: GainCalConfig = _dc_field(default_factory=GainCalConfig)
+    #: How the self-calibration stages are chosen (:class:`SelfcalSchedule`).
     schedule: SelfcalSchedule = _dc_field(default_factory=SelfcalSchedule)
+    #: Options of the diagnostic figures (:class:`PlotConfig`).
     plots: PlotConfig = _dc_field(default_factory=PlotConfig)
 
     # === Phase shift ===
-    # Off by default. When enabled, AJISAI shifts the MS so that the target
-    # source lies at the phase center, which is helpful (though not strictly
-    # required) for self-calibration model accuracy.
+    #: Shift a single selected field so that the target lies at the phase centre before the
+    #: self-calibration (helpful, not required, for the model accuracy).
     phase_shift: bool = False
-    # If phase_center is None and phase_shift is True, AJISAI uses the
-    # brightest pixel in the dirty image as the new phase center (method A:
-    # pixel-accurate, never fails).
-    # If phase_center is given, it must be a 3-tuple (ra, dec, frame) where
-    # frame is either "ICRS" or "J2000". This lets advanced users supply
-    # sub-pixel-accurate coordinates from their own imfit/Gaussian fit.
-    # RA is read as hours and Dec as degrees whatever the separators
-    # (':' '.' 'h m s' 'd m s' or spaces) and converted to radians at
-    # validation; CASA only ever receives radians.
-    # Example: phase_center=("16:25:45.0", "-24:12:23.0", "ICRS")
+    # RA is read as hours and Dec as degrees whatever the separators (':' '.' 'h m s' 'd m s' or spaces) and
+    # converted to radians at validation; CASA only ever receives radians.
+    #: Target of the phase shift, ``(ra, dec, frame)`` with frame ``"ICRS"`` or ``"J2000"``, e.g.
+    #: ``("16:25:45.0", "-24:12:23.0", "ICRS")``; ``None``: the brightest pixel of the dirty image.
     phase_center: Optional[Tuple[str, str, str]] = None
 
-    # === Strategy switches (future-proofing for new algorithms) ===
-    refant_strategy: str = "hybrid"        # "hybrid"|"geometric_center"|"flag_stats"|"manual"
-    refant_manual: Optional[Union[str, int]] = None    # name or row when strategy="manual"
-    refant_flag_threshold: float = 0.25    # fraction; antennas with > this are excluded
-    rms_method: str = "sigma_clip_excl"    # "sigma_clip_excl"|"sigma_clip"|"annulus"|"mad"
-    rms_exclude_beam_factor: float = 5.0   # for sigma_clip_excl: radius = N*beam
-    # For rms_method="annulus" (legacy): inner radius of the off-source annulus
-    # in arcsec (the target_radius of the legacy AJISAI script). Required, and
-    # must be positive, when rms_method="annulus"; ignored otherwise.
+    # === Strategy switches ===
+    #: Reference-antenna selection — ``"hybrid"``, ``"geometric_center"``, ``"flag_stats"`` or ``"manual"``
+    #: (see :func:`select_refant`).
+    refant_strategy: str = "hybrid"
+    #: Antenna name or ANTENNA row for ``refant_strategy="manual"``.
+    refant_manual: Optional[Union[str, int]] = None
+    #: Flagged-fraction threshold — ``"hybrid"`` candidates have a flagged fraction strictly below it.
+    refant_flag_threshold: float = 0.25
+    #: RMS estimator of the image statistics (:func:`compute_rms`) — ``"sigma_clip_excl"``, ``"sigma_clip"``,
+    #: ``"annulus"`` or ``"mad"``.
+    rms_method: str = "sigma_clip_excl"
+    #: ``"sigma_clip_excl"`` — radius, in beams, of the circle about the image centre left out of the RMS.
+    rms_exclude_beam_factor: float = 5.0
+    #: ``"annulus"`` — inner radius in arcsec of the off-source annulus (required and positive with that
+    #: method; ignored otherwise).
     rms_target_radius_arcsec: Optional[float] = None
+    #: Clipping threshold in standard deviations of ``"sigma_clip_excl"`` and ``"sigma_clip"``.
     rms_sigma: float = 3.0
+    #: Maximum number of clipping iterations of ``"sigma_clip_excl"`` and ``"sigma_clip"``.
     rms_maxiters: int = 5
-    # rms_min_beams: None (default, unchanged) keeps the 100-pixel
-    #   minimum of sigma_clip_excl and its fallback (MAD of every pixel, source included); a number (e.g. 10)
-    #   counts the outside of the exclusion circle in beam areas and, below it, measures the residual image instead
-    #   (NaN when that is too small as well: no DR, so no DR veto)
+    #: ``"sigma_clip_excl"`` — minimum area outside the exclusion circle in beam areas, below which the
+    #: residual image is measured instead; ``None``: a minimum of 100 pixels (below it, the MAD of every pixel).
     rms_min_beams: Optional[float] = None
-    # Best iteration of schedule.mode="fixed": "dynamic_range" | "peak_snr".
-    # With mode="data" the best stage is the last accepted one, and peak,
-    # RMS and DR of every image are recorded as diagnostics only.
+    #: Best iteration of ``schedule.mode="fixed"`` — ``"dynamic_range"`` or ``"peak_snr"``. With
+    #: ``mode="data"`` the best stage is the last accepted one.
     quality_metric: str = "dynamic_range"
-    # Anomalies (e.g. catastrophic DR drop) are logged for the justification
-    # but do NOT alter pipeline flow.
-    on_iter_anomaly: str = "log_only"      # "log_only" (default) | future: "warn_loudly"
+    #: Handling of an iteration anomaly (e.g. a large dynamic-range drop) — ``"log_only"`` records it in
+    #: the justification without changing the pipeline flow.
+    on_iter_anomaly: str = "log_only"
 
     # === Data hygiene ===
-    # AJISAI never writes to the input MS (``vis``): every MODEL/CORRECTED
-    # column and every relabelling lives in copies under results_dir. When
-    # this is True and the input carries J2000 frame codes on ALMA data
-    # observed before Cycle 3 (ICRS numbers labelled J2000, ALMA
-    # knowledgebase), a copy (intermediate/input_icrs.ms) is relabelled
-    # J2000 -> ICRS (frame code only; coordinates are not converted) and used
-    # as the working MS. Any other J2000 label is genuine J2000: it is kept
-    # and the reason is warned about and recorded (relabel_caveat).
+    # AJISAI never writes to the input MS (``vis``): every MODEL/CORRECTED column and every relabelling lives in
+    # copies under results_dir.
+    #: Relabel the J2000 frame code of ALMA data observed before Cycle 3 (ICRS numbers labelled J2000) as
+    #: ICRS in a copy (``intermediate/input_icrs.ms``); any other J2000 label is kept, with a warning.
     relabel_j2000_to_icrs: bool = True
-    # Who drives this run: "user" (standalone) or "asebi" (the ASEBI pipeline).
-    # With "asebi", interactive masking is refused (viewer-free operation).
+    #: Who drives the run — ``"user"`` (standalone) or ``"asebi"`` (a calling pipeline; interactive masking
+    #: is then refused).
     caller: str = "user"
 
     # === Evaluation-only switch ===
-    # How a stage of schedule.mode="data" is accepted: "heldout" (default) or "same_data_snr"
-    # (apply a stage when the image S/N of the data the gains were solved from rises, as auto_selfcal does; the
-    # held-out decision is still computed and recorded as selection["acceptance"]["heldout_would_be"]). Only the
-    # acceptance of a stage changes: the choice of the interval (G2) and the per-antenna test still use held-out
-    # data. For benchmarks; never a recommended setting.
+    #: How a stage of ``schedule.mode="data"`` is accepted — ``"heldout"`` or ``"same_data_snr"`` (the image
+    #: S/N of the data the gains were solved from; biased upwards, for benchmarks only).
     acceptance: str = "heldout"
 
     # === Misc ===
+    #: Print progress to stdout while running.
     verbose: bool = True
-    # Print the AJISAI ASCII banner at the start of run(). Disable for
-    # automated batch runs where the banner clutters the log.
+    #: Print the AJISAI banner at the start of ``run()``.
     show_banner: bool = True
 
 
@@ -615,24 +621,35 @@ class AJISAIConfig:
 # ============================================================================
 
 def load_fits_image(fitsfile: str) -> Dict[str, Any]:
-    """
-    Replacement for ``imdata.IMFITS``.
+    """Read the first image plane and the geometry of a FITS image.
 
-    Returns a dict with:
-        data2d        : 2D ndarray (last two axes squeezed)
-        cdelt_arcsec  : pixel scale in arcsec (positive)
-        bmaj_arcsec   : beam major in arcsec (or None)
-        bmin_arcsec   : beam minor in arcsec (or None)
-        beam_pix      : geometric mean beam in pixels (or None)
-        crpix         : (x, y) reference pixel, 0-indexed
-        shape         : (ny, nx)
-        x_arcsec      : 1D array of x offsets (arcsec) from reference pixel
-        y_arcsec      : 1D array of y offsets (arcsec) from reference pixel
-        header        : full FITS header
+    Parameters
+    ----------
+    fitsfile : str
+        Path to a FITS image (e.g. exported from CASA with ``exportfits``).
 
-    This intentionally returns a plain dict (no class wrapper) to avoid the
-    14k-line imdata.py dependency that the original AJISAI.py used merely for
-    .data[0,0] and .get_xygrid().
+    Returns
+    -------
+    dict
+        Keys:
+
+        - ``data2d``: 2-D array of the primary HDU, the first plane of any
+          leading (Stokes, frequency) axes (``data[0]`` is taken until two
+          axes remain, whatever their length).
+        - ``cdelt_arcsec``: pixel size along x in arcsec (positive).
+        - ``bmaj_arcsec``, ``bmin_arcsec``: restoring-beam axes in arcsec, or
+          None without BMAJ/BMIN in the header.
+        - ``beam_pix``: geometric-mean beam FWHM in pixels, or None.
+        - ``crpix``: (x, y) reference pixel, 0-indexed.
+        - ``shape``: (ny, nx).
+        - ``x_arcsec``, ``y_arcsec``: 1-D offsets in arcsec from the reference
+          pixel (x grows to the east, i.e. leftward).
+        - ``header``: the primary header.
+
+    Raises
+    ------
+    KeyError
+        The header lacks CDELT1, CDELT2, CRPIX1 or CRPIX2.
     """
     with fits.open(fitsfile) as hdul:
         hdr = hdul[0].header
@@ -696,30 +713,51 @@ def compute_rms(
     None keeps the minimum of ``RMS_EXCL_MIN_PIXELS`` pixels outside the exclusion circle (below it, the MAD of
     every finite pixel, which may include the source). A number counts the outside in beam areas
     (1.1331 beam_pix^2) instead: below it the result is NaN with ``below_min_beams`` True, and the caller measures
-    the residual image (:func:`~ajisai.core.residual_image_rms`; ``AJISAI._export_and_stats``). Either way the
+    the residual image (:class:`AJISAI` does so with :func:`~ajisai.core.residual_image_rms`). Either way the
     justification records ``n_beams_outside`` and ``rms_rel_uncertainty`` = 1 / (2 sqrt(n_beams)) (the noise is
     correlated over a beam: about 2 n_pix / Omega_beam degrees of freedom).
 
     On a reference FITS image, ``sigma_clip_excl``
-    agrees with the legacy annulus method to within 1 percent, while
+    agrees with the annulus method to within 1 percent, while
     requiring no source-dependent ``target_radius`` input.
 
     Parameters
     ----------
     fitsfile : str
-        Path to a CASA-exported FITS image.
-    method : str
+        Path to a CASA-exported FITS image (the first plane is used, as in
+        :func:`load_fits_image`).
+    method : str, optional
         One of:
 
         - ``"sigma_clip_excl"`` (default, recommended): sigma-clipping
           after excluding a circle of radius ``exclude_factor * beam``
-          from the image center. Robust to bright sources and PB-masked
-          regions.
+          about the reference pixel. Robust to bright sources and PB-masked
+          regions. Without BMAJ/BMIN in the header it warns and falls back
+          to ``"sigma_clip"``.
         - ``"sigma_clip"``: sigma-clipping over the entire image.
-        - ``"annulus"``: legacy AJISAI method; requires
+        - ``"annulus"``: standard deviation of the finite pixels in an
+          annulus about the reference pixel; requires
           ``target_radius_arcsec`` (in the pipeline, set
           ``AJISAIConfig.rms_target_radius_arcsec``).
         - ``"mad"``: median absolute deviation based std.
+    exclude_factor : float, optional
+        ``"sigma_clip_excl"``: radius of the excluded circle in beams
+        (geometric-mean FWHM; default 5).
+    sigma : float, optional
+        Clipping threshold in standard deviations of ``"sigma_clip_excl"``
+        and ``"sigma_clip"`` (default 3).
+    maxiters : int, optional
+        Maximum number of clipping iterations (default 5).
+    target_radius_arcsec : float, optional
+        ``"annulus"``: inner radius in arcsec (required); the outer radius is
+        0.4 times the image width. With fewer than ``RMS_EXCL_MIN_PIXELS``
+        finite pixels in the annulus, the MAD-based std of every finite pixel
+        is used. This function checks only that the radius is given;
+        :class:`AJISAI` also requires it to be positive.
+    min_beams : float, optional
+        ``"sigma_clip_excl"``: minimum area outside the exclusion circle in
+        beam areas (see above); None (default): a minimum of
+        ``RMS_EXCL_MIN_PIXELS`` pixels.
 
     Notes
     -----
@@ -734,16 +772,23 @@ def compute_rms(
     parallel-hand pair) or sets it (threshold_mode="image_rms"). The
     minimum of ``RMS_EXCL_MIN_PIXELS`` (100) pixels outside the exclusion
     circle counts pixels, not beams: the noise is correlated over a beam, so a
-    few hundred pixels can hold about one independent sample. A minimum in
-    beams needs a better fallback than the MAD over every pixel (which may
-    include the source), and is left to the next version.
+    few hundred pixels can hold about one independent sample; ``min_beams``
+    sets the minimum in beam areas instead.
 
     Returns
     -------
     dict
         Keys: ``rms`` (RMS in Jy/beam), ``method``, ``n_kept`` (pixels used
         in the estimate), ``n_total_finite`` (finite pixels in the image),
-        ``justification`` (structured rationale for the justification log).
+        ``justification`` (structured rationale for the justification log)
+        and, only when ``min_beams`` is not reached, ``below_min_beams``
+        (True; ``rms`` is then NaN).
+
+    Raises
+    ------
+    ValueError
+        ``method="annulus"`` without ``target_radius_arcsec``, or an unknown
+        ``method``.
     """
     img = load_fits_image(fitsfile)
     data = img["data2d"]
@@ -1024,12 +1069,37 @@ def compute_image_stats(
     _peak_context=None,
     **rms_kwargs,
 ) -> Dict[str, Any]:
-    """
-    Compute peak, RMS, SNR, dynamic range, and beam from a FITS image.
+    """Peak, off-source RMS, peak/RMS and beam of a FITS image.
 
-    Dynamic range (DR) = peak / RMS_offsource is the recommended quality
-    metric, more robust than peak SNR because RMS is measured off-source
-    rather than including the source pixels.
+    ``snr`` and ``dynamic_range`` are the same quantity, the peak divided by
+    the off-source RMS of :func:`compute_rms`; both keys are kept because
+    ``AJISAIConfig.quality_metric`` names them ("peak_snr" reads ``snr``).
+
+    Parameters
+    ----------
+    fitsfile : str
+        Path to a CASA-exported FITS image (the first plane is used, as in
+        :func:`load_fits_image`).
+    rms_method : str, optional
+        Estimator of :func:`compute_rms` (default ``"sigma_clip_excl"``).
+    **rms_kwargs
+        Further keyword arguments of :func:`compute_rms` (``exclude_factor``,
+        ``sigma``, ``maxiters``, ``target_radius_arcsec``, ``min_beams``).
+
+    Returns
+    -------
+    dict
+        ``peak_jy_beam`` (largest finite pixel), ``rms_jy_beam``, ``snr`` and
+        ``dynamic_range`` (both peak / RMS; NaN unless the RMS is positive),
+        ``bmaj_arcsec`` and ``bmin_arcsec`` (None without a beam in the
+        header), ``bpa_deg`` (NaN without BPA) and ``rms_info`` (the record
+        of :func:`compute_rms`).
+
+    Raises
+    ------
+    ValueError
+        From :func:`compute_rms`: an unknown method, or ``"annulus"`` without
+        a radius.
     """
     img = load_fits_image(fitsfile)
     data = img["data2d"]
@@ -1481,8 +1551,8 @@ def _stage_diagnostics(selection, vis, field, tables, interp, histories, expande
         selection["correction_reach"] = {"error": type(exc).__name__}
 
 
-# Keys of the per-stage solve record (AJISAI.stages[i]["solve"]); stable API
-# for callers that re-use the solutions (e.g. ASEBI's line re-solve).
+#: Keys of the per-stage solve record (``AJISAI.stages[i]["solve"]``); a stable interface for callers that
+#: re-use the solutions (e.g. to re-solve or re-apply a stage on other channels).
 SOLVE_INFO_KEYS = (
     "table", "solint", "solint_s", "combine", "refant", "field", "calmode", "gaintype",
     "minsnr", "minblperant", "solnorm", "applycal", "model_image", "model_nterms",
@@ -1600,7 +1670,6 @@ def axis_problems(ref_freq_hz: float, width_hz: float, data_fmin_hz: Optional[fl
                   reffreq_hz: Optional[float] = None, exact: bool = False) -> List[str]:
     """Problems of an MFS image's frequency axis against the data's channel edges ([] if consistent).
 
-    This uses the same rule as ASEBI's ``engines.common.axis_problems``.
     Always: the axis is finite and positive and its single channel
     ``[ref - |width|/2, ref + |width|/2]`` covers the data's range within the
     LSRK/TOPO tolerance (``tolerance`` x the highest frequency). ``exact`` adds
@@ -1670,8 +1739,8 @@ def imaging_consistency_problems(
             + sumwt_problems(sumwt, expected_sumwt))
 
 
-#: ``|sumwt / expected - 1|`` allowed for a natural-weighted Stokes I image (the same tolerance as ASEBI): measured < 1e-8 (CASA 6.5.1,
-#: tests/test_casa_imaging_checks.py); one channel of four 128-channel spws is 2e-3.
+#: ``|sumwt / expected - 1|`` allowed for a natural-weighted Stokes I image: measured < 1e-8 (CASA 6.5.1, in the
+#: test suite); one channel of four 128-channel spws is 2e-3.
 SUMWT_RTOL = 1.0e-5
 
 
@@ -1679,8 +1748,7 @@ def sumwt_problems(sumwt: float, expected: Optional[float] = None,
                    rtol: float = SUMWT_RTOL) -> List[str]:
     """``sumwt > 0`` and, given ``expected``, equal to the data's Stokes I weight sum ([] if so).
 
-    This uses the same rule as ASEBI's
-    ``engines.common.sumwt_problems``. ``expected`` is
+    ``expected`` is
     ``ajisai.ms_utils.stokes_i_weight_sum`` for a natural-weighted Stokes I
     image (Briggs and uniform weighting or a uv taper have no such relation):
     a tclean that gridded only part of the channels (CASA 6.5/6.7 with spws of
@@ -1776,7 +1844,7 @@ def clipped_std_ratio(nsigma: float = 3.0) -> float:
     ``k = nsigma c`` (the clip sits at ``nsigma`` times the clipped std):
     0.98485 for 3 sigma (60 x 1e6 normal pixels clipped as in
     :func:`residual_rms`: 0.98483 +- 0.00009). Needs ``nsigma > sqrt(3)``.
-    ASEBI uses the same function, ``asebi.imaging.clipped_std_ratio``, for the image rms.
+    :func:`compute_rms` divides its clipped std by this factor.
     """
     n = float(nsigma)
     if n <= math.sqrt(3.0):
@@ -1828,10 +1896,8 @@ def no_data_to_nan(pixels, good) -> np.ndarray:
     those zeros pull the residual rms of the flux bookkeeping (:func:`residual_rms`) far below the noise (0.63 of
     it with 44 % zeros, 0.19 with 60 %), and sigma_F with it. The standard
     gridder masks the same region but keeps the values: masked pixels that
-    are not exactly 0 are kept. The same rule as ASEBI's casa engine
-    (``asebi.imaging.no_data_to_nan``, applied by its ``read_image``), so
-    that both engines give the same sigma on the same image. ``good`` of
-    another shape leaves the pixels as they are.
+    are not exactly 0 are kept. ``good`` of another shape leaves the pixels
+    as they are.
     """
     a = np.array(pixels, dtype=float, copy=True)
     g = np.asarray(good, dtype=bool)
@@ -1858,9 +1924,8 @@ def aperture_sigma_f(sigma: float, n_pix: float, beam_pix: float, omega_r_pix: f
     noise, ``sigma N_pix``: a one-pixel part of a CLEAN mask adds
     ``sigma / Omega_R``, not ``sigma sqrt(Omega_beam) / Omega_R``. The
     smaller of the two is exact in both limits and at most sqrt 2 high in
-    between (the same function as
-    ``asebi.imaging.aperture_sigma_F``). ``aperture_flux_terms`` adds
-    the parts' sigma_F in quadrature.
+    between. :func:`aperture_flux_terms` adds the parts' sigma_F in
+    quadrature.
     """
     n = float(n_pix)
     return float(sigma) * math.sqrt(n * min(n, float(beam_pix))) / float(omega_r_pix)
@@ -1929,14 +1994,14 @@ def _lag_sum(C: np.ndarray, ys: np.ndarray, xs: np.ndarray, wts: np.ndarray) -> 
 
 
 def aperture_noise_sigma(residual, aperture, pixsets, omega_r, beam_pix: float) -> Dict[str, Any]:
-    """``sigma_F`` from the residual's own noise autocorrelation, as in ``asebi.imaging.aperture_noise_sigma``.
+    """``sigma_F`` from the residual's own noise autocorrelation.
 
     ``residual`` [y, x] (Jy/beam; NaN or exactly 0 = no data), ``aperture`` the whole CLEAN mask [y, x] (every
     part), ``pixsets`` the (ys, xs) of the measured parts with their ``omega_r`` (Omega_R,k), ``beam_pix`` the
     CLEAN-beam volume (pixels). The noise autocorrelation ``C(lag) = sum r(x) r(x + lag) / n(lag)`` is taken over
     the residual pixels with data outside the mask grown by ``APERTURE_NOISE_GUARD_FWHM`` (3) beam FWHMs (square
     steps; the geometric-mean FWHM), over the whole image (a box near the mask was biased low and scattered 2-4
-    times more on ASEBI's synthetic test); a lag with fewer than ``APERTURE_NOISE_MIN_PAIR_BEAMS`` (10) x
+    times more on a synthetic test); a lag with fewer than ``APERTURE_NOISE_MIN_PAIR_BEAMS`` (10) x
     Omega_beam pixel pairs is not measured (C = 0). With the weights ``w = 1/Omega_R,k`` on part k,
     ``F_unc = sum w r`` has the variance ``sum_lag C(lag) A_w(lag)`` (``A_w`` the autocorrelation of w: the
     correlation between the parts included); ``sigma_F,k`` the same with part k alone; ``corr_area_beams`` =
@@ -1944,7 +2009,7 @@ def aperture_noise_sigma(residual, aperture, pixsets, omega_r, beam_pix: float) 
 
     Returns ``method`` "noise_acf" with ``sigma_F``, ``parts_sigma_F``, ``corr_area_beams``, ``noise_pix``,
     ``rel_uncertainty`` (sigma_F's own, ``1 / sqrt(2 noise_pix / N)``) and ``unmeasured_frac``, or ``method`` "beam_formula" with a warning (fewer noise pixels than 10 Omega_beam, or a
-    variance <= 0): the caller keeps :func:`aperture_sigma_f`. On four ASEBI runs (largest mask part):
+    variance <= 0): the caller keeps :func:`aperture_sigma_f`. On four test runs (largest mask part):
     0.90-1.10 of the scatter of F_unc with the part moved to emission-free places, where the one-beam formula gave
     0.40-0.93 (the residual noise is correlated over up to 6 beams).
 
@@ -2144,7 +2209,7 @@ def expanded_phase_rows(spw_label: np.ndarray, obs: np.ndarray, cparam: np.ndarr
     """The rows of a combined-spw phase table expanded to one row per data spw (pure).
 
     ``spw_label``/``obs`` per table row, ``cparam`` (npol, nchan, nrow); ``maps`` the table's spwmap record
-    (``AJISAI._data_spwmap``: ``global`` or ``per_observation``, data spw -> label spw); ``nu_centre`` the data
+    (as recorded in a stage's ``solve`` record: ``global`` or ``per_observation``, data spw -> label spw); ``nu_centre`` the data
     spws' centre frequencies (Hz, from the MS), ``nu_ref`` the label spws' reference frequencies (the table's
     CHAN_FREQ). Every row of label L in observation o becomes one row per data spw s
     with ``map_o[s] == L``, its gains' phases ``wrap(nu_s / nu_ref(L) * phase)`` (amplitudes kept): what applycal's
@@ -2370,7 +2435,7 @@ def write_common_first_table(residual: str, common: str, vis: str, common_map: O
                              ) -> Dict[str, Any]:
     """Merge the common EB table into the stage-1 residual table in place (:func:`merge_common_residual`).
     The common table's rows are matched by (observation, antenna, label spw), the label of the residual row's spw
-    from ``common_map`` (``AJISAI._data_spwmap``); nu_s is the spw's mean channel frequency in ``vis`` and
+    from ``common_map`` (a spwmap record as in :func:`expanded_phase_rows`); nu_s is the spw's mean channel frequency in ``vis`` and
     nu_ref the label's CHAN_FREQ in the common table."""
     _require_casa()
     tb = casatools.table()
@@ -2456,7 +2521,7 @@ def run_stop_reason(loop: str, stages: Sequence[Dict[str, Any]],
     it). The constants stage and its re-solves run after the loop and the run ends on one of them: the last of
     them decides. When it was not applied it is the reason; when it was applied, the re-solve record's reason (the
     cap of re-solves). The loop's own text follows in parentheses. ``loop`` is returned unchanged when no stage ran
-    after the loop. The words are those of ASEBI's ``engines.ajisai.run_stop_reason``, which this makes a no-op."""
+    after the loop."""
     loop = str(loop or "")
     post = [s for s in stages or [] if isinstance(s, dict) and s.get("constants")]
     if not post:
@@ -2528,21 +2593,19 @@ def aperture_flux_terms(
       "beam_formula". ``sigma_f_beam_formula_jy`` = ``sigma sqrt(N /
       Omega_beam)`` over the measured parts (the formula of many papers,
       the noise of the restored image's sum / Omega_beam) is for comparison
-      only. The one-beam formula was 0.40-0.93 of the measured scatter on
-      ASEBI's four runs (the residual noise is correlated over up to 6
-      beams), the autocorrelation 0.90-1.10.
+      only. The one-beam formula was 0.40-0.93 of the measured scatter in
+      four test runs (the residual noise is correlated over up to 6 beams),
+      the autocorrelation 0.90-1.10.
     - The restored image counts the residual with the CLEAN beam, so its
       aperture flux is biased by ``sum_k F_unc,k (Omega_R,k/Omega_clean - 1)``
       over the measured parts (``restored_bias_jy``,
       ``Omega_clean = Omega_beam``).
 
-    The arrays are in CASA's axis order [x, y] (``_read_image_plane``);
-    the parts are found on the transposed [y, x] arrays, the order ASEBI's
-    casa engine reads the same image in (``asebi.imaging.read_image``), so
-    that both engines give the same parts in the same order, the same
-    centres and the same numbers (``asebi.imaging.aperture_flux_terms``,
-    ``robust_rms`` and ``restored_flux_bias_parts`` in the companion pipeline).
-    Positions are (x, y) = (axis 0, axis 1). One part keeps the previous
+    The arrays are in CASA's axis order [x, y] (as ``casatools.image``
+    returns an image plane); the parts are found on the transposed [y, x]
+    arrays (the row-major order of the same image read from FITS), so that
+    a reader of either order gets the same parts in the same order, the same
+    centres and the same numbers. Positions are (x, y) = (axis 0, axis 1). One part keeps the previous
     keys' meaning (``omega_r_pix``, ``aperture_centre_pix``,
     ``aperture_shift_pix`` of that part); several parts set them None and
     ``aperture_parts`` lists each part: ``n_pix``, ``centre_xy_pix``,
@@ -2554,6 +2617,40 @@ def aperture_flux_terms(
     parts of comparable size. The sum of sidelobes can then give a non-positive
     Omega_R. For two 15-pixel disks 80 pixels apart, a single aperture gives
     -1.6 px, compared with 33 px per part.
+
+    Parameters
+    ----------
+    model, residual : numpy.ndarray
+        Model (Jy/pixel) and residual (Jy/beam) planes, [x, y].
+    psf : numpy.ndarray
+        The dirty beam on the same grid (its peak is normalised to 1).
+    aperture : numpy.ndarray
+        Boolean aperture (CLEAN mask) on the same grid.
+    cell_arcsec : float
+        Pixel size in arcsec.
+    bmaj_arcsec, bmin_arcsec : float
+        Restoring beam FWHM axes in arcsec (they set ``Omega_beam``).
+    sigma_jy : float, optional
+        Residual rms of the one-beam formula; None: measured outside the
+        aperture.
+    centre : tuple, optional
+        (x, y) source centre in pixels (see above).
+
+    Returns
+    -------
+    dict
+        ``f_model_jy``, ``f_unc_jy``, ``f_corr_jy``, ``sigma_f_jy``,
+        ``sigma_f_method``, ``sigma_f_fallback``, ``sigma_f_rel_uncertainty``,
+        ``sigma_f_beam_formula_jy``, ``noise_corr_area_beams``,
+        ``restored_bias_jy``, ``residual_rms_jy``, ``sigma_source``,
+        ``omega_clean_pix`` (``Omega_beam``), ``aperture_npix``,
+        ``aperture_parts`` and ``aperture_warnings``, and the one-part keys
+        described above.
+
+    Raises
+    ------
+    ValueError
+        An empty aperture, or arrays of different shapes.
     """
     ap = np.asarray(aperture, dtype=bool)
     n_pix = int(ap.sum())
@@ -2657,7 +2754,7 @@ def final_depth_decision(
 
     After each depth stage (3 -> 2 -> 1 -> 0.5 sigma_th) with
     ``F_corr = F_model + F_unc`` inside the aperture and the width
-    ``w = max(3 sigma_F, 0.01 F_corr)``, stop when
+    ``w = max(3 sigma_F, 0.01 |F_corr|)``, stop when
 
     - ``|F_unc| <= w`` (the flux left in the residual is within the noise /
       1 % of the total), or
@@ -2665,17 +2762,37 @@ def final_depth_decision(
       changes the corrected flux).
 
     ``f_unc_jy`` and ``sigma_f_jy`` None (no part of the CLEAN mask with a
-    measurable F_unc, ``aperture_flux_terms``): ``F_corr = F_model``,
-    ``w = 0.01 F_corr``, and only the change of ``F_corr`` counts, as in
-    ``asebi.imaging.clean_depth_should_stop``.
+    measurable F_unc, :func:`aperture_flux_terms`): ``F_corr = F_model``,
+    ``w = 0.01 |F_corr|``, and only the change of ``F_corr`` counts. A
+    ``sigma_f_jy`` that is not finite counts as unknown (0).
 
     A flux that is not finite, or (``f_max_jy``) larger in magnitude than
     the bound a CLEAN of these data can reach, is a CLEAN that ran away: the
     rule is not met whatever the width says (a width of 1 % of an absurd
     ``F_corr`` contains any ``F_unc``), and ``flux_runaway`` is true.
-    ``AJISAI._make_final_image`` sets the bound to
-    ``IMAGE_RUNAWAY_FACTOR`` (1000) x the dirty image's peak x the
-    aperture's area in restoring beams.
+    The pipeline's final image sets the bound to
+    ``ajisai.convergence.IMAGE_RUNAWAY_FACTOR`` (1000) x the dirty image's
+    peak x the aperture's area in restoring beams.
+
+    Parameters
+    ----------
+    f_model_jy : float
+        Model flux in the aperture (Jy).
+    f_unc_jy, sigma_f_jy : float or None
+        Residual flux correction and its uncertainty (Jy), from
+        :func:`aperture_flux_terms`; None when no part is measurable.
+    prev_f_corr_jy : float, optional
+        ``F_corr`` of the previous depth stage; None at the first.
+    f_max_jy : float, optional
+        Bound on the absolute flux; None (or not finite): no bound.
+
+    Returns
+    -------
+    dict
+        ``f_corr_jy``, ``width_jy``, ``f_unc_within_width``,
+        ``f_corr_change_jy`` (None without a previous stage),
+        ``f_corr_change_within_width``, ``stop``, ``flux_runaway``,
+        ``f_max_jy`` (the bound used, or None) and ``reason``.
     """
     f_corr = f_model_jy + (0.0 if f_unc_jy is None else f_unc_jy)
     # a NaN sigma_F is truthy and max(nan, x) is nan (both stop tests then fail at every depth): count it as unknown
@@ -2909,7 +3026,7 @@ def relabel_J2000_to_ICRS(msfile: str, verbose: bool = False) -> Dict[str, Any]:
     """
     Relabel J2000 frame entries in FIELD and SOURCE tables to ICRS.
 
-    Ported from AJISAI.py. A label-only change: the numbers are kept, so it
+    A label-only change: the numbers are kept, so it
     is right for ALMA data observed before Cycle 3, whose ICRS numbers carry
     a J2000 label, and wrong (by the frame bias, up to about 23 mas) for
     genuine J2000 numbers. Operates in place on the MS; safe to call
@@ -2924,10 +3041,23 @@ def relabel_J2000_to_ICRS(msfile: str, verbose: bool = False) -> Dict[str, Any]:
     with a warning and in the returned record (``errors``), never skipped
     silently.
 
+    Parameters
+    ----------
+    msfile : str
+        Measurement set to relabel in place (writable).
+    verbose : bool, optional
+        Print each relabelled column (default False).
+
     Returns
     -------
     dict
-        ``{"FIELD": {column: record}, "SOURCE": {...}, "errors": [...]}``.
+        ``{"FIELD": {column: record}, "SOURCE": {...}, "errors": [...]}``;
+        a table that does not exist has ``{"absent": True}``.
+
+    Raises
+    ------
+    RuntimeError
+        CASA (casatools) is not available.
     """
     _require_casa()
     out: Dict[str, Any] = {"FIELD": {}, "SOURCE": {}, "errors": []}
@@ -3076,16 +3206,34 @@ def mosaic_pointing_groups(directions: Sequence[Tuple[float, float]],
 
 
 def list_target_fields(vis: str, intent: str = "OBSERVE_TARGET#ON_SOURCE") -> List[Dict]:
-    """
-    Enumerate target field IDs and names in an MS.
+    """Target fields of a measurement set (requires CASA).
 
-    Used by users who want to loop over multiple targets:
+    Parameters
+    ----------
+    vis : str
+        Measurement set (only read).
+    intent : str, optional
+        Scan intent of the targets (default ``"OBSERVE_TARGET#ON_SOURCE"``).
+        If the intent lookup fails (e.g. the MS has no such intent), every
+        field with scans is returned instead.
 
-        for f in list_target_fields(vis):
-            cfg = AJISAIConfig(vis=vis, field=f["id"], projname=f["name"])
-            AJISAI(cfg).run()
+    Returns
+    -------
+    list
+        One dictionary ``{"id": "0", "name": "target"}`` per field, sorted by
+        field ID (the ID as a string). Names can repeat, so include the ID in
+        the project name of independent runs; every run then gets its own
+        work directory::
 
-    Returns a list of dictionaries such as ``[{"id": "0", "name": "target"}]``.
+            for f in list_target_fields(vis):
+                cfg = AJISAIConfig(vis=vis, field=f["id"],
+                                   projname=f"run_{f['id']}_{f['name']}")
+                AJISAI(cfg).run()
+
+    Raises
+    ------
+    RuntimeError
+        CASA (casatools) is not available.
     """
     _require_casa()
     msmd = casatools.msmetadata()
@@ -3114,9 +3262,8 @@ def refant_geometry(positions: np.ndarray, present: Optional[Sequence[bool]] = N
 
     ``positions``: (n, 3) ITRF X, Y, Z in metres, one row per ANTENNA id; ``present``: which antennas have rows
     in the MAIN table (None: all). Returns ``(centre, dist)``: the centroid over the antennas with data (all of them
-    when none has) and every antenna's 3-D distance to it, ``|p - centre|`` (the rule of ASEBI's casa engine,
-    ``engines/common.choose_refant``). An antenna without rows has no data to calibrate with and does not pull the
-    centre. The 3-D distance replaces the one in the ITRF X-Y plane, which is the equatorial plane and not the
+    when none has) and every antenna's 3-D distance to it, ``|p - centre|``. An antenna without rows has no data to
+    calibrate with and does not pull the centre. The 3-D distance replaces the one in the ITRF X-Y plane, which is the equatorial plane and not the
     array's horizontal one (2 km due north of the centroid at the ALMA latitude counted as 0.78 km).
     """
     pos = np.asarray(positions, dtype=float).reshape(-1, 3)
@@ -3144,8 +3291,10 @@ def select_refant(
             3. Among the kept set, pick the one closest (3-D distance, see
                :func:`~ajisai.core.refant_geometry`) to the geometric center of the
                antennas that have data.
-            4. If the kept set is empty, fall back to "geometric_center"
-               over all antennas.
+            4. If the kept set is empty, choose the antenna with data
+               nearest that centre, without the flag filter (as
+               "geometric_center"; antennas without data are never chosen
+               when any antenna has data).
         "geometric_center":
             The antenna with data nearest to the 3-D centroid of the antennas
             with data.
@@ -3154,8 +3303,42 @@ def select_refant(
         "manual":
             Use the specified row or name. Repeated names use hybrid on matching rows with data.
 
-    Returns a structured dict with the selected antenna and full justification
-    information suitable for the justification log and the visualization plot.
+    Parameters
+    ----------
+    vis : str
+        Measurement set (only read; requires CASA).
+    strategy : str, optional
+        ``"hybrid"`` (default), ``"geometric_center"``, ``"flag_stats"`` or
+        ``"manual"``.
+    flag_threshold : float, optional
+        Candidates have a flagged fraction strictly below this value
+        (``"hybrid"``, and repeated names under ``"manual"``; default 0.25).
+    manual : str or int, optional
+        ANTENNA row or name for ``"manual"``.
+    field : str, optional
+        Field selection of the flag counts (None: every field).
+
+    Returns
+    -------
+    dict
+        ``refant`` (name), ``refant_id`` and ``chosen_index`` (ANTENNA row),
+        ``strategy``, ``flag_threshold``, ``fallback_used``, ``reason``; per
+        antenna ``antenna_names``, ``antenna_stations``, ``antenna_x``,
+        ``antenna_y``, ``antenna_z`` (ITRF, m), ``antenna_flag_frac`` (zeros
+        when the flags were not counted), ``antenna_has_data`` and
+        ``antenna_dist_from_center`` (None for antennas without data);
+        ``center_xy``, ``center_xyz``, ``distance_metric`` and
+        ``antenna_row_counts`` (None when the flags were not counted). The
+        record feeds the justification log and the reference-antenna figure.
+
+    Raises
+    ------
+    ValueError
+        An unknown strategy; a manual row or name that does not exist, or a
+        repeated name none of whose rows has data; no antenna with data while
+        antenna names repeat.
+    RuntimeError
+        CASA (casatools) is not available.
     """
     _require_casa()
     names, stations, positions = get_antenna_rows(vis)
@@ -3287,6 +3470,31 @@ class AJISAI:
            def select_refant(self):
                return select_refant(self.cfg.vis, strategy="manual", manual=0)
        MyAJISAI(cfg).run()
+
+    Attributes
+    ----------
+    cfg : AJISAIConfig
+        The configuration of the run.
+    workdir : pathlib.Path or None
+        Output directory, set by :meth:`run`.
+    metrics : list
+        One dictionary per image (the rows of ``metrics.csv``).
+    stages : list
+        Per-stage records (stage 0 = no self-calibration): data and stage MS,
+        image and model, and for later stages the solve record
+        (:data:`SOLVE_INFO_KEYS`).
+    best_image, best_fits : str or None
+        CLEAN image of the selected stage (``.image.tt0`` for several Taylor
+        terms) and its FITS export.
+    best_metric_value : float or None
+        Value of the configured metric of that image (dynamic range by
+        default).
+    final_ms : str or None
+        The delivered DATA-only measurement set.
+    final_image, final_fits : str or None
+        The delivered image and its FITS export.
+    justification : dict
+        The record written to ``justification.json``.
     """
 
     def __init__(self, config: AJISAIConfig, progress: Optional[Callable[[Dict[str, Any]], None]] = None,
@@ -3298,14 +3506,18 @@ class AJISAI:
         config : AJISAIConfig
             Run configuration recorded in ``justification.json``.
         progress : callable, optional
-            Receives one dictionary per progress event (see ``_progress``). Once the
-            work directory exists, the same events are appended to ``progress.jsonl``.
-            If the callback fails, AJISAI warns once and continues the run.
+            Receives one dictionary per progress event (``start``, ``noise``,
+            ``stage``, ``best``, ``final_image``, ``end``; each with ``time``,
+            ``elapsed_s`` and ``event``). Once the work directory exists, the same
+            events are appended to ``progress.jsonl``. If the callback fails,
+            AJISAI warns once and continues the run.
         halves : StageHalfReader, optional
-            Callable that takes the stage image path and a temporary directory.
-            It returns the two D−M residual planes and the PSF paths for the full
-            data set, half A and half B. A split failure is recorded in the
-            candidate's growth decision.
+            ``halves(image_path, tmpdir) -> (residual_a, residual_b, psf_paths)``:
+            a callable that takes the stage image path and a temporary directory
+            and returns the two D−M residual planes of the split data (on the
+            stage image's grid) and the PSF paths for the full data set, half A
+            and half B. Used by the split-data test of mask-growth candidates; a
+            split failure is recorded in the candidate's growth decision.
         """
         self.cfg: AJISAIConfig = config
         # ASEBI_API 2: progress events while the run goes on (see _progress); a callable, not a config
@@ -3374,16 +3586,38 @@ class AJISAI:
             stage's MS; stage MSs are kept). ``schedule.mode="data"``
             (default): phase stages decided from the data (stage 1 one
             solution per EB, then G1/G2 on candidate intervals, at most three
-            stages); ``mode="fixed"``: every step of ``schedule.steps``.
+            main stages, then, when eligible, a per-spw constants stage and
+            up to five re-solves); ``mode="fixed"``: every step of
+            ``schedule.steps``.
         11. Select the best stage: the last accepted one (``mode="data"``),
             or by ``quality_metric`` (``mode="fixed"``).
         12. Write the DATA-only ``final_selfcal.ms`` of that iteration and
             make the final (deep) image from it.
         13. ``schedule.amplitude="conditional"`` (mode "data"): the amplitude
-            stage on the final product, the final image remade from the
-            pre-stage final model and the checks after it
-            (``_amplitude_stage``).
+            stage on the final product (:func:`selfcal_amplitude`), the final
+            image remade from the pre-stage final model and the checks after
+            it.
         14. Write summary CSV, summary PNG, and justification JSON.
+
+        Returns
+        -------
+        AJISAI
+            This instance, with ``best_image``, ``final_ms``, ``final_image``,
+            ``stages``, ``metrics`` and ``justification`` filled in.
+
+        Raises
+        ------
+        FileNotFoundError
+            ``vis`` does not exist.
+        ValueError
+            An invalid configuration (checked before any file is written) or
+            a field selection that the MS does not contain.
+        RuntimeError
+            CASA is not available, or a step failed, e.g. a self-calibration
+            CLEAN stopped by the convergence watch.
+
+        Whatever the outcome, ``justification.json`` is written (with the
+        error) before an exception propagates.
         """
         self.justification["started_at"] = datetime.utcnow().isoformat() + "Z"
         self._t0 = time.time()
@@ -3525,8 +3759,20 @@ Infrastructure
         )
 
     def compute_image_stats(self, fitsfile: str, rms_method: Optional[str] = None) -> Dict[str, Any]:
-        """Compute peak/RMS/SNR/DR for an image. Override for custom metrics. ``rms_method`` overrides the
-        configured one (the signal-free noise image uses "mad": nothing to exclude)."""
+        """Compute peak, RMS, SNR and DR of an image with the configured RMS settings. Override for custom metrics.
+
+        Parameters
+        ----------
+        fitsfile : str
+            Path to a FITS image.
+        rms_method : str, optional
+            Overrides ``AJISAIConfig.rms_method`` (the signal-free noise image uses "mad": nothing to exclude).
+
+        Returns
+        -------
+        dict
+            The record of :func:`compute_image_stats` (with ``peak_tracking`` when the run tracks the peak).
+        """
         return compute_image_stats(
             fitsfile=fitsfile,
             rms_method=rms_method or self.cfg.rms_method,
@@ -3541,6 +3787,8 @@ Infrastructure
     def select_best_iteration(self) -> int:
         """Pick the best iteration index by DR (or SNR). Skipped iterations
         (no image produced) are excluded automatically since their metric is None.
+        Returns the index into :attr:`metrics`, or -1 when no iteration has a
+        finite value.
 
         Anomalous iterations (status='anomaly') are NOT filtered out — if they
         happen to have the highest DR, they are still selected. The user can
@@ -6470,11 +6718,19 @@ Infrastructure
               f"{sel.get('chosen')}: {sel.get('decision')} ({sel.get('reason')})")
 
     def selfcal_summary(self) -> Dict[str, Any]:
-        """Compact record of the self-calibration for a calling pipeline (e.g. ASEBI).
+        """Compact record of the self-calibration (for a calling pipeline, or after :meth:`run`).
 
-        Per stage: status, label, decision record (``selection``), gain table
-        and how it was applied (``solve``), stage MS, image and model; plus
-        the best stage, the final DATA-only MS and the image of the best stage.
+        Returns
+        -------
+        dict
+            ``mode`` (the schedule mode), ``best_stage`` (stage number of the
+            selected image, or None), ``best_image``, ``best_model`` (model
+            image of that stage), ``final_ms``, ``final_image``, ``selfcal``
+            (the ``mode="data"`` summary of ``justification.json``, or None)
+            and ``stages``: per stage ``stage``, ``label``, ``status``,
+            ``stage_ms``, ``image``, ``model_image``, ``solve`` (gain table and
+            how it was applied), ``selection`` (decision record), ``reason``
+            and, when present, ``peak_tracking``.
         """
         best = self.justification.get("best") or {}
         stages = []
@@ -8420,7 +8676,8 @@ def write_ml_caltable(table: str, state, sol: Dict[str, Any], mode, int_time: Di
 
 def model_column_problems(vis, field_id: Optional[int]) -> List[str]:
     """MODEL_DATA must be non-zero on every unflagged channel of the field ``field_id`` (None: every field); returns
-    the problems found (empty: the prediction is complete). The check of ``AJISAI._predict_model``."""
+    the problems found (empty: the prediction is complete). The pipeline runs this check after every model
+    prediction (:func:`predict_model_column`)."""
     fid = field_id
     tb = casatools.table()
     tb.open(str(vis) + "/DATA_DESCRIPTION")
@@ -8532,11 +8789,11 @@ def predict_model_column(vis, field_id: Optional[int], model_images: Sequence[st
                          workdir=None) -> Dict[str, Any]:
     """MODEL_DATA of an AJISAI-owned MS from Taylor model images, by the gridder of the product.
 
-    ``gridder == "standard"``: ``ft`` (``_ft_model``). Any other gridder (mosaic, awproject: ``ft`` applies no
+    ``gridder == "standard"``: CASA ``ft``. Any other gridder (mosaic, awproject: ``ft`` applies no
     primary beam): a fresh tclean with the model images as ``startmodel``, ``niter=0``, ``calcres=False`` (tclean then
     runs its predict step, ``imager.predictModel()``), ``calcpsf=True`` (the mosaic normalisation needs the weight
     image) and ``savemodel='modelcolumn'``, on the product's ``cell``, ``imsize`` and ``phasecenter``; each defaults
-    to the model image's own grid (``_model_image_grid``), which avoids regridding the model. The temporary image
+    to the model image's own grid, which avoids regridding the model. The temporary image
     products (``AMP_FILES["predict"]`` under ``workdir``, default the MS's directory) are removed. ``vis`` must be a
     copy the caller owns: the prediction writes into it. Returns the record of the prediction.
     """
@@ -8771,30 +9028,78 @@ def selfcal_amplitude(
     imsize: Optional[Sequence[int]] = None,
     phasecenter: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """The amplitude stage of the production self-cal: the engine's fifth entry point (ASEBI_API 5).
+    """Evaluate, and when it passes apply, one amplitude self-calibration stage on a copy of ``vis``.
 
-    ``vis`` (the final product, DATA only) is only read. Under ``results_dir``: a receiving copy (``AMP_FILES``)
-    gets the final model (:func:`predict_model_column`: ``ft`` of ``model_images`` with ``nterms`` and ``reffreq_hz``
-    for the standard ``gridder``, tclean with the product's ``gridder``, ``cell``, ``imsize`` and ``phasecenter`` for
-    any other, e.g. a mosaic; select every pointing with ``field=None``) and is reduced once
-    (``read_vis_summary``); sigma_a and snr_eb per EB from the even and odd integrations; precondition 2 (the peak SNR
-    ``peak_snr`` above the combined coherent limit with the weights ``eb_weights`` {observation: w_k}, else AJISAI's
-    own fractions, and an EB with sigma_a x snr_eb > 2); E1-E3 with ASEBI's E2 exclusions ``excluded`` {observation:
-    reason}; G2a over the candidates and the decision (``ampstage.evaluate_stage``); G3 with the model held fixed
-    (``ampstage.g3_stage``). When the stage is applied: a gaincal skeleton (calmode 'ap', gaintype 'T', solint 'inf',
-    the chosen candidate's combine, with 'field' when the data hold several fields, minsnr 0) on the receiving copy,
-    the normalised amplitudes written into it with phase 0 (:func:`write_amplitude_caltable`), applycal (calonly,
-    calwt False, 'linearperobs', the label spwmap) and split of CORRECTED into the stage MS (DATA only); the receiving
-    copy is removed. ``depth_rule_met`` and
-    ``mask_growth_stopped`` (precondition 1, the caller's) are recorded, and False stops the stage. ``mask`` is
-    recorded only (the remake of the final image is the caller's). ``acceptance="same_data_snr"``:
-    the chosen candidate is applied when it has a solution even if the held-out test says reject, and the caller
-    accepts it by the image S/N of the remade final image; the held-out decision is recorded.
+    The amplitude stage of ``SelfcalSchedule(amplitude="conditional")``, exposed for a calling pipeline that
+    makes its own final image. ``vis`` (the final product, DATA only) is only read. Under ``results_dir``
+    (file names in :data:`AMP_FILES`): a receiving copy gets the final model (:func:`predict_model_column`) and
+    is reduced once; sigma_a and snr_eb per EB are measured from the even and odd integrations; precondition 2
+    (the peak SNR above the combined coherent limit, and an EB with sigma_a x snr_eb > 2), the closure tests
+    E1-E3, the held-out test G2a over the candidates (:func:`ajisai.ampstage.evaluate_stage`) and the
+    short-baseline flux test G3 with the model held fixed (:func:`ajisai.ampstage.g3_stage`) decide the stage.
+    When the stage is applied: a gaincal skeleton (calmode 'ap', gaintype 'T', solint 'inf', the chosen
+    candidate's combine, with 'field' when the data hold several fields, minsnr 0) on the receiving copy, the
+    normalised amplitudes written into it with phase 0 (:func:`write_amplitude_caltable`), applycal (calonly,
+    calwt False, 'linearperobs', the label spwmap) and split of CORRECTED into the stage MS (DATA only); the
+    receiving copy is removed either way. Remaking the final image and the checks after it
+    (:func:`amplitude_closure_after`) are the caller's.
 
-    Returns ``record`` (``selfcal.amplitude_stage`` with the keys of ASEBI's schema, ``ampstage.stage_record``;
-    ``decision`` "apply" means the stage MS is ready for the caller's checks after the remake), ``stage_ms`` and
-    ``table`` (paths or None), ``applycal`` (the arguments the table was applied with, for the lines), ``engine``
-    (sigma_a records, precondition 2, the full stage record, the write check, acceptance) and ``files``.
+    Parameters
+    ----------
+    vis : str
+        The self-calibrated product (DATA only; only read).
+    model_images : list or tuple
+        The final model, one image path (str) per Taylor term.
+    results_dir : str
+        Directory of the stage's files (created if needed).
+    nterms : int, optional
+        Number of Taylor terms of ``model_images`` (default 1).
+    reffreq_hz : float, optional
+        Taylor reference frequency of the model in Hz.
+    field : str, optional
+        Field ID or name; None selects every field (e.g. every pointing of a mosaic).
+    refant, refant_id : str or int, optional
+        Reference antenna of the amplitude solve, by name (or row) and by ANTENNA row; when both are given
+        they must name the same antenna. Neither: CASA's default.
+    peak_snr : float, optional
+        Peak SNR of the final image, compared with the combined coherent limit (precondition 2).
+    eb_weights : dict, optional
+        ``{observation_id: w_k}`` weights of the combined limit; default: AJISAI's own weight fractions.
+    excluded : dict, optional
+        ``{observation_id: reason}`` execution blocks the caller excludes from the E2 test.
+    eb_names : dict, optional
+        ``{observation_id: name}`` labels of the per-EB records (default: the observation ID as a string).
+    depth_rule_met, mask_growth_stopped : bool, optional
+        Precondition 1, the caller's: recorded, and False stops the stage (``"not_attempted"``).
+    mask : str, optional
+        Recorded only.
+    acceptance : str, optional
+        ``"heldout"`` (default) or ``"same_data_snr"`` (evaluation only: the chosen candidate is applied when
+        it has a solution even if the held-out test says reject, and the caller accepts it by the image S/N
+        of the remade final image; the held-out decision is recorded).
+    gaincal : GainCalConfig, optional
+        Only ``minblperant`` is used (default ``GainCalConfig()``).
+    verbose : bool, optional
+        Print the decision.
+    gridder, cell, imsize, phasecenter : optional
+        Model prediction: ``ft`` for the standard ``gridder``; tclean with this gridder and image geometry
+        for any other (e.g. a mosaic).
+
+    Returns
+    -------
+    dict
+        ``record`` (the stage record, as stored at ``selfcal.amplitude_stage`` of a full run;
+        ``record["decision"] == "apply"`` means the stage MS is ready for the caller's checks after the
+        remake), ``stage_ms`` and ``table`` (paths or None), ``applycal`` (the arguments the table was applied
+        with, or None), ``engine`` (sigma_a records, precondition 2, the full stage record, the write check,
+        the acceptance mode) and ``files`` (the paths of :data:`AMP_FILES`).
+
+    Raises
+    ------
+    ValueError
+        An unknown ``acceptance``, an unknown reference antenna, or ``refant`` and ``refant_id`` that differ.
+    RuntimeError
+        CASA is not available, or the predicted model column fails its check.
     """
     _require_casa()
     if acceptance not in _solint.ACCEPTANCE_MODES:
@@ -8927,15 +9232,44 @@ def amplitude_closure_after(vis_after: str, *, results_dir: str, field: Optional
                             reffreq_hz: Optional[float] = None, gridder: str = "standard", cell=None,
                             imsize: Optional[Sequence[int]] = None,
                             phasecenter: Optional[str] = None) -> Dict[str, Any]:
-    """The closure check after the stage: E_cl with the remade model against E_cl before.
+    """The closure check after the amplitude stage: E_cl with the remade model against E_cl before.
 
-    ``vis_after``: the stage's data. Without ``model_images`` it must hold the remade final model in MODEL_DATA (the
-    caller predicted it). With ``model_images`` (the remade model's Taylor terms, ``nterms``, ``reffreq_hz``) a copy of
-    ``vis_after`` under ``results_dir`` gets that model by :func:`predict_model_column` (``ft``, or tclean with the
-    product's ``gridder``, ``cell``, ``imsize`` and ``phasecenter``) and is removed after the read; ``vis_after`` is
-    only read either way. The summary before the stage is the one :func:`selfcal_amplitude` saved in
-    ``results_dir``. ``ampstage.closure_change`` per EB (paired antenna jackknife; a rise beyond 3 sigma fails).
-    Returns ``per_eb``, ``pass`` (every EB), the rule and ``model`` (the prediction record, or None).
+    ``vis_after`` is only read. Without ``model_images`` it must hold the remade final model in MODEL_DATA (the
+    caller predicted it). With ``model_images`` a copy of ``vis_after`` under ``results_dir`` gets that model by
+    :func:`predict_model_column` and is removed after the read. The summary before the stage is the one
+    :func:`selfcal_amplitude` saved in ``results_dir``. The change is measured per EB by
+    :func:`ajisai.ampstage.closure_change` (paired antenna jackknife; a rise beyond 3 sigma fails).
+
+    Parameters
+    ----------
+    vis_after : str
+        The stage's data (``stage_ms`` of :func:`selfcal_amplitude`).
+    results_dir : str
+        The ``results_dir`` of the :func:`selfcal_amplitude` call.
+    field : str, optional
+        Field ID or name; None selects every field.
+    eb_names : dict, optional
+        ``{observation_id: name}`` keys of ``per_eb`` (default: the observation ID as a string).
+    model_images : list or tuple, optional
+        The remade model's Taylor terms (image paths); None: use the MODEL_DATA of ``vis_after``.
+    nterms : int, optional
+        Number of Taylor terms of ``model_images`` (default 1).
+    reffreq_hz : float, optional
+        Taylor reference frequency of the model in Hz.
+    gridder, cell, imsize, phasecenter : optional
+        Model prediction: ``ft`` for the standard ``gridder``; tclean with this gridder and image geometry
+        for any other.
+
+    Returns
+    -------
+    dict
+        ``per_eb`` (the closure change per EB, with ``observation_id``), ``pass`` (True when every EB
+        passes), ``rule`` and ``model`` (the prediction record, or None).
+
+    Raises
+    ------
+    RuntimeError
+        CASA is not available, or the predicted model column fails its check.
     """
     _require_casa()
     before, s_map = _load_summary(str(Path(results_dir) / AMP_FILES["before"]))
@@ -8988,7 +9322,7 @@ def amplitude_resolve(vis: str, *, engine_table: str, candidate: str, model_imag
     are matched to them (:func:`ajisai.mlphase.match_rows`) and give the solutions to apply
     (:func:`ajisai.ampstage.engine_gate_mask`); :func:`ajisai.ampstage.resolve_amplitudes` solves and normalises; a gaincal skeleton
     of the same solint and combine (with 'field' when the data hold several fields; minsnr 0) on the receiving copy
-    gets the values (:func:`write_amplitude_caltable`) and its label spwmap (``_amplitude_spwmap``). Nothing is
+    gets the values (:func:`write_amplitude_caltable`) and its label spwmap. Nothing is
     applied: the caller applies the table (calonly, calwt False, ``AMP_APPLYCAL_INTERP``). The receiving copy is
     removed.
 
@@ -9249,9 +9583,9 @@ def phase_resolve(vis: str, *, stage: int, solve: Dict[str, Any], selection: Dic
     recorded ones (``solve["field"]``, ``solve["refant"]``, ``solve["refant_id"]``). When the decision is "apply" and
     ``write_table``, gaincal solves the stage again on the receiving copy against the final model with the stage's
     own parameters (``solve``: solint, combine, gaintype, minsnr, minblperant, refant) and the engine's gate flags are
-    copied (``_copy_gate_flags``; a table that does not correspond one to one with the engine's is not returned).
-    A stage that one gaincal call cannot write again (``_stage_resolve_unsupported``) is compared and recorded,
-    and gets no table. Nothing is applied: the caller applies the table with the stage's ``solve["applycal"]`` in
+    copied (a table that does not correspond one to one with the engine's is not returned). A stage that one
+    gaincal call cannot write again (ML, per-antenna, combined-spw, common-first or not phase-only stages) is
+    compared and recorded, and gets no table. Nothing is applied: the caller applies the table with the stage's ``solve["applycal"]`` in
     place of the engine's table. The receiving copy is removed.
 
     Returns ``table`` (None: keep the engine's table), ``applycal``, ``record`` (the comparison, the decision and its
@@ -9392,25 +9726,58 @@ def selfcal_measurement(
     halves: Optional[StageHalfReader] = None,
     **options: Any,
 ) -> "AJISAI":
-    """Phase self-calibration of one execution block with the data-driven rules.
+    """Phase self-calibration of a measurement set (one or several execution blocks) with the data-driven rules.
 
-    ASEBI uses the same self-calibration rules for measurement and production.
-    For measurement, run
-    ``schedule.mode="data"`` with no amplitude stage, run on ``vis`` (only
-    read) under ``results_dir``. Defaults that suit a calling
-    pipeline: ``caller="asebi"`` (viewer-free), ``relabel_j2000_to_icrs=False``
-    (the products stay in the input frame), no banner, and
-    ``ImagingConfig(final_depth=())`` when ``imaging`` is not given (the image
-    of the last accepted stage, CLEANed to the loop threshold, is the result;
-    pass an ``ImagingConfig`` with the caller's cell, imsize, nterms, reffreq
-    and CRTF mask). ``refant`` selects an ANTENNA row by number or name;
-    ``halves`` supplies the stage-growth residuals and PSFs as in :class:`AJISAI`.
-    ``options`` are further ``AJISAIConfig`` fields.
+    The entry point for a calling pipeline that uses the same self-calibration
+    rules for its measurements as for its products: ``schedule.mode="data"``
+    with no amplitude stage, run on ``vis`` (only read) under ``results_dir``.
+    Defaults that suit a calling pipeline: ``caller="asebi"`` (viewer-free),
+    ``relabel_j2000_to_icrs=False`` (the products stay in the input frame), no
+    banner, and ``ImagingConfig(final_depth=())`` when ``imaging`` is not given
+    (the image of the last accepted stage, CLEANed to the loop threshold, is
+    the result; pass an ``ImagingConfig`` with the caller's cell, imsize,
+    nterms, reffreq and CRTF mask).
 
-    Returns the finished :class:`AJISAI`; :meth:`AJISAI.selfcal_summary` gives
-    the per-stage decisions, gain tables (with their applycal arguments),
-    stage MSs, the best stage's image and model and the DATA-only
-    ``final_selfcal.ms``.
+    Parameters
+    ----------
+    vis : str
+        Measurement set (only read).
+    results_dir : str
+        Output directory of the run (``AJISAIConfig.results_dir``).
+    field : str, optional
+        Field ID or name (``AJISAIConfig.field``).
+    imaging : ImagingConfig, optional
+        Default ``ImagingConfig(final_depth=())``.
+    gaincal : GainCalConfig, optional
+        Default ``GainCalConfig()``.
+    refant : str or int, optional
+        ANTENNA row or name (``refant_strategy="manual"``); None or ``""``
+        selects automatically.
+    projname : str, optional
+        ``AJISAIConfig.projname``.
+    verbose : bool, optional
+        Print progress (default False).
+    halves : StageHalfReader, optional
+        Split-data residuals and PSFs for the stage-growth tests, as in
+        :class:`AJISAI`.
+    **options
+        Further :class:`AJISAIConfig` fields; they override the defaults above
+        (e.g. ``schedule=SelfcalSchedule(mode="data", amplitude="conditional")``).
+
+    Returns
+    -------
+    AJISAI
+        The finished run; :meth:`AJISAI.selfcal_summary` gives the per-stage
+        decisions, gain tables (with their applycal arguments), stage MSs, the
+        best stage's image and model and the DATA-only ``final_selfcal.ms``.
+
+    Raises
+    ------
+    ValueError
+        ``options`` give a schedule whose mode is not ``"data"``, or the
+        configuration is invalid (as in :meth:`AJISAI.run`).
+    TypeError
+        ``options`` name a field that :class:`AJISAIConfig` does not have.
     """
     kw: Dict[str, Any] = dict(
         vis=vis,
@@ -9632,9 +9999,29 @@ def _models_covering_data(models: List[str], vis) -> Tuple[List[str], Optional[D
 
 
 def models_covering_data(models: List[str], vis) -> Tuple[List[str], Optional[Dict[str, Any]]]:
-    """Public form of ``_models_covering_data`` for callers that run ``ft`` themselves (ASEBI).
+    """Model images for ``ft`` whose spectral range covers every channel of ``vis``, for callers that run ``ft``.
 
-    The caller removes the returned paths that are not among ``models`` after ``ft``.
+    When the model's spectral range does not cover the data (see
+    :func:`spectral_cover_increment`), temporary copies (``<model>.ft_cover``)
+    with only the spectral increment widened are returned; the originals are
+    never changed. Requires CASA.
+
+    Parameters
+    ----------
+    models : list
+        Model image paths (str), one per Taylor term (the first one's spectral axis is
+        checked).
+    vis : str
+        Measurement set whose channel range the models must cover.
+
+    Returns
+    -------
+    tuple
+        ``(paths, record)``: the images to pass to ``ft`` (``models`` itself
+        when they already cover the data) and a record of the check (image
+        reference and increment, data edges, the widened increment or None).
+        The caller removes the returned paths that are not among ``models``
+        after ``ft``.
     """
     return _models_covering_data(list(models), vis)
 

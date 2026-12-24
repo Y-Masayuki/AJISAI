@@ -904,18 +904,23 @@ cfg = AJISAIConfig(vis="...", schedule=custom_schedule)
 
 ### Measurement self-calibration for a calling pipeline
 
-`ajisai.selfcal_measurement(vis, results_dir=..., imaging=..., gaincal=..., refant=None, **options)`
+`ajisai.selfcal_measurement(vis, *, results_dir, field=None, imaging=None, gaincal=None, refant=None, projname=None, verbose=False, halves=None, **options)`
 returns the finished `AJISAI` instance. It requires data mode and accepts
-data-mode overrides. It defaults to amplitude disabled, `caller="asebi"`,
-no frame relabelling and no banner. Without an imaging configuration it
-uses `ImagingConfig(final_depth=())`. There is no single-EB restriction.
+data-mode overrides (`options` are further `AJISAIConfig` fields). It
+defaults to amplitude disabled, `caller="asebi"`, no frame relabelling and
+no banner. Without an imaging configuration it uses
+`ImagingConfig(final_depth=())`. There is no single-EB restriction.
 Use `AJISAI.selfcal_summary()` for decisions and product paths.
 
-With `ASEBI_API = 17`, `ajisai.selfcal_amplitude` reads the supplied MS
-and returns the stage decision in `result["record"]`. For an applied
-stage the result also contains `stage_ms`, `table` and `applycal`.
-Use `ajisai.amplitude_closure_after` after remaking the final image.
-A full pipeline run stores its amplitude record at `selfcal.amplitude_stage`.
+`ajisai.selfcal_amplitude` reads the supplied MS and returns the stage
+decision in `result["record"]`. For an applied stage the result also
+contains `stage_ms`, `table` and `applycal`. Use
+`ajisai.amplitude_closure_after` after remaking the final image. A full
+pipeline run stores its amplitude record at `selfcal.amplitude_stage`.
+These entry points belong to the interface numbered by `ajisai.ASEBI_API`
+(17 in this version; see [Versioning](versioning.md)). The
+[API reference](api/ajisai.rst) lists their arguments, return values and
+exceptions.
 
 ## `PlotConfig`
 

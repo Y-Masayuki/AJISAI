@@ -2,7 +2,9 @@ API reference
 =============
 
 The reference combines public signatures, descriptions and generated
-entries from the ``ajisai`` package. See :doc:`../configuration` for
+entries from the ``ajisai`` package. Start with :doc:`ajisai` for the
+entry points (the names in ``ajisai.__all__``), the configuration classes
+and the attributes of a finished run. See :doc:`../configuration` for
 settings and :doc:`../outputs` for the run records.
 
 .. toctree::

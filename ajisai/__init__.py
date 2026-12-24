@@ -34,13 +34,16 @@ Run from within CASA (or a Python environment with modular CASA installed)::
 
 Multi-field workflow
 --------------------
-For measurement sets containing multiple target fields::
+For measurement sets containing multiple target fields (field names can
+repeat, so the field ID is part of each project name and every run gets
+its own work directory)::
 
     from ajisai import AJISAI, AJISAIConfig, list_target_fields
 
     vis = "/path/to/multi_field.ms"
     for f in list_target_fields(vis):
-        cfg = AJISAIConfig(vis=vis, field=f["id"], projname=f["name"])
+        cfg = AJISAIConfig(vis=vis, field=f["id"],
+                           projname=f"run_{f['id']}_{f['name']}")
         AJISAI(cfg).run()
 
 License: MIT
@@ -109,8 +112,10 @@ from .ms_utils import (
     icrs_to_j2000,
 )
 
+#: The AJISAI version string.
 __version__ = "0.3.4"
-from .core import ASEBI_API  # noqa: E402 - the interface number ASEBI checks (see core.py)
+# ASEBI_API: the compatibility number of the interface an external calling pipeline (ASEBI) checks (see core.py).
+from .core import ASEBI_API  # noqa: E402
 
 __all__ = [
     "AJISAI",

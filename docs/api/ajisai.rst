@@ -3,7 +3,7 @@
 
 .. py:module:: ajisai
 
-AJISAI 0.3.4 records the run configuration, measurements and reasons
+AJISAI records the run configuration, measurements and reasons
 for principal decisions. Reproducing automated decisions requires the
 same data, configuration, software and masks. The input measurement
 set (MS) stays unchanged. Accepted stages keep their MSs. Rejected
@@ -22,6 +22,31 @@ the ID in each project name because names can repeat.
                           projname=f"run_{f['id']}_{f['name']}")
        AJISAI(cfg).run()
 
+The names listed in ``ajisai.__all__`` are the usual entry points. The
+other public functions of :mod:`ajisai.core` (documented below as
+``ajisai.core.<name>``) expose the individual calculations and checks of a
+run for advanced use; names that start with an underscore are internal.
+Until version 1.0 the interface may change between minor versions (see
+:doc:`../versioning`).
+
+.. py:data:: __version__
+   :type: str
+
+   The AJISAI version string (e.g. ``"0.3.4"``).
+
+.. py:data:: ASEBI_API
+   :type: int
+
+   Compatibility number of the interface used by an external calling
+   pipeline (ASEBI): its entry points (:func:`~ajisai.core.selfcal_measurement`,
+   :func:`~ajisai.core.selfcal_amplitude`,
+   :func:`~ajisai.core.amplitude_closure_after` and
+   ``AJISAI(cfg).run()`` with ``SelfcalSchedule(mode="data")``), the
+   configuration fields it sets and the records it reads. A pipeline built
+   against this interface requires this exact number and a minimum
+   :data:`__version__`; the number is raised whenever the interface changes
+   incompatibly. Standalone use does not need it. See :doc:`../versioning`.
+
 .. py:module:: ajisai.core
 
 Main class and configuration
@@ -29,9 +54,13 @@ Main class and configuration
 
 .. py:class:: AJISAI(config, progress=None, halves=None)
 
-   Prepare a run with an :class:`AJISAIConfig`. An optional ``progress``
-   callback receives a dictionary for each event. The ``halves`` callback
-   supplies split residuals and PSFs for candidate validation.
+   Prepare a run with an :class:`AJISAIConfig`; no data are read or files
+   written until :meth:`run`. An optional ``progress`` callback receives a
+   dictionary for each event (``start``, ``noise``, ``stage``, ``best``,
+   ``final_image``, ``end``); the same events are appended to
+   ``progress.jsonl`` in the work directory. The ``halves`` callback (a
+   :data:`StageHalfReader`) supplies split residuals and PSFs for candidate
+   validation.
 
    .. py:method:: run()
 
@@ -41,6 +70,13 @@ Main class and configuration
       Data mode allows three main attempts, one eligible constants stage
       and up to five re-solves. Conditional amplitude calibration can
       replace the delivered image and add a separate final MS.
+
+      Raises ``FileNotFoundError`` when ``vis`` does not exist,
+      ``ValueError`` for an invalid configuration (checked before any file
+      is written) and ``RuntimeError`` when a step fails, e.g. a
+      self-calibration CLEAN stopped by the convergence watch. Whatever the
+      outcome, ``justification.json`` is written before the exception
+      propagates.
 
    .. py:method:: select_refant()
 
@@ -53,23 +89,90 @@ Main class and configuration
 
    .. py:method:: select_best_iteration()
 
-      Return the index with the largest finite configured metric.
+      Return the index (into :attr:`metrics`) with the largest finite
+      configured metric, or -1 when no iteration has a finite value.
       Fixed mode uses this method. Data mode selects the last accepted
       stage or the initial CLEAN.
 
    .. py:method:: selfcal_summary()
 
-      Return available stage decisions, solves, models and product paths.
+      Return a dictionary with ``mode``, ``best_stage``, ``best_image``,
+      ``best_model``, ``final_ms``, ``final_image``, ``selfcal`` (the data
+      mode summary) and ``stages`` (per stage: ``stage``, ``label``,
+      ``status``, ``stage_ms``, ``image``, ``model_image``, ``solve``,
+      ``selection``, ``reason`` and, when present, ``peak_tracking``).
+
+   The results of a run are available as attributes once :meth:`run` has
+   returned:
+
+   .. py:attribute:: cfg
+
+      The :class:`AJISAIConfig` of the run.
+
+   .. py:attribute:: workdir
+
+      Output directory (``pathlib.Path``), set by :meth:`run`.
+
+   .. py:attribute:: best_image
+
+      CLEAN image of the selected stage (``.image.tt0`` for several Taylor
+      terms).
+
+   .. py:attribute:: best_fits
+
+      FITS export of :attr:`best_image`.
+
+   .. py:attribute:: best_metric_value
+
+      Value of the configured metric of that image (dynamic range by
+      default).
+
+   .. py:attribute:: metrics
+
+      One dictionary per image (the rows of ``metrics.csv``).
+
+   .. py:attribute:: stages
+
+      Per-stage records (stage 0 = no self-calibration), each with the
+      stage MS, image and model and, from stage 1, the solve record
+      (:data:`SOLVE_INFO_KEYS`). See :doc:`../outputs`.
+
+   .. py:attribute:: final_ms
+
+      The delivered DATA-only measurement set (``final_selfcal.ms``, or
+      ``final_selfcal_amplitude.ms`` after an applied amplitude stage).
+
+   .. py:attribute:: final_image
+
+      The delivered image, or None.
+
+   .. py:attribute:: final_fits
+
+      FITS export of :attr:`final_image`.
+
+   .. py:attribute:: justification
+
+      The record written to ``justification.json``.
+
+.. py:data:: StageHalfReader
+
+   Type of the ``halves`` argument of :class:`AJISAI` and
+   :func:`selfcal_measurement`: a callable
+   ``halves(image_path, tmpdir) -> (residual_a, residual_b, psf_paths)``.
+   It takes the path of a stage image and a temporary directory and returns
+   the two D−M residual planes of the split data (``numpy`` arrays on the
+   stage image's grid and beam area) and the three PSF paths in full-data,
+   half A, half B order. AJISAI calls it for the split-data test of
+   mask-growth candidates; a failure is recorded in the candidate's growth
+   decision. Standalone runs leave it None and split the data themselves.
 
 .. autoclass:: ajisai.core.AJISAIConfig
    :members:
    :exclude-members: __init__
 
-.. py:class:: ImagingConfig(robust=0.5, weighting="briggs", niter=50000, gain=0.1, cyclefactor=1.5, deconvolver="multiscale", gridder="standard", pbcor=False, parallel=False, uvtaper=(), nterms=1, cell=None, imsize=None, phasecenter=None, cell_rule="umax", cellpix=10, reffreq=None, scales=None, threshold_mode="pure_noise", threshold_nsigma=3.0, threshold_factor=1.0, noise_leakage="subtract_i", final_depth=(3.0, 2.0, 1.0, 0.5), final_aperture_arcsec=None, stall_check=True, stall_chunk_niter=1500, stall_window=6, startmodel=(), stall_false_rate=0.01, mask_mode="auto-multithresh", user_mask=None, mask_growth="off", mask_growth_candidates=None, mask_growth_search=(), mask_growth_search_detached_at_level=False, sidelobethreshold=2.0, noisethreshold=4.25, lownoisethreshold=1.5, minbeamfrac=0.3, growiterations=75)
-
-   Science CLEANs share the configured geometry. Dirty images use one
-   term. A restart can reuse an existing mask. See :doc:`../configuration`
-   for masking, convergence and final imaging.
+.. autoclass:: ajisai.core.ImagingConfig
+   :members:
+   :exclude-members: __init__
 
 .. autoclass:: ajisai.core.GainCalConfig
    :members:
@@ -79,42 +182,27 @@ Main class and configuration
    :members:
    :exclude-members: __init__
 
-.. py:class:: SelfcalSchedule(steps=FIXED_SCHEDULE_STEPS, mode="data", amplitude="never")
+.. autoclass:: ajisai.core.SelfcalSchedule
+   :members:
+   :exclude-members: __init__
 
-   Data mode starts with one solution per execution block (EB).
-   Candidates include scan divisors, extra intervals to fill gaps over
-   a factor of two, the scan and the EB. A stage-1 skip can continue.
-   A stop ends the main loop of up to three attempts. With automatic
-   grouping, multiple windows and an accepted short stage, AJISAI tries
-   per-window constants. Acceptance allows up to five more re-solves.
+   See :doc:`../design` for acceptance and :doc:`ampstage` for the optional
+   amplitude stage.
 
-   Fixed mode attempts the supplied steps and maximises the configured
-   quality metric. See :doc:`../design` for acceptance and :doc:`ampstage`
-   for the optional amplitude stage.
+.. autoclass:: ajisai.core.PlotConfig
+   :members:
+   :exclude-members: __init__
 
-.. py:class:: PlotConfig(images_cmap="inferno", images_gamma=1.0, images_gamma2=0.3, images_fov_beam_factor=10.0, images_fov_radius_arcsec=None, images_center="phase")
-
-   Control the field of view, centring, colour map and stretches of the
-   image gallery. Missing images have status panels.
+   Missing images have status panels in the gallery.
 
 .. autodata:: ajisai.core.FIXED_SCHEDULE_STEPS
 
 Calling the pipeline
 --------------------
 
-.. py:function:: selfcal_measurement(vis, *, results_dir, field=None, imaging=None, gaincal=None, refant=None, projname=None, verbose=False, halves=None, **options)
+.. autofunction:: ajisai.core.selfcal_measurement
 
-   Run measurement self-calibration and return the completed :class:`AJISAI`.
-   Data mode is required. Amplitude calibration defaults to off. The default
-   imaging configuration disables the final CLEAN. Pass a schedule or an
-   imaging configuration to override those defaults.
-
-.. py:function:: selfcal_amplitude(vis, *, model_images, results_dir, nterms=1, reffreq_hz=None, field=None, refant=None, refant_id=None, peak_snr=None, eb_weights=None, excluded=None, eb_names=None, depth_rule_met=None, mask_growth_stopped=None, mask=None, acceptance="heldout", gaincal=None, verbose=False, gridder="standard", cell=None, imsize=None, phasecenter=None)
-
-   Evaluate an amplitude stage on a copy using the supplied model images.
-   Read ``result["record"]`` for its decision. If applied, ``stage_ms``,
-   ``table`` and ``applycal`` describe the correction. The caller remakes the
-   image and checks closure with the new model.
+.. autofunction:: ajisai.core.selfcal_amplitude
 
 .. autofunction:: ajisai.core.amplitude_closure_after
 
@@ -141,14 +229,9 @@ Images and reference antennas
 
 .. autofunction:: ajisai.core.load_fits_image
 
-.. py:function:: compute_rms(fitsfile, method="sigma_clip_excl", exclude_factor=5.0, sigma=3.0, maxiters=5, target_radius_arcsec=None, min_beams=None)
+.. autofunction:: ajisai.core.compute_rms
 
-   Return the off-source RMS and estimator details. The default excludes
-   a central circle before clipping. Clipping bias is corrected for
-   ``sigma > sqrt(3)``. The annulus method requires a positive radius and
-   uses the MAD fallback below 100 finite pixels.
-
-.. autofunction:: ajisai.core.compute_image_stats
+.. autofunction:: ajisai.core.compute_image_stats(fitsfile, rms_method="sigma_clip_excl", **rms_kwargs)
 
 .. autofunction:: ajisai.core.select_refant
 
@@ -173,8 +256,10 @@ Solve records and gain tables
 
 .. py:data:: SOLVE_INFO_KEYS
 
-   Common fields of a stage solve. Additional fields depend on the
-   solver and application mode. See :doc:`../outputs` for ``solve.tables``.
+   Common fields of a stage solve (``AJISAI.stages[i]["solve"]``), a stable
+   interface for callers that re-use the solutions. Additional fields depend
+   on the solver and application mode. See :doc:`../outputs` for
+   ``solve.tables``.
 
 .. py:function:: build_solve_info(*, table, solint, solint_s, combine, refant, calmode, gaintype, minsnr, minblperant, solnorm, interp, applymode, calwt, spwmap, model_image, model_nterms, model_reffreq_hz, solved_on, stage_ms, n_solutions, flagged_solution_fraction, field="", spwmap_per_observation=None, refant_id=None, antenna_names=())
 
@@ -317,17 +402,9 @@ Final image and noise
    the aperture expanded by three beam FWHMs. Report failure when there
    is insufficient noise area or the variance is nonpositive.
 
-.. py:function:: aperture_flux_terms(model, residual, psf, aperture, cell_arcsec, bmaj_arcsec, bmin_arcsec, sigma_jy=None, centre=None)
+.. autofunction:: ajisai.core.aperture_flux_terms
 
-   Measure the model and residual contributions in connected aperture
-   parts. Prefer the residual autocorrelation estimate of uncertainty.
-   Use the one-beam estimate with a warning if necessary.
-
-.. py:function:: final_depth_decision(f_model_jy, f_unc_jy, sigma_f_jy, prev_f_corr_jy=None, f_max_jy=None)
-
-   Stop when the residual correction or change in corrected flux is
-   within ``max(3 sigma_F, 0.01 × abs(F_corr))``. Nonfinite fluxes and
-   excessive absolute model or corrected flux override convergence.
+.. autofunction:: ajisai.core.final_depth_decision
 
 File handling and constants
 ---------------------------
