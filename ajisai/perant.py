@@ -71,8 +71,8 @@ def information_matrices(vs: "_so.VisSummary", units: "_so.Units", s_rows: np.nd
         s_rows: per-row noise variance factor (a row's information is ``P / s``).
 
     Returns:
-        (``I_ab = sum P/s`` per (unit, a, b), symmetric, shape (n_units, n_ant, n_ant); its row sums,
-        shape (n_units, n_ant)).
+        tuple of numpy.ndarray: ``(I_ab, rowsum)``, with ``I_ab = sum P/s`` per (unit, a, b), symmetric, shape
+        (n_units, n_ant, n_ant), and its row sums, shape (n_units, n_ant).
     """
     n_ant = vs.n_ant
     ur = units.of_row
@@ -100,9 +100,11 @@ def fisher_snr(Iab: np.ndarray, rowsum: np.ndarray, present: np.ndarray, refant:
         Iab, rowsum: from ``information_matrices``.
         present: bool (n_units, n_ant), the antennas with information in each unit.
         refant: reference antenna index (None: ground every unit on its best-connected antenna).
+        units: the solution units of ``Iab`` (optional). Used only to log which antenna each unit was grounded on
+            when ``refant`` is given; the result does not depend on it.
 
     Returns:
-        (fisher_ref, fisher_w), each of shape (n_units, n_ant).
+        tuple of numpy.ndarray: ``(fisher_ref, fisher_w)``, each of shape (n_units, n_ant).
     """
     nu, n = Iab.shape[0], Iab.shape[1]
     fref = np.full((nu, n), np.nan)
@@ -238,12 +240,17 @@ class G2Pair:
     Args:
         vs, geom: the visibility summary and the time geometry.
         splits, bases: G2's time splits and the reference-state phases re-solved on each split's training rows
-        (``solint.make_splits``, ``solint.reference_bases``).
+            (:func:`ajisai.solint.make_splits`, ``ajisai.solint.reference_bases``).
         s_rows: per-row noise variance factor.
         cands: the candidate intervals.
         refant, minblperant: as for the solver.
         loss: the loss table (default :func:`ajisai.mlphase.ml_loss`).
         zstar: the training-side z_cv floor.
+        full_gate: the mask of the full-data loss term, one of :data:`LOSS_MASKS`: "g1" (G1 only, the default and
+            the rule) or "applied" (the gate of the applied ML table; for measurement, see :meth:`loss`).
+
+    Raises:
+        ValueError: if ``full_gate`` is not in :data:`LOSS_MASKS`.
 
     Solutions are cached per (candidate, split).
 
@@ -417,8 +424,8 @@ class G2Pair:
         candidate, as ``solint.loss_correction``). Returns ``thermal_full``, ``thermal_held`` and ``corr``.
         ``mask`` (``LOSS_MASKS``): "g1" (the rule: the loss terms are gated by G1 alone), or "applied" (the
         terms only where the phases are applied: valid, G1 and the training z_cv on the held side; on the full side
-        the ML table's gate when the pair was made with ``full_gate="applied"``, else G1). For the measurement of
-        The decision uses "g1".
+        the ML table's gate when the pair was made with ``full_gate="applied"``, else G1). The decision uses
+        "g1"; "applied" serves only to measure the effect of the convention.
         """
         if mask not in LOSS_MASKS:
             raise ValueError(f"mask must be one of {LOSS_MASKS}; got {mask!r}")
@@ -468,11 +475,11 @@ class G2Pair:
         Args:
             assign_pa: candidate index per antenna (-1: previous stage).
             assign_u: the uniform assignment (every antenna on T_u).
-            rule, variant: as in :meth:`row_phase` and ``_train``.
+            rule, variant: as in :meth:`row_phase`.
 
         Returns:
-            The loss-corrected held-out coherence difference per-antenna minus uniform (``dC_corr``), its paired
-            antenna delete-one jackknife sigma, and the parts.
+            dict: the loss-corrected held-out coherence difference per-antenna minus uniform (``dC_corr``), its
+            paired antenna delete-one jackknife sigma, and the parts.
 
         The sigma is the jackknife of the raw difference ``C_pa - C_u``, while the delta is the corrected one; the
         scale mismatch is of order ``e^corr - 1`` (1-3 %), negligible next to the 1 sigma rule, and it is the
@@ -634,27 +641,27 @@ def global_delta(banks: List[Dict[str, np.ndarray]], corr: List[np.ndarray], s_n
 
     Args:
         banks: per split the held rows' data, weights and phase terms per state (:func:`spw_heldout`), with the
-        flags ``ok1``/``ok2`` of each state's solution at the two ends of every held row when available.
-        corr: per split the correction factors (n_ant, n_states) (``_correction_factors``).
+            flags ``ok1``/``ok2`` of each state's solution at the two ends of every held row when available.
+        corr: per split the correction factors (n_ant, n_states), as :func:`spw_heldout` returns them.
         s_new, s_base: state per antenna (0: no correction, t: candidate t - 1).
         nant: number of antennas.
         use_corr: apply the correction factors.
-        correction: ``"one_sided"`` (default): each row's new term takes the
-        factors of its changed ends, on every held row, and the base term none. This form is exact only for
-        ``s_base = 0`` (factor 1): with the uniform table as the base (``evaluate``) the base's training-side
-        loss is not corrected, which biases the difference towards the new table by about
-        ``0.5 [L(SNR / sqrt 2) - L(SNR)]`` per changed end (2.8 % at SNR 5).
-        ``"two_sided"``: both terms take the factors of their own states at the changed ends,
-        ``Re(N_new) prod cf[a, s_new[a]] - Re(N_base) prod cf[a, s_base[a]]``, and a factor applies only on the
-        rows where that state's solution reaches that end (``ok``), as the time split
-        (:meth:`G2Pair.pair`) corrects both tables.
+        correction: ``"one_sided"`` (default) or ``"two_sided"``. One-sided: each row's new term takes the
+            factors of its changed ends, on every held row, and the base term none. This form is exact only for
+            ``s_base = 0`` (factor 1): with the uniform table as the base (:func:`evaluate`) the base's
+            training-side loss is not corrected, which biases the difference towards the new table by about
+            ``0.5 [L(SNR / sqrt 2) - L(SNR)]`` per changed end (2.8 % at SNR 5). Two-sided: both terms take the
+            factors of their own states at the changed ends,
+            ``Re(N_new) prod cf[a, s_new[a]] - Re(N_base) prod cf[a, s_base[a]]``, and a factor applies only on
+            the rows where that state's solution reaches that end (``ok``), as the time split
+            (:meth:`G2Pair.pair`) corrects both tables.
 
     The replicates of the jackknife are built from the corrected rows, so they carry the factors of both sides
     in the two-sided form. A held-out set whose rows all involve one antenna (2-3 antenna arrays) gives a
     non-finite sigma, which :func:`accept` treats as undecidable.
 
     Returns:
-        ``dC``, ``sigma_jk``, ``sigma_S``, ``sigma_DR``, ``n_jackknife`` and ``correction``; only ``dC`` =
+        dict: ``dC``, ``sigma_jk``, ``sigma_S``, ``sigma_DR``, ``n_jackknife`` and ``correction``; only ``dC`` =
         ``sigma_jk`` = NaN and ``n_jackknife`` = 0 when the held rows carry no model power.
     """
     if correction not in BAND_CORRECTIONS:
@@ -720,7 +727,8 @@ def spw_heldout(vs: "_so.VisSummary", geom: "_so.Geometry", cands: List[Dict[str
     hold B; and back) every candidate solved on the training spws (combined, frequency-scaled), goods = valid and
     G1 (full-data predicted SNR) and the training spws' own band-half z_cv, rescaled to the full-data scale, >=
     ``zstar``; the held rows' phase terms per candidate (state t = candidate t - 1, state 0 = no correction); the
-    loss correction factors from the two half solutions with ``loss``. None when an observation has a single spw.
+    loss correction factors from the two half solutions with ``loss``. None when an observation has a single spw
+    or when the summary has no band halves (``vs.y_half`` is None).
     ``ztrain_inf``: the z_cv floor switched off (tests: the goods are G1 alone)."""
     sh = spw_halves(vs)
     if sh is None or vs.y_half is None:
@@ -807,10 +815,10 @@ def evaluate(vs: "_so.VisSummary", geom: "_so.Geometry", chain: List["_so.StageS
         s_rows: per-row noise variance factor.
         refant, minblperant: as for the solver.
         g2_split: "time" (even/odd integrations) or the band-split mode.
-        band_correction: the loss correction of the band-split test (``BAND_CORRECTIONS``,
-        :func:`global_delta`). Both forms are computed and recorded (``heldout.dC_one_sided``,
-        ``dC_two_sided`` and their sigmas); the decision uses this one. The time split corrects both tables
-        always (``heldout.correction`` "two_sided").
+        band_correction: the loss correction of the band-split test (:data:`BAND_CORRECTIONS`,
+            :func:`global_delta`). Both forms are computed and recorded (``heldout.dC_one_sided``,
+            ``dC_two_sided`` and their sigmas); the decision uses this one. The time split corrects both tables
+            always (``heldout.correction`` "two_sided").
     """
     if band_correction not in BAND_CORRECTIONS:
         raise ValueError(f"band_correction must be one of {BAND_CORRECTIONS}; got {band_correction!r}")

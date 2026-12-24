@@ -22,28 +22,38 @@ Rules
 .. py:data:: N_ITER
 
    The phase solver runs up to 200 iterations. It stops earlier when
-   the largest change falls below the convergence tolerance.
+   the largest change falls below the convergence tolerance. The value is
+   written to the solution record; the solver itself uses the default
+   ``n_iter`` of :func:`ajisai.solint.solve_phases`.
+
+.. autodata:: ajisai.mlphase.ROUNDTRIP_MAX_RAD
+
+.. autodata:: ajisai.mlphase.PHASE_SOLVERS
 
 .. autofunction:: ajisai.mlphase.ml_loss
+.. autofunction:: ajisai.mlphase.loss_of
 
 Solve and gate
 --------------
 
 .. autofunction:: ajisai.mlphase.solve
 .. autofunction:: ajisai.mlphase.zcv
+.. autofunction:: ajisai.mlphase.den_rows
 .. autofunction:: ajisai.mlphase.rescale_train_z
 .. autofunction:: ajisai.mlphase.gate
+.. autofunction:: ajisai.mlphase.gate_counts
 .. autofunction:: ajisai.mlphase.solve_candidate
+.. autofunction:: ajisai.mlphase.solution_record
+.. autofunction:: ajisai.mlphase.wrap
 
 The table
 ---------
 
+.. autofunction:: ajisai.mlphase.unit_spws
 .. autofunction:: ajisai.mlphase.match_rows
+.. autofunction:: ajisai.mlphase.unit_coverage
+.. autofunction:: ajisai.mlphase.outside_coverage
 .. autofunction:: ajisai.mlphase.table_columns
-.. py:function:: keep_antennas(flag, ant, keep)
-
-   Copy the flags and flag rows outside ``keep``. The per-antenna
-   solution tables use this to restrict each interval to the assigned
-   antennas.
-
+.. autofunction:: ajisai.mlphase.keep_antennas
 .. autofunction:: ajisai.mlphase.write_checks
+.. autofunction:: ajisai.mlphase.casa_snr_summary

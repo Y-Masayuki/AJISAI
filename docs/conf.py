@@ -74,9 +74,12 @@ autodoc_type_aliases = {"pd.DataFrame": "pandas.DataFrame"}
 
 
 # ---------------------------------------------------------------------------
-# Napoleon (NumPy-style docstring parsing)
+# Napoleon (NumPy- and Google-style docstring parsing)
 # ---------------------------------------------------------------------------
-napoleon_google_docstring = False
+# Functions, methods and classes are written in NumPy style (core, ms_utils,
+# solint, plotting) or Google style (``Args:`` / ``Returns:`` / ``Raises:``;
+# ampstage, convergence, mlphase, perant). Both are parsed.
+napoleon_google_docstring = True
 napoleon_numpy_docstring = True
 napoleon_include_init_with_doc = True
 napoleon_include_private_with_doc = False
@@ -171,3 +174,37 @@ nitpick_ignore = [
     ("py:class", "StageHalfReader"),
 ]
 suppress_warnings = ["autodoc.import_object"]
+
+
+# ---------------------------------------------------------------------------
+# Attribute docstrings
+# ---------------------------------------------------------------------------
+def _attribute_text_as_written(app, what, name, obj, options, lines):
+    """Keep an attribute's comment as written.
+
+    Napoleon reads the words before the first colon of an attribute
+    docstring as its type, so ``#: Tolerance of the solve: ...`` would show
+    "Tolerance of the solve" as a type. AJISAI's attribute comments carry no
+    inline type (autodoc shows the annotation in the signature line), so each
+    ``:type:`` field Napoleon added is put back in front of the text, in the
+    order the passes split it off. Runs after Napoleon (priority 600 > 500).
+    """
+    if what not in ("attribute", "data"):
+        return
+    labels = [line[len(":type: "):] for line in lines if line.startswith(":type: ")]
+    if not labels:
+        return
+    text = [line for line in lines if not line.startswith(":type: ")]
+    while text and not text[-1].strip():
+        text.pop()
+    first = next((i for i, line in enumerate(text) if line.strip()), None)
+    prefix = "".join(label + ": " for label in labels)
+    if first is None:
+        text = [prefix.rstrip()]
+    else:
+        text[first] = prefix + text[first]
+    lines[:] = text
+
+
+def setup(app):
+    app.connect("autodoc-process-docstring", _attribute_text_as_written, priority=600)

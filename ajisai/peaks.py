@@ -1,4 +1,7 @@
-"""Pixel measurements on successive restored image planes. No image I/O."""
+"""Internal module; not part of the public API.
+
+Pixel measurements on successive restored image planes. No image I/O.
+"""
 from __future__ import annotations
 
 import math
