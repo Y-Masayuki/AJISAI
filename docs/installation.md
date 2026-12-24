@@ -12,6 +12,30 @@ Python interpreter that will run your analysis.
 - pip installs NumPy, pandas, Matplotlib, Astropy and SciPy with AJISAI.
   Stage-wise mask growth uses SciPy to fill small holes.
 
+### Python and CASA versions
+
+AJISAI itself runs on Python 3.8 and newer. The CASA version follows from
+the Python version. Modular CASA from PyPI publishes `casatools` wheels
+(Linux and macOS) only for these combinations:
+
+| Python | Modular CASA on PyPI (`pip install "ajisai[casa]"`) |
+|---|---|
+| 3.8 | 6.5.0 – 6.6.5 |
+| 3.9 | none; use another Python or monolithic CASA |
+| 3.10 | 6.6.0 – 6.7.0 |
+| 3.11 | 6.6.5 – 6.7.0 |
+| 3.12 | 6.7.0 – 6.7.6 |
+| 3.13 | 6.7.2 – 6.7.6 |
+
+With monolithic CASA, install AJISAI into the Python that comes with it
+(for example CASA 6.5.6 with Python 3.8, CASA 6.7.4 with Python 3.12).
+
+The full test suite, including the tests that run CASA on simulated
+measurement sets, passes with monolithic CASA 6.5.6 (Python 3.8) and
+6.7.4 (Python 3.12), and with modular CASA 6.7.0 (Python 3.11) and 6.7.6
+(Python 3.12). AJISAI does not check the CASA version at run time; other
+versions from 6.5 on are expected to work but are not tested.
+
 :::{note}
 **Interactive masking** requires the CASA viewer. AJISAI warns that
 CASA 6.7 and later lack this viewer. Use `mask_mode="auto-multithresh"`
