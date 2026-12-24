@@ -23,19 +23,27 @@ def ms(tmp_path_factory):
     true_ms = simulate_ms(str(work / "true.ms"), noise="1e-6Jy", phase_rms_deg=0.0, **kw)
     obs_ms = simulate_ms(str(work / "obs.ms"), noise="10mJy", phase_rms_deg=60.0, **kw)
     casatasks.clearcal(vis=obs_ms, addmodel=True)
-    tb = casatools.table()
+    # The two spectral windows differ in channel count, so columns are read and written per data description.
+    tb, tt = casatools.table(), casatools.table()
+    rng = np.random.default_rng(2)
     tb.open(true_ms)
-    d = tb.getcol("DATA")
-    tb.close()
-    tb.open(obs_ms, nomodify=False)
+    tt.open(obs_ms, nomodify=False)
     try:
-        tb.putcol("MODEL_DATA", d)
-        f = tb.getcol("FLAG")
-        f |= np.random.default_rng(2).random(f.shape) < 0.05
-        f[..., :3] = True                     # rows without a valid sample are dropped
-        tb.putcol("FLAG", f)
+        for dd in sorted(set(tt.getcol("DATA_DESC_ID").tolist())):
+            src, dst = tb.query(f"DATA_DESC_ID=={dd}"), tt.query(f"DATA_DESC_ID=={dd}")
+            try:
+                dst.putcol("MODEL_DATA", src.getcol("DATA"))
+                f = dst.getcol("FLAG")
+                f |= rng.random(f.shape) < 0.05
+                if dd == 0:
+                    f[..., :3] = True         # rows without a valid sample are dropped
+                dst.putcol("FLAG", f)
+            finally:
+                src.close()
+                dst.close()
     finally:
         tb.close()
+        tt.close()
     return obs_ms
 
 
