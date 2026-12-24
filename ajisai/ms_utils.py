@@ -1016,21 +1016,42 @@ def read_vis_summary(vis: str, field: Optional[str] = None, band_halves: bool = 
                 sub.close()
     finally:
         tb.close()
-    cat = {k: (np.concatenate(v, axis=-1) if v else np.zeros(0)) for k, v in parts.items()}
-    order = np.lexsort((cat["time"], cat["a2"], cat["a1"], cat["spw"], cat["obs"]))
+    # Peak memory: assemble one column at a time. Each column's chunks are joined, put in
+    # row order and released before the next; integer columns become int64 here, once.
+    def column(k):
+        v = parts.pop(k)
+        return np.concatenate(v, axis=-1) if v else np.zeros(0)
 
-    def pick(x):
-        return x[..., order] if x.ndim == 2 else x[order]
+    keys = {k: column(k) for k in ("time", "obs", "spw", "a1", "a2")}
+    order = np.lexsort((keys["time"], keys["a2"], keys["a1"], keys["spw"], keys["obs"]))
+
+    def pick(x, dtype=None):
+        x = x[..., order] if x.ndim == 2 else x[order]
+        return x if dtype is None else x.astype(dtype, copy=False)
+
+    out = {"time": pick(keys.pop("time"))}
+    for k in ("obs", "spw", "a1", "a2"):
+        out[k] = pick(keys.pop(k), np.int64)
+    out["scan"] = pick(column("scan"), np.int64)
+    for k in ("y", "P", "S", "uv", "iv", "w"):
+        out[k] = pick(column(k))
+    fld = column("field")
+    out["field"] = pick(fld).astype(np.int64) if fld.size else None
+    del fld
+    yh, ph = column("yh"), column("Ph")
+    out["yh"] = pick(yh) if band_halves else None
+    del yh
+    out["Ph"] = pick(ph) if band_halves else None
+    del ph
 
     return VisSummary(
-        time=cat["time"][order], obs=cat["obs"][order], scan=cat["scan"][order],
-        spw=cat["spw"][order], a1=cat["a1"][order], a2=cat["a2"][order], y=cat["y"][order],
-        P=cat["P"][order], antenna_names=names, S=cat["S"][order], uvdist_m=cat["uv"][order],
-        y_half=pick(cat["yh"]) if band_halves else None,
-        P_half=pick(cat["Ph"]) if band_halves else None, source=str(vis),
-        interval=cat["iv"][order], w=cat["w"][order], scan_bounds=bounds,
+        time=out.pop("time"), obs=out.pop("obs"), scan=out.pop("scan"),
+        spw=out.pop("spw"), a1=out.pop("a1"), a2=out.pop("a2"), y=out.pop("y"),
+        P=out.pop("P"), antenna_names=names, S=out.pop("S"), uvdist_m=out.pop("uv"),
+        y_half=out.pop("yh"), P_half=out.pop("Ph"), source=str(vis),
+        interval=out.pop("iv"), w=out.pop("w"), scan_bounds=bounds,
         spw_freq_hz=spw_freq, spw_baseband=spw_bb, spw_bandwidth_hz=spw_bw,
-        field=cat["field"][order].astype(np.int64) if cat["field"].size else None)
+        field=out.pop("field"))
 
 
 def spectral_window_info(vis: str) -> Tuple[Dict[int, float], Dict[int, Optional[int]]]:
