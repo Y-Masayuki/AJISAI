@@ -1,4 +1,7 @@
-"""Read-only stage diagnostics for gain solutions and visibility weights."""
+"""Internal module; not part of the public API.
+
+Read-only stage diagnostics for gain solutions and visibility weights.
+"""
 from __future__ import annotations
 
 from decimal import Context, Decimal, localcontext
@@ -125,6 +128,7 @@ class GainIndex:
             self.series[key] = (time[order], bad[:, order])
 
     def get(self, antenna, window, observation, perobs, split):
+        """The stored series of one antenna and spw label (times, flags and the label's time slots), or None."""
         mapping = self.per_obs.get(observation) if split else None
         mapping = mapping or self.mapping or []
         label = int(mapping[window]) if window < len(mapping) else window

@@ -1,17 +1,20 @@
 """
 Diagnostic figures written at the end of an AJISAI run.
 
-Three PNGs are produced in the working directory:
+Up to three PNGs are produced in the working directory (the summary always,
+the other two when their inputs exist):
 
 ``selfcal_summary.png``
     Dynamic range, peak, off-source RMS, and beam of every self-calibration
     round, one labelled tick per round.
 ``ajisai_refant_selection.png``
     Antenna positions coloured by flagged fraction, with the excluded
-    antennas, the chosen reference antenna, and the array center marked.
+    antennas, the chosen reference antenna, and the array center marked
+    (when the reference-antenna record holds antenna positions).
 ``selfcal_images.png``
     The CLEAN image of every round side by side, left to right in the same
-    order as the summary plot, on a shared colour scale.
+    order as the summary plot, on a shared colour scale (when at least one
+    round has a FITS image).
 
 Everything here is CASA-independent: the functions read ``metrics.csv``,
 ``justification.json``, and the per-iteration FITS images, so an existing
@@ -332,11 +335,14 @@ def draw_refant_selection(
     clearly different colours; ``norm_mode="linear"`` is a plain 0-1 scale.
 
     ``zoom_half_m`` draws the same selection in a square of that half-width
-    centred on the chosen antenna (the zoom panel of ASEBI's report, so that
-    the chosen antenna and its neighbours can be told apart in a large array).
+    centred on the chosen antenna (a zoom panel, so that the chosen antenna
+    and its neighbours can be told apart in a large array).
 
     ``cmap`` is the matplotlib colour map name; ``title`` replaces the
     default panel title. Draws on ``ax`` only (with its colour bar).
+
+    Raises ``ValueError`` when ``norm_mode`` is not ``"threshold"`` or
+    ``"linear"``.
     """
     xs = np.asarray(info["antenna_x"], dtype=float)
     ys = np.asarray(info["antenna_y"], dtype=float)
@@ -449,7 +455,9 @@ def plot_refant_selection(
       black ``+``.
     - ``zoom=True`` adds a second panel below: the same selection in a square
       about the chosen antenna (``refant_zoom_half_m``), so that the chosen
-      antenna is easy to find in a large array (used in ASEBI's report).
+      antenna is easy to find in a large array. With ``zoom=True``,
+      ``refant_info`` must also hold ``"refant"`` (the chosen antenna's
+      name, used in the panel title).
 
     Intended as a justification artifact: one PNG that visually defends the
     refant choice. ``refant_info`` is the ``derived["refant"]`` record of
@@ -617,6 +625,12 @@ def plot_selfcal_images(
     -------
     matplotlib.figure.Figure
         The figure; the caller is responsible for closing it.
+
+    Raises
+    ------
+    ValueError
+        If no panel has a FITS image, or if ``center`` is not ``"phase"`` or
+        ``"peak"``.
     """
     from .core import load_fits_image  # local import: core imports this module
 
@@ -733,7 +747,12 @@ def plot_from_workdir(
     dpi: int = 150,
     **image_options: Any,
 ) -> Dict[str, Path]:
-    """Regenerate the three diagnostic PNGs from an AJISAI output directory.
+    """Regenerate the diagnostic PNGs from an AJISAI output directory.
+
+    The summary is always written; the reference-antenna figure only when
+    ``justification.json`` holds a reference-antenna record with antenna
+    positions, and the image gallery only when at least one round's FITS
+    image is found.
 
     Reads ``metrics.csv`` and ``justification.json`` in ``workdir`` and the
     per-iteration FITS images named in ``metrics.csv`` (or looked up by file
@@ -744,8 +763,9 @@ def plot_from_workdir(
         plot_from_workdir("ajisai_myproj", gamma=0.5, fov_beam_factor=15)
 
     ``image_options`` are passed to :func:`~ajisai.plotting.plot_selfcal_images`. The PNGs are
-    written to ``out_dir`` (default: ``workdir``). Returns the written paths
-    keyed by file name.
+    written to ``out_dir`` (default: ``workdir``, created if needed). Returns
+    the written paths keyed by file name. A missing ``metrics.csv`` or
+    ``justification.json`` raises ``FileNotFoundError``.
     """
     workdir = Path(workdir)
     out_dir = Path(out_dir) if out_dir is not None else workdir

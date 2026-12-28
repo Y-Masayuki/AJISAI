@@ -8,8 +8,8 @@ Maximum-likelihood phase tables for the later self-calibration stages (pure nump
 The ML solver can be used with per-antenna intervals. For stage 2 and the later phase-only stages:
 
 * the phases of every solution unit are solved by AJISAI's own maximum-likelihood solver
-  (``solint.solve_phases``, 200 iterations, through ``solint._solve_units`` / ``_solve_units_scaled``: the call G2
-  uses for its training solutions) on the stage's data and model;
+  (:func:`ajisai.solint.solve_phases`, 200 iterations, called the same way as for the training solutions of the
+  held-out test G2) on the stage's data and model;
 * a solution is kept iff the predicted SNR passes G1 (``solint.G1_SNR_MIN``) and the data-side cross-validated
   SNR ``z_cv`` (:func:`zcv`: each band half judged with the phases solved from the other half only) is at least
   :data:`ZCV_MIN` (flag rate matched to gaincal's minsnr 3 at a true SNR of 4);
@@ -41,6 +41,7 @@ from . import solint as _so
 #: AJISAI ``solve_phases``, a point source in the layout of the CASA loss table). The ML solutions lose
 #: 0.70-0.92 of the CASA table's loss at 43 antennas.
 ML_LOSS_SNR = (2.0, 2.5, 3.0, 4.0, 5.0, 7.0, 10.0, 20.0)
+#: The measured loss -ln C of the ML solutions at each SNR node of :data:`ML_LOSS_SNR` (same simulation).
 ML_LOSS_NEG_LN_C = (0.5917, 0.2829, 0.1524, 0.0709, 0.0425, 0.0212, 0.0101, 0.0025)
 
 #: The data-side floor of the gate, z_cv >= 2, used together with G1:
@@ -48,7 +49,8 @@ ML_LOSS_NEG_LN_C = (0.5917, 0.2829, 0.1524, 0.0709, 0.0425, 0.0212, 0.0101, 0.00
 #: solutions, as gaincal's minsnr 3 does, while pure noise passes 3 % (25 % for CASA's SNR column at 3).
 ZCV_MIN = 2.0
 
-#: Iterations of ``solint.solve_phases`` (its default).
+#: Iteration limit of :func:`ajisai.solint.solve_phases` (its default ``n_iter``), written to the solution record.
+#: The record only: the solve uses the default of ``solve_phases``, so changing this value does not change it.
 N_ITER = 200
 
 #: Check of a written table: the largest phase difference read back (rad).
@@ -213,7 +215,7 @@ def rescale_train_z(z_tr: np.ndarray, den_all: np.ndarray, den_tr: np.ndarray) -
     The factor (about sqrt 2 for the even/odd and the spw halves) puts the signal on the full-data scale, and it
     widens the null distribution with it: under pure noise the rescaled z is about N(0, 2), so the training-side
     gate z >= 2 passes about 8 % of noise solutions, against about 2-3 % for the full-data gate
-    (recorded; no change).
+    (the threshold is not adjusted for it).
     """
     with np.errstate(invalid="ignore", divide="ignore"):
         f = np.where((den_tr > 0) & (den_all > 0), np.sqrt(den_all / np.where(den_tr > 0, den_tr, 1.0)), np.nan)
@@ -387,8 +389,8 @@ def table_columns(j: np.ndarray, ok: np.ndarray, ant: np.ndarray, ph: np.ndarray
         shape: (npol, nchan, nrow) of the table's CPARAM.
 
     Returns:
-        The four columns with ``shape`` and ``solution`` (bool per row: a solution was written). Pure: the caller
-        puts the columns.
+        dict of numpy.ndarray: ``CPARAM``, ``FLAG``, ``SNR`` and ``PARAMERR``, each of ``shape``, and ``solution``
+        (bool per row, True where a solution was written). Pure: the caller puts the columns.
     """
     npol, nchan, nrow = shape
     jj = np.where(ok, j, 0)
@@ -440,7 +442,7 @@ def casa_snr_summary(parts: Sequence[Tuple[np.ndarray, np.ndarray, np.ndarray, n
     """CASA's in-sample SNR of the solutions an ML stage applies, read from the gaincal skeleton(s) (the noise correction for the flux ratio).
 
     An ML table's SNR column holds z_cv, not gaincal's SNR, so a caller that needs CASA's SNR of the last stage
-    (ASEBI's flux-ratio eps^2) gets it here. ``parts``: per table of the stage (one per interval group) the
+    (for example to correct a flux ratio for the solution noise) gets it here. ``parts``: per table of the stage (one per interval group) the
     skeleton's SNR and FLAG as gaincal wrote them (minsnr 0, read BEFORE the ML columns are put), the written table's
     final FLAG (gate, and for per-antenna intervals the antenna groups), OBSERVATION_ID and ANTENNA1; arrays (npol, nchan, nrow) and
     (nrow,). The median is over the entries unflagged in both the skeleton and the written table (the applied
@@ -491,9 +493,24 @@ def write_checks(j: np.ndarray, ok: np.ndarray, ant: np.ndarray, cal_time: np.nd
     [first - it/2, last + it/2] (units within one scan; units over several scans recorded only), placeholders where
     no solution exists.
 
-    ``cparam_back`` and ``flag_back`` are the columns read back from the table, (npol, nchan, nrow); the other
-    arguments are those of :func:`table_columns` and :func:`match_rows`. Returns a JSON-able record whose
-    ``pass`` is True only when every check holds.
+    Args:
+        j, ok: unit index and matched flag per table row (:func:`match_rows`).
+        ant: ANTENNA1 per table row.
+        cal_time: TIME per table row (s).
+        ph, good, valid: the phases (rad), gate and validity per (unit, antenna) that were written
+            (:func:`table_columns`).
+        cparam_back, flag_back: the CPARAM and FLAG columns read back from the table, (npol, nchan, nrow).
+        vs: the visibility summary the solution was solved from (for the time coverage of each unit).
+        units: the solution units of the solution.
+        int_time: {observation: integration time (s)}, as in :func:`match_rows`.
+        refant: the reference antenna index of the solve (None: none); recorded, with the number of units that
+            have a solution but none at the reference antenna (``refant_invalid_units``).
+        expected_flag: the FLAG column that was written, (npol, nchan, nrow), when it differs from not ``good``
+            (for example a per-antenna table, :func:`keep_antennas`); None: not ``good``.
+
+    Returns:
+        dict: a JSON-able record of the counts and the largest phase difference, whose ``pass`` is True only when
+        every check holds.
     """
     jj = np.where(ok, j, 0)
     a = np.asarray(ant, np.int64)
@@ -551,7 +568,9 @@ def solve_candidate(vs: "_so.VisSummary", geom: "_so.Geometry", cand: Dict[str, 
     halves (``vs.y_half``, ``vs.P_half``) for z_cv.
 
     Returns:
-        A dict with the units, phases (rad), validity, predicted SNR, z_cv and the gate parts.
+        dict: ``refant_id``, ``cand``, ``mode`` (the spw mode as a string), ``units``, ``f`` (the per-row frequency
+        scale factor, or None), ``ph`` (phases, rad), ``valid``, ``snr`` (predicted SNR), ``z`` (z_cv), ``parts``
+        (:func:`gate`) and ``good`` (the gate's ``good``).
 
     Raises:
         ValueError: when the summary has no band halves.

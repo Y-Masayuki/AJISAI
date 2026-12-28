@@ -1,4 +1,6 @@
-"""SFG: stage-wise floor-gated mask growth of a user CRTF during the data-driven self-calibration.
+"""Internal module; not part of the public API.
+
+SFG: stage-wise floor-gated mask growth of a user CRTF during the data-driven self-calibration.
 
 ``ImagingConfig(mask_mode="user", mask_growth="sfg")``: AJISAI copies the user's CRTF into its work directory and
 passes the copy to every tclean. After an accepted stage (stage k >= 1 with status "ok") the residual of that stage's
@@ -65,11 +67,11 @@ ACCEPTED_STATUS = "ok"
 #: Smoothing factors in restoring beams, matching the nonzero multiscale CLEAN scales (b, 3b).
 #: Larger scales are searched in the final image. Cutting their halos can remove faint emission.
 STAGE_GROWTH_FACTORS: Tuple[int, ...] = (1, 3)
-#: the smallest level of a part, in sigma_f (ASEBI's SOURCE_EXTENT_SIGMA)
+#: the smallest level of a part, in sigma_f
 STAGE_GROWTH_NSIGMA: float = 3.0
-#: the margin of the negative floor, |min_f| + this, in sigma_f (ASEBI's MASK_GROWTH_GUARD_MARGIN_SIGMA)
+#: the margin of the negative floor, |min_f| + this, in sigma_f
 STAGE_GROWTH_MARGIN_SIGMA: float = 1.0
-#: the smallest part, in smoothed beams (ASEBI's FINAL_MASK_GROWTH_MIN_PART_BEAMS)
+#: the smallest part, in smoothed beams
 STAGE_GROWTH_MIN_PART_BEAMS: float = 0.5
 #: Measure min_f in a band around the mask, where the calibration artefacts lie.
 #: A whole-image minimum can put the noise-only threshold at 5–6 sigma as image size grows.
@@ -117,7 +119,7 @@ CLIP_FACTOR: int = 3
 #: grow_region dilates by FFT above this radius (pixels): scipy's binary_dilation builds an offset per structure element
 GROW_FFT_RADIUS_PIX: float = 16.0
 #: pixels outside an image's pixel mask carry no data when their largest |value| is below this fraction of the robust
-#: rms inside the mask (ASEBI's NO_DATA_REL; the reader of the stage images)
+#: rms inside the mask (used by the reader of the stage images)
 NO_DATA_REL: float = 1e-3
 #: the first line of every CRTF written here
 CRTF_HEAD = "#CRTFv0 CASA Region Text Format version 0"
@@ -256,7 +258,7 @@ def robust_rms(pixels: np.ndarray, exclude: Optional[np.ndarray] = None, nsigma:
                maxiter: int = 10) -> float:
     """Iterative nsigma-clipped std (median-centred) of the finite pixels not excluded, divided by
     ``clipped_std_ratio(nsigma)``. Raises ValueError when fewer than 10 usable pixels remain (unlike
-    ``ajisai.core.robust_rms``, which falls back to the std: the SFG scale is then skipped, as in ASEBI)."""
+    ``ajisai.core.robust_rms``, which falls back to the std: the SFG scale is then skipped)."""
     x = np.asarray(pixels, float)
     m = np.isfinite(x)
     if exclude is not None:
@@ -564,13 +566,13 @@ def stage_mask_growth(residual: np.ndarray, mask: np.ndarray, beam_major_rad: fl
 
 
 def _mu_ext(n_beam: float) -> float:
-    """Expected noise extreme over n_beam independent beams, sqrt(2 ln N) (0 for N <= 1; ASEBI's ``mu_ext``)."""
+    """Expected noise extreme over n_beam independent beams, sqrt(2 ln N) (0 for N <= 1)."""
     n = float(n_beam)
     return math.sqrt(2.0 * math.log(n)) if n > 1.0 else 0.0
 
 
 def _sigma_ext(n_beam: float) -> float:
-    """Scatter of the extreme, pi / (sqrt 3 sqrt(2 ln N)) (infinite for N <= 1; ASEBI's ``sigma_ext``)."""
+    """Scatter of the extreme, pi / (sqrt 3 sqrt(2 ln N)) (infinite for N <= 1)."""
     n = float(n_beam)
     return math.pi / (math.sqrt(3.0) * math.sqrt(2.0 * math.log(n))) if n > 1.0 else math.inf
 

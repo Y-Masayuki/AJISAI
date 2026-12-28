@@ -27,7 +27,7 @@ reduced row is exact: ``sum w |V - a_i a_j M|^2 = sum w |V|^2 - 2 a_i a_j Re y +
   after the provisional normalisation);
 * :func:`solve_amplitudes`: solve -> provisional normalisation -> outliers and gate -> final normalisation, once;
 * :func:`amplitude_scatter` / :func:`even_odd_scatter`: the antenna amplitude scatter ``sigma_a`` and ``snr_eb`` of an
-  EB from the even and odd integrations of every scan, using the same definition as ``asebi.amplitude.amplitude_scatter``.
+  EB from the even and odd integrations of every scan.
 
 Closure uses :func:`closure_decomposition` (E3: gain-like excess G against the closure excess E_cl and its
 expected absorption) and :func:`closure_change` (the change of E_cl after the stage with the remade model,
@@ -39,17 +39,17 @@ weights, ``_improvement_stats``; the antenna jackknife J0 and the other estimato
 :func:`evaluate_stage` (E1-E3, the candidates EB / scan / EB per spw, the selection rule, the decision and the
 production solution of the chosen candidate).
 
-The caller integrates these results with CASA and ASEBI.
+The caller (:func:`ajisai.core.selfcal_amplitude`) integrates these results with CASA:
 
 * Write ``evaluate_stage(...)["_"]["solution"]`` into a gaincal skeleton (solint and combine of the chosen
   candidate's ``gaincal`` entry, minsnr 0): the rows are matched to the units with :func:`ajisai.mlphase.match_rows`
   (``units``, ``int_time``; ``spws_of_unit`` from ``ajisai.mlphase.unit_spws``), CPARAM = ``amplitude`` (real,
   phase 0), FLAG = not ``good``, SNR = ``snr``; applied with applymode 'calonly', calwt False, interp 'linearperobs';
 * Call :func:`evaluate_stage` from the entry point after precondition 2 (peak SNR above the combined coherent
-  limit), pass ASEBI's E2 exclusions as ``excluded``, and replace the decision by
+  limit), pass the E2 exclusions (EBs that the caller excludes, ``{observation: reason}``) as ``excluded``, and replace the decision by
   ``ajisai.solint.same_data_snr_decision`` when ``acceptance == "same_data_snr"`` (the held-out numbers stay in the
   record);
-* ASEBI's checks after the stage call :func:`closure_change` with the summaries before and after.
+* The checks after the stage call :func:`closure_change` with the summaries before and after.
 
 Python 3.8 compatible, numpy only.
 """
@@ -86,13 +86,14 @@ AMP_GATE = 2.0
 #: a solution with ``|a - 1|`` > AMP_OUTLIER sigma_a after the provisional normalisation is not applied and is
 #: warned about.
 AMP_OUTLIER = 5.0
-#: ASEBI checks the flux network after the stage using ``|dln A|`` <= max(3 sigma_D, AMP_SCALE_FLOOR).
-#: This floor does not apply to stage acceptance.
+#: Floor of a flux-scale check after the stage, ``|dln A| <= max(3 sigma_D, AMP_SCALE_FLOOR)``. AJISAI does not
+#: make this comparison itself: the value is only written to the stage rules of the record
+#: (:func:`rules_record`) for a calling pipeline that checks its flux network. Stage acceptance has no floor.
 AMP_SCALE_FLOOR = 0.001
-#: E1 and the qa:
+#: E1 and the scatter record (:func:`amplitude_scatter`):
 #: the scatter is measurable when sigma_a x snr_eb exceeds this.
 SCATTER_SIGNIFICANCE = 2.0
-#: The qa's outliers of the scatter record:
+#: Outliers of the scatter record (:func:`amplitude_scatter`):
 #: ``|g - 1|`` > 5 sqrt(robust scatter^2 + (1/SNR)^2).
 SCATTER_OUTLIER_NSIGMA = 5.0
 #: E3:
@@ -104,9 +105,7 @@ CLOSURE_SNR_MIN = 5.0
 CLOSURE_NSIGMA = 3.0
 #: Skip the stage when E_cl with the remade model rises by more than this many paired sigma.
 CLOSURE_AFTER_NSIGMA = 3.0
-#: Iterations and tolerance (largest change of a gain) of the 'ap' solve.
-#: E3b tests whether the
-#: data/model ratio of the stage data has a smooth dependence on baseline length that antenna gains
+#: E3b tests whether the data/model ratio of the stage data has a smooth dependence on baseline length that antenna gains
 #: cannot represent (a missing extended component, baseline-length decorrelation). Bins in log ``|uv|`` per EB.
 UV_TREND_BINS = 8
 #: A bin holds at least this many baselines; sparser bins are merged into their smaller neighbour.
@@ -120,7 +119,9 @@ UV_TREND_TEST = True
 #: its noise rms in some EB: source variability or a transmission
 #: error that antenna amplitudes per scan would absorb; the EB candidate stays allowed.
 COMMON_MODE_REFUSE_NSIGMA = 3.0
+#: Largest number of iterations of the 'ap' solve (:func:`solve_gains`).
 N_ITER = 200
+#: Tolerance of the 'ap' solve: it stops when the largest change of a gain falls below this.
 TOL = 1e-10
 # A change of a chi^2 sum below this fraction of its size is rounding, not a change (solint's _PAIRED_NUMERICAL_TOL).
 _NUMERICAL_TOL = 1e-9
@@ -159,7 +160,8 @@ def solve_gains(Y: np.ndarray, Q: np.ndarray, minblperant: int = 4, n_iter: int 
         n_iter, tol: iteration cap and the convergence tolerance on the largest change of a gain.
 
     Returns:
-        (gains, valid): complex (n_units, n_ant), 0 where not valid, and the validity mask.
+        tuple of numpy.ndarray: ``(gains, valid)``, the complex gains (n_units, n_ant), 0 where not valid, and the
+        validity mask of the same shape.
     """
     Y = np.asarray(Y, dtype=complex)
     Q = np.asarray(Q, dtype=float)
@@ -191,18 +193,21 @@ def solve_units_ap(vs: "_so.VisSummary", units: "_so.Units", y: np.ndarray, P: n
                    minblperant: int = 4, batch: int = 256) -> Tuple[np.ndarray, np.ndarray]:
     """The 'ap' solve of every solution unit on the selected rows.
 
-    Form the unit sums from the summary's ``y`` and ``P`` as in
-    ``ajisai.solint._solve_units``.
+    Each unit's (n_ant, n_ant) sums are formed from its selected rows: ``y`` of a row and its conjugate fill
+    the two entries of the row's baseline, ``P`` fills both.
 
     Args:
         vs: the visibility summary (rows, antennas).
         units: solution units of a candidate (:func:`ajisai.solint.solution_units`).
-        y, P: per-row ``sum w V M*`` and ``sum w |M|^2`` (the full band or one band half).
+        y: per-row ``sum w V M*`` (complex; the full band or one band half).
+        P: per-row ``sum w |M|^2`` (the same band); rows with ``P`` not positive are left out.
         rows: bool mask of the rows used.
         minblperant: see :func:`solve_gains`.
+        batch: number of solution units solved together in one vectorised block. It bounds the memory of the
+            (batch, n_ant, n_ant) sums; every unit is solved on its own, so the result does not depend on it.
 
     Returns:
-        (gains, valid) of shape (n_units, n_ant).
+        tuple of numpy.ndarray: ``(gains, valid)`` of shape (n_units, n_ant), as :func:`solve_gains`.
     """
     n_ant = vs.n_ant
     nu = units.time.size
@@ -274,9 +279,9 @@ def normalise(amp: np.ndarray, applied: np.ndarray, W: np.ndarray, units: "_so.U
         units: the solution units (their ``obs`` and ``group``).
 
     Returns:
-        (values, ln_c per unit, record per (observation, group)): ``values`` is ``a / c`` where applied and 1
-        elsewhere; the record holds ``ln_c``, the numbers of solutions present (W > 0) and applied, the applied
-        share of W and the W-weighted mean of ``ln`` of the values over every solution present (0 up to rounding).
+        tuple: ``(values, ln_c, record)``. ``values`` (n_units, n_ant) is ``a / c`` where applied and 1
+        elsewhere; ``ln_c`` is the factor of each unit; ``record`` is keyed by (observation, group) and holds
+        ``ln_c``, the numbers of solutions present (W > 0) and applied, the applied share of W and the W-weighted mean of ``ln`` of the values over every solution present (0 up to rounding).
     """
     amp = np.asarray(amp, dtype=float)
     ok = np.asarray(applied, bool) & np.isfinite(amp) & (amp > 0)
@@ -494,14 +499,14 @@ def resolve_summary(sol: Dict[str, Any], obs: int) -> Dict[str, Any]:
 
 
 # ============================================================================
-# Even/odd antenna amplitude scatter (the qa's definition)
+# Even/odd antenna amplitude scatter
 # ============================================================================
 
 def amplitude_scatter(g_even: Sequence[float], g_odd: Sequence[float], snr: Optional[Sequence[float]] = None,
                       distance_m: Optional[Sequence[float]] = None,
                       antennas: Optional[Sequence[int]] = None) -> Dict[str, Any]:
     """The antenna amplitude scatter beyond the thermal noise from two amplitude solutions of the same antennas (one
-    per half of the integrations), using ASEBI's quality assessment definition.
+    per half of the integrations).
 
     The amplitudes are normalised by
     the median of the mean of the halves, the scatter is 1.4826 x MAD (of the mean of the halves about 1 for the
@@ -520,8 +525,10 @@ def amplitude_scatter(g_even: Sequence[float], g_odd: Sequence[float], snr: Opti
         antennas: their ids (None: 0..n-1).
 
     Returns:
-        The record (``sigma_a`` None with fewer than 4 antennas with a finite positive amplitude in both halves).
-        The keys and numbers are those of ``asebi.amplitude.amplitude_scatter``. Pure.
+        dict: the record (``n_ant``, ``sigma_a``, ``sigma_thermal_half``, ``snr_eb``, ``sigma_total``,
+        ``sigma_a_times_snr``, ``significant``, ``outliers``, ``rule`` and, with at least 6 antennas of known SNR,
+        ``low_snr_gain_ratio``). ``sigma_a`` is None with fewer than 4 antennas with a finite positive amplitude in
+        both halves. Pure.
     """
     e = np.asarray(g_even, float)
     o = np.asarray(g_odd, float)
@@ -590,14 +597,14 @@ def eb_candidate(geom: "_so.Geometry") -> Dict[str, Any]:
 def even_odd_scatter(vs: "_so.VisSummary", geom: "_so.Geometry", s_rows: Optional[np.ndarray] = None,
                      minblperant: int = 4, minsnr: float = _so.GAINCAL_MINSNR,
                      distance_m: Optional[Dict[int, float]] = None) -> Dict[int, Dict[str, Any]]:
-    """sigma_a and snr_eb of every EB from the even and the odd integrations of every scan (the qa's measurement).
+    """sigma_a and snr_eb of every EB from the even and the odd integrations of every scan.
 
     Solve once per EB on each half with spws and scans combined and a default minsnr of 3.
     Precondition 2 and E1 use these measurements. The halves follow the G2 time split
     (:func:`ajisai.solint.make_splits`: the parity of the integration slot within its scan). Each half is
-    solved by :func:`solve_units_ap` ('ap' on data whose phases are calibrated: the qa's gaincal 'a', which its
-    docstring takes as equal), a solution counts when its predicted SNR on the half is at least ``minsnr`` (gaincal's
-    floor), and :func:`amplitude_scatter` gives the record. The qa's solnorm is not repeated: a factor common to one
+    solved by :func:`solve_units_ap` ('ap' on data whose phases are already calibrated, which for the amplitudes is
+    equivalent to an amplitude-only solve), a solution counts when its predicted SNR on the half is at least ``minsnr`` (gaincal's
+    floor), and :func:`amplitude_scatter` gives the record. No solnorm is applied: a factor common to one
     half changes the record only at second order (the scatter is normalised by the median and the MAD is centred).
 
     Args:
@@ -608,7 +615,7 @@ def even_odd_scatter(vs: "_so.VisSummary", geom: "_so.Geometry", s_rows: Optiona
         distance_m: {antenna: distance from the array centre (m)} for the outlier record (optional).
 
     Returns:
-        {observation: :func:`amplitude_scatter` record with ``observation_id`` and ``antennas``}, every observation of
+        dict: {observation: :func:`amplitude_scatter` record with ``observation_id`` and ``antennas``}, every observation of
         the summary included (``sigma_a`` None when fewer than 4 antennas are solved in both halves).
     """
     if s_rows is None:
@@ -658,7 +665,8 @@ def closure_cells(vs: "_so.VisSummary", s_rows: np.ndarray, obs: int,
     cells that enter: SNR >= CLOSURE_SNR_MIN and ``rho > 0`` (its logarithm is taken).
 
     Returns:
-        Arrays per cell: ``scan``, ``a1``, ``a2``, ``rho``, ``var`` (of rho), ``snr``, ``ok``.
+        dict of numpy.ndarray: one value per cell under ``scan``, ``a1``, ``a2``, ``rho``, ``var`` (of rho),
+        ``snr`` and ``ok``.
     """
     s_rows = np.asarray(s_rows, dtype=float)
     sel = (vs.obs == obs) & (vs.P > 0) & np.isfinite(vs.y) & np.isfinite(s_rows) & (s_rows > 0)
@@ -762,7 +770,7 @@ def closure_decomposition(vs: "_so.VisSummary", s_rows: Optional[np.ndarray] = N
         obs: the observations (None: all).
 
     Returns:
-        {observation: {G, E_cl, R0, R1, n_p, n_d, sigma_G, sigma_E_cl, absorb_expected, statistic, threshold, pass,
+        dict: {observation: {G, E_cl, R0, R1, n_p, n_d, sigma_G, sigma_E_cl, absorb_expected, statistic, threshold, pass,
         n_ant, n_bl, n_scans, n_cells, n_cells_low_snr, reason, rule}}.
     """
     if s_rows is None:
@@ -857,7 +865,7 @@ def uv_trend_test(vs: "_so.VisSummary", s_rows: Optional[np.ndarray] = None, geo
     the ``1 - alpha`` quantile.
 
     Returns:
-        {observation: {pass, D, dof, threshold, alpha, D_raw, dof_raw, threshold_raw, uv_unit, bins: [{uv_lo, uv_hi,
+        dict: {observation: {pass, D, dof, threshold, alpha, D_raw, dof_raw, threshold_raw, uv_unit, bins: [{uv_lo, uv_hi,
         uv_mean, n_cells, n_baselines, ratio, ratio_sigma, closure_factor}], n_cells, reason, rule}}; ``pass`` is True
         when the test cannot be made (fewer than two bins or no closure degrees of freedom), with the reason.
     """
@@ -981,7 +989,7 @@ def closure_change(before: "_so.VisSummary", after: "_so.VisSummary",
     The jackknife leaves out one antenna at a time from both (``d_k = R1_after(-k) - R1_before(-k)``).
 
     Returns:
-        {observation: {E_cl_before, E_cl_after, delta, sigma, n_jackknife, threshold, increase, pass, assessed, n_cells,
+        dict: {observation: {E_cl_before, E_cl_after, delta, sigma, n_jackknife, threshold, increase, pass, assessed, n_cells,
         n_d, reason}}; ``pass`` is False only for a significant increase.
     """
     if s_map is None:
@@ -1057,7 +1065,7 @@ def row_amplitudes(vs: "_so.VisSummary", units: "_so.Units", values: np.ndarray,
     """Per-row baseline correction ``a_1 a_2`` of interpolated amplitude solutions and its noise variance.
 
     With applycal 'linearperobs' and 'calonly', an antenna without a good bracketing solution keeps
-    amplitude 1 (see ``ajisai.solint._row_values``). The variance enters the Pi correction.
+    amplitude 1. The variance enters the Pi correction.
     ``var`` (n_units, n_ant): the noise variance of each value (1/SNR^2); the row's is ``(1-f)^2 v_lo + f^2 v_hi``
     summed over its two antennas. Returns (correction, variance), both per row.
     """
@@ -1097,8 +1105,9 @@ def heldout_residual(vs: "_so.VisSummary", geom: "_so.Geometry", cand: Dict[str,
     (the EBs the stage acts on).
 
     Returns:
-        ``dE_raw``, ``Pi_half``, ``dE_corr``, ``sigma``, ``n_jackknife``, ``sigma_variants``, ``splits`` (per split:
-        rows held, solutions valid and applied) and ``_ctx`` (internal, for :func:`paired_difference`).
+        dict: ``dE_raw``, ``Pi_half``, ``dE_corr``, ``sigma``, ``n_jackknife``, ``sigma_variants``, ``splits`` (per
+        split, the rows held and the solutions valid and applied) and ``_ctx`` (internal, for
+        :func:`paired_difference`).
     """
     incl = (np.ones(vs.n_rows, bool) if obs is None
             else np.isin(vs.obs, np.asarray(list(obs), dtype=np.int64)))
@@ -1324,8 +1333,8 @@ def eb_conditions(scatter: Dict[int, Dict[str, Any]], closure: Dict[int, Dict[st
     """E1-E3 of every EB: is the stage attempted on it?
 
     E1: ``sigma_a x snr_eb > SCATTER_SIGNIFICANCE`` (the scatter is measured; the
-    ``significant`` flag of :func:`amplitude_scatter`). E2: not excluded by ASEBI (decorrelation held or shown, or
-    not testable; ``excluded`` = {observation: reason}). E3: the closure decomposition passes
+    ``significant`` flag of :func:`amplitude_scatter`). E2: not excluded by the caller (``excluded`` =
+    {observation: reason}, for example an EB whose decorrelation the caller could not rule out). E3: the closure decomposition passes
     (:func:`closure_decomposition`). An EB that fails keeps amplitude 1 with its reason.
     """
     out: Dict[int, Dict[str, Any]] = {}
@@ -1514,7 +1523,7 @@ def evaluate_stage(vs: "_so.VisSummary", geom: "_so.Geometry", *, excluded: Opti
 
     Args:
         vs, geom: the summary of the product (DATA with every phase table, MODEL the final model) and its geometry.
-        excluded: E2, {observation: reason} from ASEBI.
+        excluded: E2, {observation: reason} of the EBs the caller excludes (None: none).
         eb_names: {observation: EB id} for the record keys (default: the observation id as text).
         split: "time" or "band" (None: ``ajisai.solint.split_mode``).
         minblperant: see :func:`solve_gains`.
@@ -1522,14 +1531,15 @@ def evaluate_stage(vs: "_so.VisSummary", geom: "_so.Geometry", *, excluded: Opti
         scatter: precomputed :func:`even_odd_scatter` (keyed by observation).
         s_rows: per-row noise scale (None: measured).
         uv_trend: apply E3b (:func:`uv_trend_test`) first (None: :data:`UV_TREND_TEST`). When some EB's data/model
-        ratio depends on baseline length beyond what antenna gains represent, the stage is not attempted. Set False only for evaluation.
+            ratio depends on baseline length beyond what antenna gains represent, the stage is not attempted. Set
+            False only for evaluation.
 
     After the selection, the scan candidate is refused when the common time variation of its production solution
     exceeds what noise and independent antenna variations explain in some EB (:func:`common_mode_excess`); the
     selection is then made again without it (recorded under ``selection["refused"]``).
 
     Returns:
-        The engine part of ``selfcal.amplitude_stage``: ``attempted``, ``decision`` ("apply" |
+        dict: the engine part of the ``selfcal.amplitude_stage`` record: ``attempted``, ``decision`` ("apply" |
         "reject" | "not_attempted"), ``reason``, ``per_eb``, ``candidates``, ``selection``, ``g2_split``, ``rules``;
         under ``"_"`` (internal, not JSON): ``solution`` (the chosen candidate's production solution for the table),
         ``candidate``, ``s_rows``, ``results``.
@@ -1639,7 +1649,8 @@ def table_columns(j: np.ndarray, ok: np.ndarray, ant: np.ndarray, amplitude: np.
     On a row matched to a unit (:func:`ajisai.mlphase.match_rows`) whose antenna has a valid solution: CPARAM the
     applied amplitude ``a / c`` as a real number (phase 0: only the amplitude is applied), FLAG not ``good`` (G1a,
     outliers and the EBs not attempted keep amplitude 1 through applymode 'calonly'), SNR the predicted solution
-    SNR (never 0 on a solution: a 0 or non-finite value is written as -1) and PARAMERR 1/max(SNR, 1e-6); elsewhere
+    SNR (never 0 on a solution: an SNR that is not finite or not positive is written as -1) and PARAMERR
+    1/max(SNR, 1e-6); elsewhere
     CASA's placeholder (CPARAM 1, SNR 0, PARAMERR 0, flagged). ``shape``: (npol, nchan, nrow) of the table's CPARAM.
     Returns the four columns and ``solution`` (bool per row). Pure: the caller puts the columns.
     """
@@ -1690,7 +1701,11 @@ def write_checks(j: np.ndarray, ok: np.ndarray, ant: np.ndarray, cparam: np.ndar
 
 def corrected_summary(vs: "_so.VisSummary", sol: Dict[str, Any]) -> "_so.VisSummary":
     """The summary of the data with a solution applied as applycal applies its table (:func:`row_amplitudes`:
-    linear per observation, calonly), against the same model: ``y / (a_1 a_2)``, ``P`` unchanged."""
+    linear per observation, calonly), against the same model: ``y / (a_1 a_2)``, ``P`` unchanged.
+
+    The returned summary carries only the row data (times, ids, ``y``, ``P``, ``uvdist_m``, ``w``, the band
+    halves, ``interval`` and ``scan_bounds``); ``S``, ``phi0``, ``source``, the spw
+    frequency, baseband and bandwidth arrays and ``field`` are not copied."""
     g, _ = row_amplitudes(vs, sol["units"], sol["amplitude"], sol["good"])
     hy = None if vs.y_half is None else vs.y_half / g[None, :]
     return _so.VisSummary(time=vs.time, obs=vs.obs, scan=vs.scan, spw=vs.spw, a1=vs.a1, a2=vs.a2, y=vs.y / g,
@@ -1722,9 +1737,18 @@ def g3_stage(vs: "_so.VisSummary", sol: Dict[str, Any], s_rows: Optional[np.ndar
 
 
 def dr_limits(n_ant: int, sigma_a: Optional[float]) -> Dict[str, Any]:
-    """The dynamic range residual antenna amplitude errors allow: sqrt(N)/sigma_a (coherent, at the source) and
-    N/sigma_a (incoherent). Return None when sigma_a is not measured and ``unlimited`` when it is 0.
-    Precondition 2 uses the same rule as ``asebi.amplitude.dr_limits``. Pure."""
+    """The dynamic range that residual antenna amplitude errors allow in one EB (precondition 2).
+
+    Args:
+        n_ant: number of antennas with data in the EB (:func:`antennas_per_observation`).
+        sigma_a: fractional rms of the antenna amplitude errors (:func:`amplitude_scatter`); None: not measured.
+
+    Returns:
+        dict: ``coherent`` = sqrt(n_ant) / sigma_a (errors coherent at the source) and ``incoherent`` =
+        n_ant / sigma_a. Both are None when ``sigma_a`` is None, not finite or negative, or when ``n_ant`` is 0.
+        When ``sigma_a`` is 0 (and ``n_ant`` is not 0) both are None and the dict also holds ``unlimited`` = True.
+        Pure.
+    """
     if sigma_a is None or not n_ant or not math.isfinite(float(sigma_a)) or float(sigma_a) < 0:
         return {"coherent": None, "incoherent": None}
     if float(sigma_a) == 0.0:
@@ -1734,9 +1758,18 @@ def dr_limits(n_ant: int, sigma_a: Optional[float]) -> Dict[str, Any]:
 
 def combined_dr_limit(per_eb: Dict[Any, Dict[str, Any]], weights: Dict[Any, float]) -> Dict[str, Any]:
     """The limit of the combined image, ``1/DR^2 = sum (w_k / DR_k)^2`` over the EBs with a measured sigma_a (those
-    with sigma_a = 0 keep their weight and add nothing; the EBs without one are left out and named). The qa's rule
-    (``asebi.amplitude.combined_dr_limit``): ``per_eb`` {EB: record with ``dr_limit``},
-    ``weights`` {EB: w_k}. Pure."""
+    with sigma_a = 0 keep their weight and add nothing; the EBs without one are left out and named). The weights
+    are normalised over the EBs used.
+
+    Args:
+        per_eb: {EB: record with ``dr_limit``, the dict of :func:`dr_limits`}.
+        weights: {EB: w_k} (:func:`eb_weight_fractions`).
+
+    Returns:
+        dict: ``coherent`` and ``incoherent`` (None when no EB has a finite limit), for each the EBs used
+        (``coherent_ebs``, ``incoherent_ebs``) and left out (``coherent_left_out``, ``incoherent_left_out``),
+        ``unlimited_ebs`` and ``unlimited`` (some EB has sigma_a = 0 and no EB limits the coherent value). Pure.
+    """
     out: Dict[str, Any] = {}
     lims = {eb: (rec.get("dr_limit") or {}) for eb, rec in per_eb.items()}
     ebs = list(per_eb) + [eb for eb in weights if eb not in per_eb]
@@ -1759,7 +1792,7 @@ def combined_dr_limit(per_eb: Dict[Any, Dict[str, Any]], weights: Dict[Any, floa
 def eb_weight_fractions(vs: "_so.VisSummary") -> Dict[int, float]:
     """Each EB's share of the data weight, the w_k of the combined limit when the caller gives none: the sum of the
     rows' weight in gaincal's solution time (``VisSummary.w``, both parallel hands, the natural weight tclean sums;
-    the model power ``P`` when the summary has no ``w``). ASEBI passes its own Stokes I fractions."""
+    the model power ``P`` when the summary has no ``w``). A caller may pass its own fractions instead."""
     w = vs.w if vs.w is not None else vs.P
     tot = float(np.sum(w))
     return {int(o): (float(np.sum(w[vs.obs == o])) / tot if tot > 0 else 0.0) for o in np.unique(vs.obs)}
@@ -1806,9 +1839,11 @@ def precondition_effect(scatter: Dict[int, Dict[str, Any]], n_ant: Dict[int, int
     return rec
 
 
-#: The keys of ``selfcal.amplitude_stage`` in ASEBI's record schema.
+#: The keys of the ``selfcal.amplitude_stage`` record (:func:`stage_record`).
 RECORD_KEYS = ("attempted", "decision", "reason", "preconditions", "per_eb", "candidates", "table", "checks",
                "products")
+#: Keys of the ``preconditions`` record of :func:`stage_record`: the depth rule, the stop of the mask growth, the
+#: peak SNR, the coherent and incoherent DR limits, the limiting term and the baseline-length trend test (E3b).
 PRECONDITION_KEYS = ("depth_rule_met", "mask_growth_stopped", "peak_snr", "dr_lim_coherent", "dr_lim_incoherent",
                      "limiting", "uv_trend")
 
@@ -1817,12 +1852,15 @@ def stage_record(decision: str, reason: str, preconditions: Dict[str, Any],
                  rec: Optional[Dict[str, Any]] = None, table: Optional[Dict[str, Any]] = None,
                  checks: Optional[Dict[str, Any]] = None,
                  products: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """The engine's part of ``selfcal.amplitude_stage`` with the keys of ASEBI's record schema.
+    """The engine's part of the ``selfcal.amplitude_stage`` record, with the keys of :data:`RECORD_KEYS`.
 
     ``decision``: "apply" | "reject" | "not_attempted"; ``rec``: :func:`evaluate_stage`'s record (per_eb and
     candidates; ``common_mode_rms`` added per EB); ``preconditions`` is cut to the schema's keys, with ``uv_trend``
     (E3b, :func:`uv_trend_test`) taken from ``rec`` when the caller has none (None when E3b was not reached). The caller adds
     its own checks (flux network, DR, symmetric residual, F_corr, weights) and products. Pure.
+
+    Raises:
+        ValueError: if ``decision`` is not "apply", "reject" or "not_attempted".
     """
     if decision not in ("apply", "reject", "not_attempted"):
         raise ValueError(f"decision must be apply, reject or not_attempted; got {decision!r}")

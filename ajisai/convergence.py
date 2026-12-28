@@ -35,7 +35,7 @@ limit cycle; 10 is six times above 1.62. In a runaway example (first CLEAN of th
 loop, dirty peak 0.257 Jy/beam, which is also its first start peak) the residual after the last major cycle of
 tclean calls 3, 4 and 5 was 1.49, 21.0 and 330 Jy/beam: the factor of 10 (2.57 Jy/beam) stops the CLEAN after call
 4, with the model that the next call would have read from disk at -24.2 Jy, where the factor of 1000 (257 Jy/beam)
-stopped it after call 5, at 358.7 Jy. In the 7 CLEANs of the arm that converged no start peak exceeded the first one
+stopped it after call 5, at 358.7 Jy. In the 7 CLEANs of the same test that converged no start peak exceeded the first one
 and the last residual was at most 0.005 of it. Replayed on 2582 CLEANs of 197 CASA logs (test runs and runs on real
 data), the test fired only on 4 runaways of another self-calibration tool, which tclean had stopped
 itself (stop code 5; residual 971 to 6730 Jy/beam on dirty peaks of 0.061 to 0.076 Jy/beam); in the others no start
@@ -45,10 +45,10 @@ The model flux of a minor-cycle summary is the minor cycle's own figure: in mtmf
 to disk (for example, 5.11 Jy at the end of call 5, 358.7 Jy when call 6 read the model back), so the
 watch sums the model images when it stops a runaway (``model_flux_on_disk_jy`` in the diagnosis). The flux of the Taylor term 1 (``Total flux by Taylor coefficient``, mtmfs) is read and recorded, and a
 value that is not finite stops the CLEAN; a finite one has no bound of its own (the corpus has no figure for it):
-a runaway of term 1 is stopped when it reaches the residual of term 0. In the example, both ran away together. the
+a runaway of term 1 is stopped when it reaches the residual of term 0. In the example, both ran away together: the
 term-0 residual after each call grew 11.5 to 20.9 times per call from call 2 on, while the ratio of the term-1 to
 the term-0 model flux went from -0.06 to +0.66 (calls 1 to 3) to -1.4 (call 4) and -21 to -34 (calls 5 to 7); in
-the other simulation of that day that ran away it was -182 at call 4, after which the factor of 10 stops it.
+another simulation that ran away it was -182 at call 4, after which the factor of 10 stops it.
 
 A restored image (the images of the self-cal loop and the final image) is judged by the image test of
 :mod:`ajisai.core` with ``IMAGE_RUNAWAY_FACTOR`` (1000 times the dirty image's peak) and
@@ -115,7 +115,7 @@ def minor_cycles(lines: Sequence[str], imagename: str) -> List[Dict[str, float]]
         imagename: the image name as tclean logs it (a trailing "/" is ignored).
 
     Returns:
-        One dict per minor cycle, in log order: ``iters`` (the iteration counter after the cycle),
+        list of dict: one dict per minor cycle, in log order, with ``iters`` (the iteration counter after the cycle),
         ``iters_done`` (``after - before``: their sum is the call's total whether CASA counts per cycle or
         cumulatively), ``model_before``/``model_after`` (total model flux, Jy, as the minor cycle reports it: in
         mtmfs the minor cycle's own figure, which can differ from the model written to disk) and
@@ -263,11 +263,11 @@ def runaway_reference(dirty_peak_jy: Optional[float], first_start_peak_jy: Optio
     Args:
         dirty_peak_jy: peak of the dirty image of the run (Jy/beam); None, not finite or not positive: not used.
         first_start_peak_jy: the peak residual at the start of the CLEAN's first minor cycle when that cycle starts
-        from the dirty image of the data (Jy/beam); None for a CLEAN that continues another one or starts from
-        a model (its first residual is not the data's peak).
+            from the dirty image of the data (Jy/beam); None for a CLEAN that continues another one or starts from
+            a model (its first residual is not the data's peak).
 
     Returns:
-        ``ref_peak_jy`` (None when neither is known) and ``ref_from`` ("dirty_peak", "first_start_peak" or None).
+        dict: ``ref_peak_jy`` (None when neither is known) and ``ref_from`` ("dirty_peak", "first_start_peak" or None).
     """
     dirty, first = _positive(dirty_peak_jy), _positive(first_start_peak_jy)
     if dirty is None and first is None:
@@ -295,13 +295,13 @@ def residual_runaway(cycles: Sequence[Dict[str, Any]], dirty_peak_jy: Optional[f
     Args:
         cycles: minor-cycle summaries from :func:`minor_cycles` (all calls of one CLEAN, in order).
         dirty_peak_jy: peak of the dirty image of the same data and weighting (Jy/beam); None, not finite or not
-        positive: not used.
+            positive: not used.
         factor: the runaway factor (``RUNAWAY_PEAK_FACTOR``).
         stopcode: tclean's stop code of the last call (recorded only).
         final_peak_jy: the peak residual after the last major cycle (:func:`final_peak`, or the residual image);
-        None: not read.
+            None: not read.
         first_start_peak_jy: the CLEAN's first start peak when its first minor cycle starts from the dirty image
-        of the data; None: not used (a CLEAN that continues another one, or starts from a model).
+            of the data; None: not used (a CLEAN that continues another one, or starts from a model).
 
     Returns:
         None, or the diagnosis (``kind`` "residual_runaway", the cycle, its peak residual, the reference, ``reason``;
@@ -382,7 +382,9 @@ def casa_stop_pathology(stopcode: Optional[int], cycles: Sequence[Dict[str, floa
         floor_jy: noise floor (Jy/beam, :func:`noise_floor`); 0 disables the noise test.
 
     Returns:
-        None, or the diagnosis (``kind`` "casa_divergence", stop code, residuals, ``reason``).
+        None when the stop code is None or not a divergence stop, when ``cycles`` is empty, or when the lowest
+        start peak is below ``floor_jy``; otherwise the diagnosis (``kind`` "casa_divergence", stop code, residuals,
+        ``reason``).
     """
     if stopcode is None or int(stopcode) not in CASA_DIVERGENCE_STOPCODES or not cycles:
         return None

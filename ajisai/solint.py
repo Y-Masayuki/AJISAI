@@ -1992,7 +1992,10 @@ def solve_phases(Y: np.ndarray, Q: np.ndarray, refant: Optional[int] = None,
                  ) -> Tuple[np.ndarray, np.ndarray]:
     """Phase-only antenna solutions maximising ``Re sum_ij Y_ij e^{-i(phi_i - phi_j)}``.
 
-    Each iteration updates ``phi_i <- arg sum_j sum_k w V M* e^{i phi_j}``.
+    Each iteration updates ``phi_i <- arg sum_j sum_k w V M* e^{i phi_j}``. Every second iteration the new
+    phasor is averaged with the previous one (``g <- (g + g_new) / |g + g_new|``) to damp a two-cycle
+    oscillation. The loop stops after ``n_iter`` iterations or when the largest change of a unit phasor falls
+    below ``tol``.
 
     ``Y``: (n_units, n_ant, n_ant) Hermitian sums ``sum w V M*`` (row i,
     column j = baseline i-j); ``Q``: the same shape, ``sum w |M|^2`` (0 where
@@ -2855,8 +2858,8 @@ def corrected_improvement(dV_raw: float, corr_cand: float, T_cand: float,
                           T_prev: Optional[float], corr_prev: float = 0.0) -> Dict[str, Any]:
     """Loss-table corrected held-out improvement with the conditional two-sided correction.
 
-    Use ``L(T_cand) - L(T_ref)`` when ``T_cand <= T_prev`` and
-    ``L(T_cand)`` for longer intervals.
+    Use ``L(T_cand) - L(T_prev)`` (the corrections ``corr_cand`` and ``corr_prev``) when ``T_cand <= T_prev`` and
+    ``L(T_cand)`` alone for longer intervals.
 
     ``improvement = -dV_raw + corr_cand - (corr_prev if T_cand <= T_prev)``.
     Stage 1 (no previous stage, ``T_prev=None``) corrects the candidate only.
@@ -2931,7 +2934,9 @@ def acceptance(stage: int, improvement_corr: float, sigma: float) -> Dict[str, A
     ``stage``: the stage number (1 = one solution per EB); ``improvement_corr``:
     the loss-corrected held-out improvement (:func:`corrected_improvement`);
     ``sigma``: its paired jackknife sigma. Returns ``accept``, ``threshold``
-    and ``reason``, and for a later stage also ``noop``. Pure.
+    and ``reason``, for a later stage also ``noop``, and ``sigma_unusable``
+    (always at stage 1; at a later stage when sigma is not finite or not
+    positive). Pure.
     """
     sig = float(sigma) if np.isfinite(sigma) else 0.0
     if stage == 1:
@@ -3120,7 +3125,8 @@ def a2prime_record(stage: int, improvement_corr: Optional[float], pm_held: Optio
 
 def combine_spw_decision(snr_per_spw: float, snr_combined: float,
                          threshold: float = G1_SNR_MIN) -> Dict[str, Any]:
-    """Whether to add 'spw' to combine for the chosen solint (the abolished rule; no longer recorded or applied).
+    """Whether to add 'spw' to combine for the chosen solint (a former rule, no longer recorded or applied:
+    the pipeline uses the window grouping tests of :func:`evaluate_stage`).
 
     With the default threshold, combine only when the per-spw SNR(T) < 5 and the combined
     SNR(T) >= 5. Estimating the per-spw SNR as ``snr_combined / sqrt(n_spw)`` assumes
@@ -3331,9 +3337,8 @@ def separate_shared_labels(per_observation: Dict[int, Sequence[int]], labels_by_
     cluster of the lowest
     observation keeps the label unless another cluster has no such spw (then the first of those keeps it). A cluster
     left without a free spw keeps the label: :func:`label_reference_frequencies` then writes the union's value and
-    lists the conflict (warned). Returns {"moves": [{"observation", "from", "to", "nu_ref_hz"}], "rule"}; the core
-    makes the moves in the table (``AJISAI._relabel_caltable_spws``). The rule of
-    ``asebi.apply.separate_shared_labels``.
+    lists the conflict (warned). Returns {"moves": [{"observation", "from", "to", "nu_ref_hz"}], "rule"}; the
+    pipeline (:mod:`ajisai.core`) makes the moves in the calibration table.
     """
     groups = _label_groups(per_observation, labels_by_obs, spws_by_obs)
     used = set(int(x) for v in labels_by_obs.values() for x in v)
@@ -3465,10 +3470,12 @@ def _label_values(groups: Dict[int, Dict[int, List[int]]], spw_freq_hz: Dict[int
 
 
 def g3_short_baseline_ratio(vs: VisSummary, fraction: float = 0.2) -> Dict[int, Dict[str, float]]:
-    """G3 quantity: data/model flux ratio on the shortest 20 % of the baselines, per EB.
+    """G3 quantity: data/model flux ratio on the shortest ``fraction`` of the baselines (default 0.2), per EB.
 
-    Compare the ratio before and after the stage. A change above max(3 sigma, 1 %)
-    rejects an amplitude stage and is recorded for phase stages.
+    Compare the ratio before and after the stage (:func:`g3_compare`). A change above max(3 sigma, 1 %)
+    rejects an amplitude stage and is recorded for phase stages. Returns {observation: {``ratio``, ``sigma``,
+    ``uvdist_limit_m``}}; an empty dict when the summary has no ``uvdist_m``, and an EB without model power on
+    its shortest baselines is left out.
     """
     out: Dict[int, Dict[str, float]] = {}
     if vs.uvdist_m is None:
@@ -3512,7 +3519,8 @@ def g3_compare(before: Dict[int, Dict[str, float]], after: Dict[int, Dict[str, f
 # One stage
 # ============================================================================
 
-#: For later stages, "walk_ab" (default) widens the evaluated window while rule A's pick is
+#: For later stages, "walk_ab" (the pipeline default, ``GainCalConfig.h3_rule``; :func:`evaluate_stage` itself
+#: defaults to "ajisai") widens the evaluated window while rule A's pick is
 #: at its edge (:func:`walk_ab`). The "ajisai" rule keeps the initial window
 #: (the predicted best, its neighbours, the EB and rule B's candidate).
 H3_RULES = ("walk_ab", "ajisai")
@@ -3651,8 +3659,9 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
     under ``"_"``.
 
     Spectral windows: ``combine_spw`` is
-    the stage's default spw mode (``spw_mode``: "spw", "bb" or "all"),
-    used for the candidate selection. ``spw_modes`` lists alternative modes
+    the stage's default spw mode, used for the candidate selection: False
+    (the default) or None gives "spw", True gives "all", and a string must
+    be one of "spw", "bb" or "all" (:func:`spw_mode`). ``spw_modes`` lists alternative modes
     to score at the chosen interval on the same held-out rows; an alternative
     replaces the default only when its held-out coherence, corrected for the
     thermal loss of the half-data solve, exceeds the default's by more than
@@ -3670,11 +3679,15 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
     The record is absent unless G1 fails per spw.
     ``spw_fallback=False`` turns this off (``gaincal.spw_mode`` "spw" forced).
 
-    ``h3``: "walk_ab" chooses the
+    ``h3`` (:data:`H3_RULES`): "walk_ab" chooses the
     interval of a later stage with :func:`walk_ab` on the held-out curve
-    (candidates evaluated on demand). The "ajisai" setting applies rules A/B to the
-    initial window. The record is ``rec["h3"]``. The evaluation uses the loss
-    table bound by :class:`loss_table` (the CASA table by default).
+    (candidates evaluated on demand). The "ajisai" setting (the default of
+    this function) applies rules A/B to the initial window. The record is
+    ``rec["h3"]``. The evaluation uses the loss table bound by
+    :class:`loss_table` (the CASA table by default).
+
+    Raises ``ValueError`` when ``h3`` is not in :data:`H3_RULES` or
+    ``combine_spw`` is not a known spw mode.
     """
     if h3 not in H3_RULES:
         raise ValueError(f"h3 must be one of {H3_RULES}; got {h3!r}")

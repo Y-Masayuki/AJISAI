@@ -4,6 +4,17 @@ All notable changes to AJISAI are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Documentation
+
+- The API reference covers every public configuration field, function and result with its parameters, returns and
+  exceptions as the code has them. Outdated statements are corrected: several execution blocks per run, the stage count
+  of the data schedule, and the names that give the same quality metric.
+- The multi-field examples write each field to its own directory.
+- The installation guide lists which Python goes with which CASA version.
+- The paper's references give the author lists of Blackburn et al. (2019) and Pesce et al. (2024) as published.
+
 ## [0.3.4] - 2026-12-18
 
 A metadata release. The code is that of 0.3.3: the same data and configuration give the same results.

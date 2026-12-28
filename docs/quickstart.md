@@ -40,7 +40,8 @@ With these defaults, AJISAI works on copies and leaves the input MS intact.
 
 ## What you get back
 
-Use the returned `AJISAI` object to review the run.
+Use the returned `AJISAI` object to review the run. Its attributes are
+listed in the [API reference](api/ajisai.rst).
 
 ```python
 print(aj.workdir)               # output directory (./ajisai_<projname>/)

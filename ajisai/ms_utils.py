@@ -155,7 +155,6 @@ def _smallest_even_5_smooth_at_least(n: int) -> int:
     The image size rule (pick_cell_imsize, the default imsize of a run). An odd size such as 375, 1125 or 1875 is
     5-smooth, but tclean's mosaic gridder (dishes of more than one diameter, as 12 m + 7 m) stops at the first PSF on
     it with "FFT2D does not deal with odd numbers on x-y plane" (CASA 6.5.6 and 6.7.4: 1875 pixels fail, 1920 pass).
-    The same rule as ASEBI's linecube.smallest_even_5_smooth_at_least.
 
     ``n`` is a pixel count (a float is rounded up). Returns the image size in pixels.
 
@@ -739,7 +738,8 @@ def get_uv_max(vis: str, field: Optional[str] = None) -> Dict[str, Any]:
     result is ``u_max = max over spw of max|uv| (m) * f_max / c`` with
     ``f_max`` the highest channel frequency that has unflagged data in the
     counted rows. ``vis`` is the measurement set (read-only) and ``field`` a
-    FIELD_ID or field name (None: all fields).
+    FIELD_ID or field name (None: all fields). A field name selects the first
+    FIELD row with that name only.
 
     Returns
     -------
@@ -747,6 +747,14 @@ def get_uv_max(vis: str, field: Optional[str] = None) -> Dict[str, Any]:
         ``u_max_lambda``, ``baseline_m`` (``|uv|`` of the longest counted row),
         ``freq_hz`` (f_max of the spw giving u_max), ``spw``, ``fmin_hz``
         (lowest unflagged channel frequency over all spws), ``fmax_hz``.
+
+    Raises
+    ------
+    ValueError
+        If a field name is not in the FIELD table, or if no unflagged
+        cross-correlation row remains (:func:`uv_max_from_maxima`).
+    RuntimeError
+        If casatools is not available.
     """
     _require_casa()
     fid = _field_id_for(vis, field)
@@ -834,9 +842,8 @@ def stokes_i_weight_sum(vis: str, field: Optional[str] = None,
     channels where both parallel hands are unflagged, of ``w_p + w_q``
     (with a single parallel hand, ``w_p``), WEIGHT_SPECTRUM on the rows where
     it is defined and WEIGHT elsewhere (:func:`weight_column_queries`); a
-    zero weight is not a flag, autocorrelations do not count. The same rule
-    as ASEBI's ``engines.common.stokes_i_weight_sum``; AJISAI passes the
-    imaged field. Under CASA 6.5.1 it equals tclean's sumwt to better than
+    zero weight is not a flag, autocorrelations do not count. AJISAI passes
+    the imaged field. Under CASA 6.5.1 it equals tclean's sumwt to better than
     1e-8 with unequal hand weights, one-hand and channel flags and
     per-channel weights (``tests/test_casa_imaging_checks.py``).
 
@@ -1132,7 +1139,12 @@ def _update_scan_bounds(bounds: Dict[Tuple[int, int], Tuple[float, float]], obs,
 
 
 def get_antenna_rows(vis: str):
-    """NAME, STATION and (n, 3) ITRF positions in ANTENNA row order."""
+    """NAME, STATION and positions of every ANTENNA row, in row order.
+
+    Returns a tuple ``(names, stations, positions)``: two lists of str and a
+    numpy array of shape (n, 3) with the geocentric ITRF X, Y, Z in metres.
+    Raises ``RuntimeError`` if casatools is not available.
+    """
     _require_casa()
     tb = casatools.table()
     tb.open(str(vis) + "/ANTENNA")
@@ -1144,7 +1156,31 @@ def get_antenna_rows(vis: str):
 
 
 def get_antenna_positions(vis: str) -> Dict[str, np.ndarray]:
-    """Last position per name for the baseline-length distribution only."""
+    """Antenna positions by name from the ANTENNA table.
+
+    Parameters
+    ----------
+    vis : str
+        Path to the MeasurementSet (read-only).
+
+    Returns
+    -------
+    dict
+        ``{name: position}`` with str keys and numpy.ndarray values. Each position is a copy of the ANTENNA
+        POSITION cell: shape (3,), geocentric ITRF X, Y, Z in metres.
+
+    Raises
+    ------
+    RuntimeError
+        If casatools is not available.
+
+    Notes
+    -----
+    When several ANTENNA rows share a NAME, the position of the last such
+    row is kept and a ``UserWarning`` is issued. Use
+    :func:`get_antenna_rows` for the positions of every row. The pipeline
+    uses this function only for the baseline-length distribution.
+    """
     names, _, positions = get_antenna_rows(vis)
     out = {name: pos.copy() for name, pos in zip(names, positions)}
     if len(out) < len(names):
@@ -1607,12 +1643,48 @@ def _display_fractions(names, counts):
 
 
 def flag_fractions_by_name(ant_names, ant1, ant2, fully_flagged) -> Dict[str, float]:
-    """Display totals pooled by name."""
+    """Fully flagged fractions per antenna name from row arrays, pooled over rows with the same name.
+
+    ``ant_names`` are the ANTENNA names in row order, ``ant1``/``ant2`` the
+    antenna ids of each visibility row and ``fully_flagged`` a bool per row
+    (:func:`flag_counts_by_id`, :func:`flag_fractions_by_id`).
+    """
     return _display_fractions(ant_names, flag_counts_by_id(len(ant_names), ant1, ant2, fully_flagged))
 
 
 def get_antenna_flag_stats(vis: str, field: Optional[str] = None) -> Dict[str, float]:
-    """Name totals for display and the baseline-length distribution."""
+    """Fraction of fully flagged visibility rows per antenna name.
+
+    Parameters
+    ----------
+    vis : str
+        Path to the MeasurementSet (read-only).
+    field : str or int, optional
+        FIELD_ID or field name (a name selects the first FIELD row with that
+        name). None counts all fields.
+
+    Returns
+    -------
+    dict
+        ``{antenna name: fraction}`` (str to float) in [0, 1]: the number of MAIN rows of
+        that antenna (either end; an autocorrelation counts once) whose FLAG
+        is true in every correlation and channel (FLAG_ROW is not used),
+        divided by the number of its rows. ANTENNA rows with the same name
+        are pooled. An antenna with no rows gets 1.0.
+
+    Raises
+    ------
+    ValueError
+        If a field name is not in the FIELD table.
+    RuntimeError
+        If casatools is not available.
+
+    Notes
+    -----
+    The pipeline uses these fractions for display (the reference-antenna
+    figure) and for the baseline-length distribution; the per-row counts
+    are :func:`get_antenna_flag_counts`.
+    """
     counts = get_antenna_flag_counts(vis, field)
     names, _, _ = get_antenna_rows(vis)
     return _display_fractions(names, counts)
@@ -1665,12 +1737,26 @@ def get_baseline_at_percentile(
 
     Replaces a focused subset of analysisUtils.getBaselineStats.
 
-    percentile : 0..100; e.g. 5 = 5th percentile (shortest), 90 = 90th
-                 percentile (close to longest), 50 = median.
-    unflagged  : exclude almost fully flagged antennas
-                 (see :func:`get_baseline_lengths`).
+    Parameters
+    ----------
+    vis : str
+        Path to the MeasurementSet (read-only).
+    percentile : float
+        0 to 100; for example 5 = 5th percentile (shortest), 90 = 90th
+        percentile (close to longest), 50 = median.
+    unflagged : bool
+        Exclude almost fully flagged antennas (see
+        :func:`get_baseline_lengths`).
 
-    Raises ``RuntimeError`` when the MS has no baseline.
+    Returns
+    -------
+    float
+        The baseline length (m) at ``percentile``.
+
+    Raises
+    ------
+    RuntimeError
+        If the MS has no baseline, or if casatools is not available.
     """
     lengths = get_baseline_lengths(vis, unflagged=unflagged)
     if lengths.size == 0:
@@ -1760,6 +1846,14 @@ def pick_cell_imsize(
         ``pb_freq_hz``, ``dish_diameter_m``, ``dish``, ``fov_arcsec``,
         ``baseline_m``, ``freq_hz``, ``uv_max`` (None for the percentile
         rule), and ``justification``.
+
+    Raises
+    ------
+    ValueError
+        If ``rule`` is not in ``CELL_RULES``, or (umax rule) if no unflagged
+        baseline remains (:func:`get_uv_max`).
+    RuntimeError
+        If casatools is not available or the MS has no baseline.
     """
     _require_casa()
     if rule not in CELL_RULES:
@@ -2356,6 +2450,12 @@ def rad_to_radec(
         separator between RA and Dec.
     precision
         decimal places on the seconds field (or on the degrees).
+
+    Returns
+    -------
+    str
+        ``RA<delimiter>Dec``, sexagesimal (``hms_dms=True``) or decimal
+        degrees with RA in [0, 360).
     """
     if hms_dms:
         return f"{format_ra(ra_rad, precision)}{delimiter}{format_dec(dec_rad, precision)}"
@@ -2467,13 +2567,16 @@ def icrs_to_j2000(coord_str: str, precision: int = 7) -> str:
 # Self-test (run on a known MS to verify pickCellSize agreement)
 # ============================================================================
 def test_pick_cell_imsize(vis: str, verbose: bool = True) -> Dict[str, Any]:
-    """Smoke test against the validated analysisUtils output.
+    """Self-check of the percentile sizing rule against analysisUtils for one reference MS.
 
-    Reference (analysisUtils, 232 GHz, 90-percentile baseline 3293.48 m):
+    The reference values (analysisUtils, 232 GHz, 90-percentile baseline
+    3293.48 m) are meaningful only for the matching reference data::
+
         cellsize = 0.0081 arcsec
         imsize   = [4800, 4800]
 
-    Run from CASA with the test MS:
+    Run from CASA with the test MS::
+
         from ajisai.ms_utils import test_pick_cell_imsize
         test_pick_cell_imsize("/path/to/test.ms")
 

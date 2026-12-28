@@ -28,19 +28,9 @@ Baseline statistics
 Cell size and image size
 ------------------------
 
-.. py:function:: pick_cell_imsize(vis, npix_per_beam=10, max_baseline_percentile=90.0, pb_level=0.2, intent="OBSERVE_TARGET#ON_SOURCE", diameter_m=None, obscuration_m=ALMA_DISH_OBSCURATION_M, taper_db=ALMA_DEFAULT_TAPER_DB, uvtaper=(), rule="umax", field=None, samples_per_umax=CELL_SAMPLES_PER_UMAX)
+.. autofunction:: ajisai.ms_utils.pick_cell_imsize
 
-   Return ``cell_arcsec``, ``imsize_xy``, beam estimates and supporting
-   measurements. The default cell is ``1/(5 u_max)`` radians. The image
-   covers the smallest dish's primary beam to 20% response. Tapering
-   changes the predicted beam and affects the derived cell only under
-   the percentile rule.
-
-.. py:function:: get_uv_max(vis, field=None)
-
-   Return the maximum usable projected UV distance in wavelengths.
-   Within each window, use its longest unflagged projected distance
-   and highest usable frequency. Then take the maximum across windows.
+.. autofunction:: ajisai.ms_utils.get_uv_max
 
 .. autofunction:: ajisai.ms_utils.cell_from_umax
 
@@ -52,11 +42,7 @@ Cell size and image size
 
 .. autofunction:: ajisai.ms_utils.smallest_dish_diameter
 
-.. py:function:: test_pick_cell_imsize(vis, verbose=True)
-
-   Run the percentile sizing rule on a reference MS and return the
-   result. Verbose mode prints comparisons with the reference values.
-   These checks are meaningful only for the matching reference data.
+.. autofunction:: ajisai.ms_utils.test_pick_cell_imsize
 
 
 Antenna queries
@@ -65,6 +51,20 @@ Antenna queries
 .. autofunction:: ajisai.ms_utils.get_antenna_positions
 
 .. autofunction:: ajisai.ms_utils.get_antenna_flag_stats
+
+.. autofunction:: ajisai.ms_utils.get_antenna_rows
+
+.. autofunction:: ajisai.ms_utils.get_antenna_ids_with_rows
+
+.. autofunction:: ajisai.ms_utils.get_antennas_with_rows
+
+.. autofunction:: ajisai.ms_utils.get_antenna_flag_counts
+
+.. autofunction:: ajisai.ms_utils.flag_counts_by_id
+
+.. autofunction:: ajisai.ms_utils.flag_fractions_by_id
+
+.. autofunction:: ajisai.ms_utils.flag_fractions_by_name
 
 
 Coordinate utilities
@@ -90,6 +90,8 @@ Coordinate utilities
 
 .. autofunction:: ajisai.ms_utils.convert_direction
 
+.. autofunction:: ajisai.ms_utils.angular_offset_mas
+
 
 Directions in the FIELD and SOURCE tables
 -----------------------------------------
@@ -107,6 +109,29 @@ Directions in the FIELD and SOURCE tables
 .. autofunction:: ajisai.ms_utils.write_field_direction
 
 .. autofunction:: ajisai.ms_utils.field_direction_offsets
+
+
+Visibility summaries and weights
+--------------------------------
+
+These readers serve the held-out evaluation and the imaging checks of the
+pipeline.
+
+.. autofunction:: ajisai.ms_utils.read_vis_summary
+
+.. autofunction:: ajisai.ms_utils.spectral_window_info
+
+.. autofunction:: ajisai.ms_utils.spectral_window_bandwidths
+
+.. autofunction:: ajisai.ms_utils.spws_with_data
+
+.. autofunction:: ajisai.ms_utils.stokes_i_weight_sum
+
+.. autofunction:: ajisai.ms_utils.weight_column_queries
+
+.. autofunction:: ajisai.ms_utils.visibility_weight_blocks
+
+.. autofunction:: ajisai.ms_utils.uv_klambda
 
 
 Module-level helper for users
