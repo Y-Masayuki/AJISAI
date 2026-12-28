@@ -6,6 +6,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Reading a measurement set and keeping the stages of the loop take less memory: the columns are read and joined one at
+  a time, temporaries are released once used, and later stages share the arrays that do not change. The results are the
+  same bit for bit.
+
 ### Documentation
 
 - The API reference covers every public configuration field, function and result with its parameters, returns and
