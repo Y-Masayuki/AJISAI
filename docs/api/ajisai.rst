@@ -72,10 +72,13 @@ Main class and configuration
       replace the delivered image and add a separate final MS.
 
       Raises ``FileNotFoundError`` when ``vis`` does not exist,
-      ``ValueError`` for an invalid configuration (checked before any file
-      is written) and ``RuntimeError`` when a step fails, e.g. a
-      self-calibration CLEAN stopped by the convergence watch. Whatever the
-      outcome, ``justification.json`` is written before the exception
+      ``ValueError`` for an invalid configuration and ``RuntimeError`` when
+      a step fails, e.g. a self-calibration CLEAN stopped by the convergence
+      watch. The input and the configuration are checked first: a run
+      refused there writes and removes nothing, so there is no
+      ``justification.json``. After a later failure ``justification.json``
+      holds what was measured and decided until then, with the type and the
+      message of the exception under ``error``, and the exception
       propagates.
 
    .. py:method:: select_refant()
@@ -91,7 +94,8 @@ Main class and configuration
 
       Return the index (into :attr:`metrics`) with the largest finite
       configured metric, or -1 when no iteration has a finite value.
-      Fixed mode uses this method. Data mode selects the last accepted
+      Fixed mode uses this method; -1 leaves the run without final products.
+      Data mode selects the last accepted
       stage or the initial CLEAN.
 
    .. py:method:: selfcal_summary()
