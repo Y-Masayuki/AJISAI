@@ -42,6 +42,9 @@ Released under the MIT License.
 # ============================================================================
 from __future__ import annotations
 
+import contextlib
+import functools
+import inspect
 import json
 import math
 import os
@@ -58,7 +61,8 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from astropy.io import fits
-from astropy.stats import sigma_clipped_stats
+from astropy.stats import sigma_clip, sigma_clipped_stats
+from astropy.utils.exceptions import AstropyUserWarning
 
 # CASA imports are guarded so that this module can be imported in test
 # environments without CASA installed. Methods that actually need CASA
@@ -464,6 +468,10 @@ FIXED_SCHEDULE_STEPS: Tuple[SelfcalStep, ...] = (
 SELFCAL_MODES = ("data", "fixed")
 #: The amplitude stage of mode="data" (``SelfcalSchedule.amplitude``): "never" or "conditional".
 AMPLITUDE_SCHEDULES = ("never", "conditional")
+#: What a run does with an iteration anomaly (``AJISAIConfig.on_iter_anomaly``): it is recorded and warned about.
+ITER_ANOMALY_ACTIONS = ("log_only",)
+#: The gain types a step solves for (``SelfcalStep.calmode``): phase, amplitude, both.
+STEP_CALMODES = ("p", "a", "ap")
 
 
 @dataclass(frozen=True)
@@ -705,6 +713,14 @@ def _clip_correction(sigma: float) -> float:
     return clipped_std_ratio(sigma) if float(sigma) > math.sqrt(3.0) else 1.0
 
 
+def _n_after_clipping(data, sigma: float, maxiters: int) -> int:
+    """The number of finite pixels that the clipping of ``sigma_clipped_stats`` keeps (same centre, scale, limits)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", AstropyUserWarning)       # the blanked pixels: said by the statistics already
+        kept = sigma_clip(data, sigma=sigma, maxiters=maxiters, cenfunc="median", stdfunc="std", masked=False)
+    return int(np.isfinite(kept).sum())
+
+
 def compute_rms(
     fitsfile: str,
     method: str = "sigma_clip_excl",
@@ -786,7 +802,7 @@ def compute_rms(
     -------
     dict
         Keys: ``rms`` (RMS in Jy/beam), ``method``, ``n_kept`` (pixels used
-        in the estimate), ``n_total_finite`` (finite pixels in the image),
+        in the estimate, those left by the clipping), ``n_total_finite`` (finite pixels in the image),
         ``justification`` (structured rationale for the justification log)
         and, only when ``min_beams`` is not reached, ``below_min_beams``
         (True; ``rms`` is then NaN).
@@ -817,7 +833,7 @@ def compute_rms(
         beams_rec = {"n_beams_outside": float(n_beams), "min_beams": min_beams,
                      "rms_rel_uncertainty": (1.0 / (2.0 * math.sqrt(n_beams)) if n_beams > 0 else None)}
         if min_beams is not None and not (n_beams >= float(min_beams)):
-            return {"rms": float("nan"), "method": method, "n_kept": n_outside, "n_total_finite": n_finite,
+            return {"rms": float("nan"), "method": method, "n_kept": 0, "n_total_finite": n_finite,
                     "below_min_beams": True,
                     "justification": dict(beams_rec, method="sigma_clip_excl (too few beams outside)",
                                           exclude_factor_beam=exclude_factor, beam_pix=float(img["beam_pix"]),
@@ -845,7 +861,7 @@ def compute_rms(
             masked, sigma=sigma, maxiters=maxiters,
             cenfunc="median", stdfunc="std",
         )
-        n_kept = int(np.isfinite(masked).sum())  # upper bound; sigma_clip may reject more
+        n_kept = _n_after_clipping(masked, sigma, maxiters)
         cc = _clip_correction(sigma)
         return {
             "rms": float(std) / cc,
@@ -882,7 +898,7 @@ def compute_rms(
         return {
             "rms": float(std) / cc,
             "method": method,
-            "n_kept": n_finite,
+            "n_kept": _n_after_clipping(data, sigma, maxiters),
             "n_total_finite": n_finite,
             "justification": {
                 "method": "sigma_clip",
@@ -963,7 +979,7 @@ def residual_image_rms(data, beam_pix: float, sigma: float = 3.0, maxiters: int 
         return out
     _, _, std = sigma_clipped_stats(x, sigma=sigma, maxiters=maxiters, cenfunc="median", stdfunc="std")
     cc = _clip_correction(sigma)
-    out.update(rms=float(std) / cc, clip_correction=cc, rel_uncertainty=1.0 / (2.0 * math.sqrt(n_beams)),
+    out.update(rms=float(std) / cc, n_kept=_n_after_clipping(x, sigma, maxiters), clip_correction=cc, rel_uncertainty=1.0 / (2.0 * math.sqrt(n_beams)),
                reason="the residual image's clipped rms (all finite pixels)")
     return out
 
@@ -2496,6 +2512,11 @@ def write_common_first_table(residual: str, common: str, vis: str, common_map: O
             "n_common_only": res["n_common_only"], "n_residual_only": res["n_residual_only"]}
 
 
+def interp_scales_phase(interp: str) -> bool:
+    """True when an applycal interpolation scales the phase with frequency (``PD`` in its time part, before the comma)."""
+    return "PD" in str(interp).split(",")[0]
+
+
 def strip_pd(interp: str) -> str:
     """The applycal time interpolation without the phase-delay scaling: 'linearPDperobs' -> 'linearperobs'."""
     return str(interp).replace("PD", "")
@@ -2962,8 +2983,88 @@ def _path_bytes(p: Path) -> int:
     return int(total)
 
 
+#: The user's inputs (MSs, images, region files) of the calls in progress: :func:`_safe_rmtree_path` refuses to
+#: remove them, anything inside them, and any directory that holds them. Set by :func:`_inputs_kept`.
+_KEPT_INPUTS: List[str] = []
+
+
+def _path_ids(path) -> set:
+    """What identifies one path: its absolute form as written, with every link resolved, and (when it exists) the
+    file itself (device and inode), which also covers other names of the same directory."""
+    out = {os.path.abspath(str(path)), os.path.realpath(str(path))}
+    try:
+        st = os.stat(str(path))
+        out.add((st.st_dev, st.st_ino))
+    except OSError:
+        pass
+    return out
+
+
+def paths_overlap(a, b) -> bool:
+    """True when ``a`` and ``b`` are the same file or directory or one lies inside the other, as written or with
+    every link resolved. Neither has to exist."""
+    def chain(path):
+        out = set()
+        for q in (os.path.abspath(str(path)), os.path.realpath(str(path))):
+            while True:
+                out |= _path_ids(q)
+                parent = os.path.dirname(q)
+                if parent == q:
+                    break
+                q = parent
+        return out
+    return bool(_path_ids(a) & chain(b) or _path_ids(b) & chain(a))
+
+
+def _refuse_own_files(inputs: Sequence[Tuple[str, Any]], files: Sequence[Any], what: str) -> None:
+    """ValueError when an input overlaps a file the call writes or removes. ``inputs``: (name, path); ``files``: the
+    paths; ``what``: the call, for the message. Reads and writes nothing."""
+    for name, path in inputs:
+        for f in files:
+            if paths_overlap(path, f):
+                raise ValueError(f"[AJISAI] {what}: {name} {path} is one of its own files, {f}, or holds or lies inside "
+                                 "it, and would be deleted or overwritten; choose another results_dir (or copy "
+                                 "the input elsewhere first)")
+
+
+@contextlib.contextmanager
+def _inputs_kept(paths: Sequence[Any]):
+    """While the block runs, :func:`_safe_rmtree_path` refuses to remove ``paths``."""
+    added = [str(p) for p in paths]
+    _KEPT_INPUTS.extend(added)
+    try:
+        yield
+    finally:
+        for p in added:
+            _KEPT_INPUTS.remove(p)
+
+
+def _keeps_inputs(what: str, files: Callable[[str], Sequence[str]], *names: str):
+    """Decorator of a function with ``results_dir``: the arguments ``names`` (a path, or a sequence of paths) are its
+    inputs. They must not overlap ``files(results_dir)`` (ValueError before anything is written) and are not removed
+    while it runs."""
+    def wrap(fn):
+        sig = inspect.signature(fn)
+
+        @functools.wraps(fn)
+        def call(*args, **kwargs):
+            given = sig.bind(*args, **kwargs).arguments
+            inputs = []
+            for n in names:
+                v = given.get(n)
+                inputs += [(n, str(x)) for x in ([] if v is None else [v] if isinstance(v, (str, os.PathLike)) else v)]
+            _refuse_own_files(inputs, files(str(given["results_dir"])), what)
+            with _inputs_kept([x for _, x in inputs]):
+                return fn(*args, **kwargs)
+        return call
+    return wrap
+
+
 def _safe_rmtree_path(path, reason: Optional[str] = None) -> None:
     """Remove a path (file or directory) within the workdir safely.
+
+    Raises RuntimeError, and removes nothing, when the path is an input of the
+    call in progress, lies inside one or holds one (:func:`paths_overlap`).
 
     Refuses to operate on paths outside any obvious working directory (i.e.,
     paths that resolve to something like '/' or contain no parent directory
@@ -2982,6 +3083,9 @@ def _safe_rmtree_path(path, reason: Optional[str] = None) -> None:
     if len(resolved.parts) < 3:
         warnings.warn(f"Refusing to rmtree suspicious path: {resolved}")
         return
+    for kept in _KEPT_INPUTS:
+        if paths_overlap(p, kept):
+            raise RuntimeError(f"[AJISAI] refused to remove {p}: it is, holds or lies inside the input {kept}")
     size = _path_bytes(p)
     if p.is_dir():
         shutil.rmtree(p, ignore_errors=True)
@@ -3624,9 +3728,17 @@ class AJISAI:
             CASA is not available, or a step failed, e.g. a self-calibration
             CLEAN stopped by the convergence watch.
 
-        Whatever the outcome, ``justification.json`` is written (with the
-        error) before an exception propagates.
+        An error found before the output directory is made (a missing ``vis``,
+        an invalid configuration, an input that the run would delete) writes
+        no file. After that, whatever the outcome, ``justification.json`` is
+        written before the exception propagates, with ``error`` = {``type``,
+        ``message``}.
         """
+        with _inputs_kept([self.cfg.vis] + [p for _, p in self._other_inputs()]):
+            return self._run()
+
+    def _run(self) -> "AJISAI":
+        """The steps of :meth:`run`."""
         self.justification["started_at"] = datetime.utcnow().isoformat() + "Z"
         self._t0 = time.time()
         n_deleted0 = len(_DELETIONS)
@@ -3668,6 +3780,7 @@ class AJISAI:
             self._write_summary()
         except BaseException as ex:
             failed = f"{type(ex).__name__}: {ex}"
+            self.justification["error"] = {"type": type(ex).__name__, "message": str(ex)}
             raise
         finally:
             self.justification["finished_at"] = datetime.utcnow().isoformat() + "Z"
@@ -3865,8 +3978,13 @@ Infrastructure
                 "mask_mode='interactive' is refused when caller='asebi' (viewer-free "
                 "operation); give a CRTF region file with mask_mode='user' instead"
             )
+        if cfg.on_iter_anomaly not in ITER_ANOMALY_ACTIONS:
+            raise ValueError(f"on_iter_anomaly must be one of {ITER_ANOMALY_ACTIONS}; got {cfg.on_iter_anomaly!r} "
+                             "(an anomaly is recorded and warned about; it does not stop the run)")
         self._validate_imaging_config()
         self._validate_schedule()
+        self._validate_phase_interp()
+        self._check_inputs_are_not_products()
         if cfg.imaging.mask_mode == "interactive":
             ver = _casa_version_string()
             warnings.warn(
@@ -3987,6 +4105,8 @@ Infrastructure
             raise ValueError(f"imaging.cell must be positive; got {img.cell!r}")
         if img.imsize is not None and min(_imsize_list(img.imsize)) < 1:
             raise ValueError(f"imaging.imsize must be positive; got {img.imsize!r}")
+        if int(img.stall_chunk_niter) < 1:
+            raise ValueError(f"imaging.stall_chunk_niter must be >= 1; got {img.stall_chunk_niter!r}")
         if int(img.nterms) < 1:
             raise ValueError(f"imaging.nterms must be >= 1; got {img.nterms!r}")
         if img.scales is not None and (len(img.scales) == 0
@@ -4024,6 +4144,10 @@ Infrastructure
             if sch.amplitude != "never":
                 raise ValueError("schedule.amplitude='conditional' is the amplitude stage of mode='data'; "
                                  "mode='fixed' takes its amplitude steps from schedule.steps")
+            for st in sch.steps:
+                if st.calmode not in STEP_CALMODES:
+                    raise ValueError(f"SelfcalStep.calmode must be one of {STEP_CALMODES}; got {st.calmode!r} "
+                                     f"(step {st.label or st.solint!r})")
             return
         if tuple(sch.steps) != FIXED_SCHEDULE_STEPS:
             raise ValueError(
@@ -4071,12 +4195,66 @@ Infrastructure
             raise ValueError(f"gaincal.combine may contain 'scan' and 'spw' in mode='data' (the "
                              f"time combination is chosen per stage); got {cfg.gaincal.combine!r}")
 
-    def _setup_workdir(self) -> None:
-        """Create a unique output directory per field/projname."""
+    def _validate_phase_interp(self) -> None:
+        """A solution made from several spws together is applied to each spw with its phase scaled by frequency; the
+        held-out test assumes it. A setting that would apply such a table without the scaling is refused."""
+        g, sch = self.cfg.gaincal, self.cfg.schedule
+        if interp_scales_phase(g.applycal_interp):
+            return
+        combine_spw = "spw" in [x.strip() for x in str(g.combine).split(",")]
+        if sch.mode == "fixed":
+            why = ("gaincal.combine includes 'spw'"
+                   if combine_spw and any("p" in str(st.calmode) for st in sch.steps) else None)
+        elif g.stage1_rule == "common_first":
+            why = "gaincal.stage1_rule='common_first' solves the spws together first"
+        elif g.phase_apply == "expanded":
+            why = None                                  # the table itself carries the scaled phases
+        else:
+            why = ("gaincal.combine includes 'spw'" if combine_spw else
+                   f"gaincal.spw_mode={g.spw_mode!r} may solve the spws together" if g.spw_mode != "spw" else None)
+        if why:
+            raise ValueError(f"gaincal.applycal_interp={g.applycal_interp!r} does not scale the phases of a combined "
+                             f"solution with frequency, and {why}. Use 'linearPDperobs'"
+                             + ("." if sch.mode == "fixed" else ", or solve every spw on its own (spw_mode='spw')."))
+
+    #: What a run writes, replaces or removes under results_dir.
+    _RUN_PRODUCTS = ("intermediate", "diagnostics", "amplitude", "final_selfcal.ms", "final_selfcal_amplitude.ms",
+                     "final.image", "final.fits", "metrics.csv", "justification.json", PROGRESS_FILE,
+                     "ajisai_refant_selection.png", "selfcal_summary.png", "selfcal_images.png")
+    #: Names under intermediate/ that a run writes, replaces or removes (the user may keep other files there).
+    _RUN_INTERMEDIATE = re.compile(
+        r"(dirty|noise_[A-Z]+|imaging_check|clean_iter0|clean_sc\d+|final_clean(_amplitude)?)\.|sc\d+[._]|selfcal_\d+[._]"
+        r"|input_icrs\.ms|phaseshifted\.ms|user_mask_on_grid\.mask|" + re.escape(SFG_MASK_NAME))
+
+    def _other_inputs(self) -> List[Tuple[str, str]]:
+        """The user's input files besides the MS: (setting, path)."""
+        img = self.cfg.imaging
+        cand = img.mask_growth_candidates
+        out = [("imaging.startmodel", m) for m in (img.startmodel or ())]
+        out += [("imaging.user_mask", img.user_mask)] if img.user_mask else []
+        out += [("imaging.mask_growth_candidates", c) for c in
+                (cand.values() if isinstance(cand, dict) else [cand] if cand else [])]
+        return [(k, str(v)) for k, v in out]
+
+    def _check_inputs_are_not_products(self) -> None:
+        """ValueError when the run would delete or overwrite one of its inputs. The MS must not overlap any of
+        ``_RUN_PRODUCTS`` (so not lie in intermediate/ either); the other inputs may lie in intermediate/ under a name
+        that the run does not use."""
+        _, workdir = self._output_paths()
+        _refuse_own_files([("vis", self.cfg.vis)], [workdir / n for n in self._RUN_PRODUCTS], "the run")
+        interm = workdir / "intermediate"
+        files = [workdir / n for n in self._RUN_PRODUCTS if n != "intermediate"]
+        if interm.is_dir():
+            files += [interm / n for n in sorted(os.listdir(interm)) if self._RUN_INTERMEDIATE.match(n)]
+        _refuse_own_files(self._other_inputs(), files, "the run")
+
+    def _output_paths(self) -> Tuple[str, Path]:
+        """The project name and the output directory (nothing is created)."""
         cfg = self.cfg
         # Determine projname
         if cfg.projname is None:
-            base = os.path.basename(cfg.vis.rstrip("/" + os.sep)).replace(".ms", "")
+            base = os.path.basename(cfg.vis.rstrip("/" + os.sep))
+            base = base[:-len(".ms")] if base.endswith(".ms") and base != ".ms" else base
             field_part = ("_mosaic" if _is_mosaic_fields(cfg.field) else
                           f"_field{cfg.field}" if cfg.field is not None else "")
             projname = f"{base}{field_part}"
@@ -4087,6 +4265,11 @@ Infrastructure
             workdir = Path.cwd() / f"ajisai_{projname}"
         else:
             workdir = Path(cfg.results_dir)
+        return projname, workdir
+
+    def _setup_workdir(self) -> None:
+        """Create a unique output directory per field/projname."""
+        projname, workdir = self._output_paths()
         workdir.mkdir(parents=True, exist_ok=True)
         (workdir / "intermediate").mkdir(exist_ok=True)
         self.workdir = workdir
@@ -6108,6 +6291,10 @@ Infrastructure
                                    expanded_rows, summary=state)
                 self._applycal_tables(tmp_vis, ex_tabs, interp=strip_pd(stage_interp))
             else:
+                if any(m is not None for _, m in tabs) and not interp_scales_phase(stage_interp):
+                    raise RuntimeError(f"[AJISAI] the combined-spw table of stage {k} would be applied with "
+                                       f"{stage_interp!r}, which does not scale its phases with frequency; use "
+                                       "gaincal.applycal_interp='linearPDperobs'")
                 _stage_diagnostics(selection, tmp_vis, field_id, tabs, stage_interp, histories, summary=state)
                 if len(tabs) > 1:
                     self._applycal_tables(tmp_vis, tabs, interp=stage_interp)
@@ -7845,6 +8032,7 @@ Infrastructure
                 fb.update(rms=float("nan"), reason="no residual image (a dirty image): the rms is not measured")
             rms = fb.get("rms", float("nan"))
             info["rms"] = rms
+            info["n_kept"] = int(fb.get("n_kept", 0))
             info["justification"] = dict(info.get("justification") or {}, fallback="residual", residual=fb)
             stats["rms_jy_beam"] = rms
             ok = rms is not None and np.isfinite(rms) and rms > 0
@@ -8007,8 +8195,24 @@ Infrastructure
             rule = ("last accepted stage (schedule.mode='data'); peak, RMS and dynamic range "
                     "are diagnostics, the dynamic range only vetoes a stage from stage 2 on")
         else:
-            best_i = self.select_best_iteration()
+            best_i = int(self.select_best_iteration())
             rule = f"highest {self.cfg.quality_metric} over all iterations (schedule.mode='fixed')"
+            if best_i < 0 and not self.cfg.schedule.steps:
+                best_i, rule = 0, "the only image (no self-calibration step in the schedule)"
+            if best_i < 0:
+                reason = (f"no iteration has a finite {self.cfg.quality_metric} (its image rms could not be measured): no "
+                          "stage is selected and no final product is made")
+                self.justification["best"] = {
+                    "iteration": None, "rule": rule, "reason": reason,
+                    "metric_key": "dynamic_range" if self.cfg.quality_metric == "dynamic_range" else "snr",
+                    "value": None, "image": None, "all_iterations": self.metrics}
+                old = [n for n in ("final_selfcal.ms", "final.image", "final.fits")
+                       if self.workdir is not None and (self.workdir / n).exists()]
+                if old:
+                    self.justification["best"]["products_of_an_earlier_run"] = old
+                    reason += f"; {', '.join(old)} in {self.workdir} are of an earlier run"
+                warnings.warn(f"[AJISAI] {reason}")
+                return
         best_metric = self.metrics[best_i]
         self.best_image = best_metric.get("image_path")
         self.best_fits = best_metric.get("fits_path")
@@ -8759,6 +8963,12 @@ AMP_FILES = {"receiving": "amplitude_receiving.ms", "table": "amplitude.acal", "
              "predict": "amplitude_predict"}
 
 
+def _amp_own_files(results_dir: str) -> List[str]:
+    """The files :func:`selfcal_amplitude` writes or removes under ``results_dir``."""
+    own = [os.path.join(results_dir, v) for v in AMP_FILES.values()]
+    return own + sorted(str(p) for p in Path(results_dir).glob(AMP_FILES["predict"] + ".*"))
+
+
 def _ft_model(vis, field_id: Optional[int], model_images: Sequence[str], nterms: int,
               reffreq_hz: Optional[float]) -> Dict[str, Any]:
     """MODEL_DATA of an AJISAI-owned MS from the Taylor model images with ``ft`` (the standard gridder's branch of
@@ -9021,6 +9231,7 @@ def _amplitude_reference(vis, names, refant, refant_id):
             "gaincal_refant": _solint.gaincal_refant(refant, refant_id, names)}
 
 
+@_keeps_inputs("the amplitude stage", _amp_own_files, "vis", "model_images", "mask")
 def selfcal_amplitude(
     vis: str,
     *,
@@ -9244,6 +9455,8 @@ def selfcal_amplitude(
         _safe_rmtree_path(recv, "receiving copy of the amplitude stage, removed after its split")
 
 
+@_keeps_inputs("the closure check after the amplitude stage",
+               lambda d: [os.path.join(d, AMP_FILES["after_receiving"])], "vis_after", "model_images")
 def amplitude_closure_after(vis_after: str, *, results_dir: str, field: Optional[str] = None,
                             eb_names: Optional[Dict[int, str]] = None,
                             model_images: Optional[Sequence[str]] = None, nterms: int = 1,
@@ -9323,6 +9536,8 @@ def amplitude_closure_after(vis_after: str, *, results_dir: str, field: Optional
 AMP_LINE_FILES = {"receiving": "amplitude_line_receiving.ms", "table": "amplitude_line.acal"}
 
 
+@_keeps_inputs("the amplitude line re-solve", lambda d: [os.path.join(d, v) for v in AMP_LINE_FILES.values()],
+               "vis", "engine_table", "model_images")
 def amplitude_resolve(vis: str, *, engine_table: str, candidate: str, model_images: Sequence[str], results_dir: str,
                       nterms: int = 1, reffreq_hz: Optional[float] = None, field: Optional[str] = None,
                       refant: Optional[Union[str, int]] = None, refant_id: Optional[int] = None,
@@ -9579,6 +9794,8 @@ def _resolve_gaincal_refant(refant, ref_idx, shared, names) -> str:
     return _solint.gaincal_refant(str(refant or ""), ref_idx, names)
 
 
+@_keeps_inputs("the stage re-solve", lambda d: [os.path.join(d, v) for v in PHASE_RESOLVE_FILES.values()],
+               "vis", "engine_table", "model_images_old", "model_images_new")
 def phase_resolve(vis: str, *, stage: int, solve: Dict[str, Any], selection: Dict[str, Any], engine_table: str,
                   model_images_old: Sequence[str], model_images_new: Sequence[str], results_dir: str,
                   nterms: int = 1, reffreq_hz: Optional[float] = None,
@@ -9613,12 +9830,6 @@ def phase_resolve(vis: str, *, stage: int, solve: Dict[str, Any], selection: Dic
     out_dir = Path(results_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = {k: str(out_dir / v) for k, v in PHASE_RESOLVE_FILES.items()}
-    for src, what in ((vis, "data"), (engine_table, "engine table")):
-        rs = os.path.realpath(str(src))
-        for p in paths.values():
-            rp = os.path.realpath(p)
-            if rs == rp or rs.startswith(rp + os.sep):
-                raise ValueError(f"[AJISAI] stage re-solve: the {what} {src} is one of the re-solve's own files {p}")
     for k in ("receiving", "table"):
         _safe_rmtree_path(paths[k])
     if field is None:
