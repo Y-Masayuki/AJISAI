@@ -494,6 +494,29 @@ class VisSummary:
         prod = state0.S * np.conj(self.S)
         self.phi0 = np.where(np.abs(prod) > 0, np.angle(prod), 0.0)
 
+    #: Row arrays a later state may share with state 0 when they are bit-identical.
+    SHARED_ROW_ARRAYS = ("time", "obs", "scan", "spw", "a1", "a2", "field", "interval", "uvdist_m", "w")
+
+    def share_rows(self, state0: "VisSummary") -> List[str]:
+        """Use state 0's arrays for the row arrays of this state that are bit-identical to them.
+
+        A stage MS keeps the rows of the first one, so most row arrays repeat; sharing
+        them saves memory and changes no value (no code writes into these arrays).
+        Arrays that differ, such as the weights after a weight-changing stage, are kept.
+        Returns the names shared.
+        """
+        shared = []
+        for name in self.SHARED_ROW_ARRAYS:
+            a, b = getattr(self, name), getattr(state0, name)
+            if a is None or b is None or a is b:
+                continue
+            if a.dtype != b.dtype or a.shape != b.shape:
+                continue
+            if np.array_equal(np.ascontiguousarray(a).view(np.uint8), np.ascontiguousarray(b).view(np.uint8)):
+                setattr(self, name, b)
+                shared.append(name)
+        return shared
+
 
 #: casacore Stokes codes of the parallel hands (RR, LL, XX, YY): gaintype 'T' uses these.
 PARALLEL_HANDS = (5, 8, 9, 12)
@@ -519,39 +542,58 @@ def reduce_visibilities(data, model, flag, weight, flag_row=None, corr_types=Non
     the band counts half), CASA 6.5.1 ``tests/test_casa_time_axis.py``; with
     one parallel hand, its weights.
     """
+    # Peak memory: every temporary is released as soon as it is used and the
+    # products are formed in place. The ufuncs, operand dtypes and summation
+    # axes are those of the plain expressions, so the sums are bit-identical.
     data = np.asarray(data)
     model = np.asarray(model)
     flag = np.asarray(flag, dtype=bool)
     w = np.asarray(weight, dtype=float)
+    del weight
     if w.ndim == 2:
         w = np.broadcast_to(w[:, None, :], data.shape)
     if corr_types is not None:
         sel = [i for i, c in enumerate(corr_types) if int(c) in PARALLEL_HANDS]
         if not sel:
             sel = list(range(data.shape[0]))
+        # Always take the copy: its memory layout fixes the order of the sums over axes (0, 1).
         data, model, flag, w = data[sel], model[sel], flag[sel], w[sel]
     ok = ~flag & np.isfinite(data) & np.isfinite(w) & (w > 0)
+    del flag
     if flag_row is not None:
         ok &= ~np.asarray(flag_row, dtype=bool)[None, None, :]
-    okm = ok & np.isfinite(model)
-    v = np.where(okm, data, 0.0)
-    m = np.where(okm, model, 0.0)
-    ww = np.where(okm, w, 0.0)
-    prod = ww * v * np.conj(m)
-    pw = ww * np.abs(m) ** 2
+    S = np.where(ok, data, 0.0).sum(axis=(0, 1))
+    n_valid = ok.sum(axis=(0, 1))
     if data.shape[0] >= 2:
         both = ok[0] & ok[-1]
         wt = np.where(both, w[0] + w[-1], 0.0).sum(axis=0)
+        del both
     else:
         wt = np.where(ok, w, 0.0).sum(axis=(0, 1))
+    okm = ok & np.isfinite(model)
+    del ok
+    v = np.where(okm, data, 0.0)
+    del data
+    m = np.where(okm, model, 0.0)
+    del model
+    ww = np.where(okm, w, 0.0)
+    del w, okm
+    a2 = np.abs(m)
+    a2 **= 2
+    pw = ww * a2
+    del a2
+    prod = ww * v
+    del ww, v
+    prod *= np.conj(m)
+    del m
     out = {
         "y": prod.sum(axis=(0, 1)),
         "P": pw.sum(axis=(0, 1)),
-        "S": np.where(ok, data, 0.0).sum(axis=(0, 1)),
-        "n_valid": ok.sum(axis=(0, 1)),
+        "S": S,
+        "n_valid": n_valid,
         "W": wt,
     }
-    nchan = data.shape[1]
+    nchan = prod.shape[1]
     if halves and nchan >= 2:
         h = nchan // 2
         out["y_half"] = np.stack([prod[:, :h].sum(axis=(0, 1)), prod[:, h:].sum(axis=(0, 1))])

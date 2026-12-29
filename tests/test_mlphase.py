@@ -23,6 +23,9 @@ def test_ml_loss_table_is_pinned():
     assert ml.ML_LOSS_SNR == (2.0, 2.5, 3.0, 4.0, 5.0, 7.0, 10.0, 20.0)
     assert ml.ML_LOSS_NEG_LN_C == (0.5917, 0.2829, 0.1524, 0.0709, 0.0425, 0.0212, 0.0101, 0.0025)
     assert ml.ZCV_MIN == 2.0 and ml.N_ITER == 200
+    # the recorded limit is the one the phase solver uses
+    import inspect
+    assert inspect.signature(so.solve_phases).parameters["n_iter"].default == ml.N_ITER
     np.testing.assert_allclose(ml.ml_loss(np.array(ml.ML_LOSS_SNR)), ml.ML_LOSS_NEG_LN_C, rtol=1e-12)
     # thermal limit above SNR 20, extended first segment below 2, inf at 0
     assert ml.ml_loss(np.array([40.0]))[0] == pytest.approx(0.0025 / 4)

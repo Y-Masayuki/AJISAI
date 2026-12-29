@@ -5538,6 +5538,11 @@ Infrastructure
             sc["geom"] = geom
         else:
             st.track_phase(sc["state0"])
+            # Memory: the stages accepted so far keep their states. Share state 0's identical
+            # row arrays and drop S, which only phase tracking reads (state 0 keeps its own).
+            if st is not sc["state0"]:
+                st.share_rows(sc["state0"])
+                st.S = None
         return st
 
     def _data_spwmap(self, state, caltable: str, mode=None, history=None) -> Optional[Dict[str, Any]]:

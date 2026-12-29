@@ -76,6 +76,25 @@ def test_fixed_mode_allows_other_gaintypes(existing_vis):
 # ---------------------------------------------------------------------------
 # The data-driven loop with fakes
 # ---------------------------------------------------------------------------
+class _FakeMS:
+    """The contents of each faked stage MS, kept apart from the state the pipeline holds.
+
+    The pipeline may thin a kept state (it drops per-row sums only phase tracking
+    reads); the next faked MS is made from the full contents, as gaincal reads the MS.
+    """
+
+    def __init__(self):
+        self._full = {}
+
+    def read(self, full, returned):
+        self._full[id(returned)] = (returned, full)
+        return returned
+
+    def __call__(self, state):
+        kept = self._full.get(id(state))
+        return kept[1] if kept is not None and kept[0] is state else state
+
+
 def _data_run(tmp_path, monkeypatch, state0, gaincal=None, n_gated=2, refant_id=0):
     aj, tasks, events, vis = _pipeline(tmp_path, monkeypatch, gaincal=gaincal)
     _fake_imaging(aj, events)
@@ -83,6 +102,7 @@ def _data_run(tmp_path, monkeypatch, state0, gaincal=None, n_gated=2, refant_id=
     geom = so.geometry(state0)
     reads = []
     cache = {}
+    ms_of = _FakeMS()
 
     def read(path, fid, band_halves=False):
         reads.append(str(path))
@@ -90,12 +110,13 @@ def _data_run(tmp_path, monkeypatch, state0, gaincal=None, n_gated=2, refant_id=
             return state0
         if str(path) not in cache:
             last = aj._sc["chain"][-1]
-            cache[str(path)] = sim.production(last.state, geom, last.cand, state0,
+            cache[str(path)] = sim.production(ms_of(last.state), geom, last.cand, state0,
                                               last.combine_spw)
         st = cache[str(path)]
-        return so.VisSummary(time=st.time, obs=st.obs, scan=st.scan, spw=st.spw, a1=st.a1,
-                             a2=st.a2, y=st.y, P=st.P, antenna_names=st.antenna_names, S=st.S,
-                             uvdist_m=st.uvdist_m, y_half=st.y_half, P_half=st.P_half)
+        return ms_of.read(st, so.VisSummary(
+            time=st.time, obs=st.obs, scan=st.scan, spw=st.spw, a1=st.a1, a2=st.a2, y=st.y, P=st.P,
+            antenna_names=st.antenna_names, S=st.S, uvdist_m=st.uvdist_m, y_half=st.y_half,
+            P_half=st.P_half))
 
     monkeypatch.setattr(core, "read_vis_summary", read)
     gaincal_calls = []
@@ -231,15 +252,16 @@ def test_spwmap_comes_from_the_labels_gaincal_wrote(tmp_path, monkeypatch):
     aj._derived.update(refant=state0.antenna_names[0], refant_id=0)
     aj._caltable_spw_labels = lambda table: labels
     geom = so.geometry(state0)
+    ms_of = _FakeMS()
 
     def read(path, fid, band_halves=False):
         if str(path).endswith("_applycal.tmp.ms") or str(path) == vis:
             return state0
         last = aj._sc["chain"][-1]
-        st = sim.production(last.state, geom, last.cand, state0, last.combine_spw)
-        return so.VisSummary(time=st.time, obs=st.obs, scan=st.scan, spw=st.spw, a1=st.a1,
-                             a2=st.a2, y=st.y, P=st.P, antenna_names=st.antenna_names, S=st.S,
-                             uvdist_m=st.uvdist_m)
+        st = sim.production(ms_of(last.state), geom, last.cand, state0, last.combine_spw)
+        return ms_of.read(st, so.VisSummary(
+            time=st.time, obs=st.obs, scan=st.scan, spw=st.spw, a1=st.a1, a2=st.a2, y=st.y, P=st.P,
+            antenna_names=st.antenna_names, S=st.S, uvdist_m=st.uvdist_m))
     monkeypatch.setattr(core, "read_vis_summary", read)
     def gate(caltable, state, cand, s_rows, mode=None, per_polarisation=False, history=None):
         return {"n_rows": 40, "n_flagged": 0}
