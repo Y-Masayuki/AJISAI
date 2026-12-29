@@ -63,14 +63,20 @@ from astropy.stats import sigma_clipped_stats
 # CASA imports are guarded so that this module can be imported in test
 # environments without CASA installed. Methods that actually need CASA
 # will raise a clear error when called.
+# Any exception counts as "CASA unavailable", not only ImportError: casatools
+# raises its own error at import when its runtime data cannot be found or
+# fetched, and ``import ajisai`` must still work then.
+_CASA_IMPORT_ERROR: Optional[str] = None
 try:
     import casatools  # type: ignore
     import casatasks  # type: ignore
     _HAS_CASA = True
-except ImportError:  # pragma: no cover
+except Exception as _casa_err:  # pragma: no cover
     casatools = None  # type: ignore
     casatasks = None  # type: ignore
     _HAS_CASA = False
+    _CASA_IMPORT_ERROR = f"{type(_casa_err).__name__}: {_casa_err}"
+    del _casa_err
 # casaplotms is only needed for the per-iteration gain plots; without it (e.g.
 # a headless server or a CASA build that lacks it) the plots are skipped.
 try:
@@ -2925,6 +2931,7 @@ def _require_casa():
             "casatools/casatasks are not available in this Python environment. "
             "AJISAI MS-level operations require CASA. Run from within CASA or "
             "install modular CASA (pip install casatools casatasks)."
+            + (f" Import error: {_CASA_IMPORT_ERROR}" if _CASA_IMPORT_ERROR else "")
         )
 
 
@@ -3838,6 +3845,11 @@ Infrastructure
                 f"rms_target_radius_arcsec is set but rms_method={cfg.rms_method!r}; "
                 "the radius is only used by rms_method='annulus' and will be ignored."
             )
+        # quality_metric ("snr" is accepted as the name of the metric "peak_snr" reads)
+        if cfg.quality_metric not in ("dynamic_range", "peak_snr", "snr"):
+            raise ValueError(
+                f"quality_metric must be 'dynamic_range' or 'peak_snr'; got {cfg.quality_metric!r}"
+            )
         # caller
         if cfg.caller not in ("user", "asebi"):
             raise ValueError(f"caller must be 'user' or 'asebi'; got {cfg.caller!r}")
@@ -4064,7 +4076,7 @@ Infrastructure
         cfg = self.cfg
         # Determine projname
         if cfg.projname is None:
-            base = os.path.basename(cfg.vis).replace(".ms", "")
+            base = os.path.basename(cfg.vis.rstrip("/" + os.sep)).replace(".ms", "")
             field_part = ("_mosaic" if _is_mosaic_fields(cfg.field) else
                           f"_field{cfg.field}" if cfg.field is not None else "")
             projname = f"{base}{field_part}"

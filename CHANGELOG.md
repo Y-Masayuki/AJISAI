@@ -12,6 +12,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a time, temporaries are released once used, and later stages share the arrays that do not change. The results are the
   same bit for bit.
 
+### Fixed
+
+- `import ajisai` works when casatools fails at import with an error other than `ImportError` (for example when its
+  runtime data cannot be found or downloaded). CASA then counts as unavailable, and the message of an operation that
+  needs CASA includes the original import error.
+- The default project name no longer comes out empty when `vis` ends with a slash.
+- An unknown `quality_metric` is refused with a `ValueError` instead of being read as `"peak_snr"`.
+
 ### Documentation
 
 - The API reference covers every public configuration field, function and result with its parameters, returns and
