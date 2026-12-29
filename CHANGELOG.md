@@ -31,6 +31,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - After a failure `justification.json` holds the exception under `error`.
 - `n_kept` in the RMS records is the number of pixels after the clipping; it was the number before it. No RMS or
   decision changes.
+- A failed write that CASA reports only by its error number (`[Errno 28]`, `errno=28`) stops the run, as one reported
+  by its message does. It was taken for a gaincal without solutions. An input/output error (errno 5) counts as such a
+  failure.
+- A failed or full disk also stops the run while the Stokes I noise image, the user mask on the image grid, the frame
+  labels of the working copy or a grown mask are written, and while a start model is read. The run went on with a
+  warning and another noise estimate, no mask bound for the scales, the old labels, the mask as it was, or no start model.
 - Settings that had no effect or failed later are refused with a `ValueError`: an `on_iter_anomaly` other than
   `"log_only"`, a `SelfcalStep.calmode` other than `"p"`, `"a"` and `"ap"`, and a `stall_chunk_niter` below 1.
 - An unknown `quality_metric` is refused with a `ValueError` instead of being read as `"peak_snr"`.

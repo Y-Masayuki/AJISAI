@@ -956,6 +956,8 @@ class DetachedGate:
             fitted = [_subtract_source(plane, psf, centre, model, origin, box, part, pos)
                       for plane, (psf, centre) in zip(planes, self._psfs)]
         except Exception as ex:
+            if _is_io_failure(ex):
+                raise
             self.subtraction_error = str(ex)
             row["psf_subtraction_error"] = str(ex)
             return
@@ -1051,6 +1053,8 @@ class DetachedGate:
                     raise ValueError("the split-data residuals are not on the stage's grid")
                 self._split = (np.asarray(a, float), np.asarray(b, float))
             except Exception as ex:                       # recorded; the component is then not added
+                if _is_io_failure(ex):
+                    raise
                 self._split = str(ex) or type(ex).__name__
         return self._split
 
@@ -2007,6 +2011,11 @@ def read_used_mask(residual: str, shape: Tuple[int, ...]) -> Optional[np.ndarray
 # The grower: the events of the stage loop
 # ============================================================================
 
+def _is_io_failure(exc: BaseException) -> bool:
+    from .core import is_io_failure     # core imports this module
+    return is_io_failure(exc)
+
+
 def _write_text(path: str, text: str) -> None:
     """Write ``text`` to ``path`` through a temporary file in the same folder (a reader never sees half a file)."""
     tmp = f"{path}.tmp{os.getpid()}"
@@ -2047,7 +2056,8 @@ class StageMaskGrower:
     record says ``reverted`` and why) and stops every later growth; without a pending growth a stage not accepted only
     does not grow the mask itself. ``undo_for_redo`` without a pending growth undoes the last confirmed growth that
     is still in the mask, one growth per stopped CLEAN, the newest first. Stage 0 never grows. Errors are warned
-    about and recorded, never raised.
+    about and recorded; only a failure of the disk (``ajisai.core.is_io_failure``) is raised, except by the event
+    "end".
     An "anomaly" stage (AJISAI applies it) whose gains were solved with the model of the undone growth gets
     ``gains_with_growth_applied`` in its row, also when the growth was undone by ``undo_for_redo`` during that
     stage's own CLEAN.
@@ -2179,7 +2189,9 @@ class StageMaskGrower:
         n0 = len(self.records)
         try:
             self._event(e)
-        except Exception as ex:  # noqa: BLE001 - never into the run: warned and recorded
+        except Exception as ex:  # noqa: BLE001 - warned and recorded, but for a failure of the disk
+            if e.get("event") != "end" and _is_io_failure(ex):      # the end event also closes a run that stopped
+                raise
             rec = {"event": e.get("event"), "stage": e.get("stage"), "status": e.get("status"), "action": "error",
                    "error": f"{type(ex).__name__}: {str(ex)[:400]}"}
             self.records.append(rec)

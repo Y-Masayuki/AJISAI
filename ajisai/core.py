@@ -2211,12 +2211,14 @@ def _aperture_warnings(parts: Sequence[Dict[str, Any]]) -> List[str]:
     return out
 
 
-#: errno values of a write that failed for want of room or permission:
-#: ENOSPC, EDQUOT, EROFS
-IO_FAILURE_ERRNOS = (28, 122, 30)
+#: errno values of a disk that failed or has no room or permission for a write:
+#: EIO, ENOSPC, EDQUOT, EROFS
+IO_FAILURE_ERRNOS = (5, 28, 122, 30)
 #: message parts of the same failures as CASA words them (it often raises a bare RuntimeError)
 IO_FAILURE_MESSAGES = ("No space left on device", "Directory::create", "Disk quota exceeded",
                        "Read-only file system")
+#: "[Errno 28]" (Python), "errno=28" (casacore), "errno: 28"; not a name such as errno28.ms
+_ERRNO_IN_TEXT = re.compile(r"\[errno\s+(\d+)\]|\berrno\s*[=:]\s*(\d+)", re.IGNORECASE)
 
 
 #: How mode="data" applies a combined-spw phase table (GainCalConfig.phase_apply).
@@ -2523,11 +2525,13 @@ def strip_pd(interp: str) -> str:
 
 
 def is_io_failure(exc: BaseException) -> bool:
-    """True for a failed write that no data decides (disk full, quota exceeded, read-only file system). Pure.
+    """True for a failure of the disk that no data decides (input/output error, disk full, quota exceeded, read-only
+    file system). Pure.
 
     Such an exception must not be turned into a stage's "no solution" (a self-cal that looks ended by the data):
-    the handler of gaincal re-raises it (applycal and tclean are not caught). ``OSError.errno`` 28, 122 or 30, or
-    one of :data:`IO_FAILURE_MESSAGES` in the text of the exception (or of its cause or context)."""
+    the handler of gaincal re-raises it (applycal and tclean are not caught).
+    ``OSError.errno`` 5, 28, 122 or 30, the same number in the text ("[Errno 28]", "errno=28") or one of
+    :data:`IO_FAILURE_MESSAGES` there, for the exception, its cause or its context."""
     seen = set()
     e: Optional[BaseException] = exc
     while e is not None and id(e) not in seen:
@@ -2536,6 +2540,8 @@ def is_io_failure(exc: BaseException) -> bool:
             return True
         text = str(e)
         if any(m in text for m in IO_FAILURE_MESSAGES):
+            return True
+        if any(int(a or b) in IO_FAILURE_ERRNOS for a, b in _ERRNO_IN_TEXT.findall(text)):
             return True
         e = e.__cause__ or e.__context__
     return False
@@ -3151,7 +3157,7 @@ def relabel_J2000_to_ICRS(msfile: str, verbose: bool = False) -> Dict[str, Any]:
     TabRefTypes/TabRefCodes; a fixed-reference column labelled J2000 is
     relabelled as a whole. A table that cannot be relabelled is reported
     with a warning and in the returned record (``errors``), never skipped
-    silently.
+    silently. A failure of the disk (:func:`is_io_failure`) is raised.
 
     Parameters
     ----------
@@ -3183,6 +3189,8 @@ def relabel_J2000_to_ICRS(msfile: str, verbose: bool = False) -> Dict[str, Any]:
         try:
             tb.open(path, nomodify=False)
         except Exception as exc:  # recorded and warned, not swallowed
+            if is_io_failure(exc):
+                raise
             msg = f"relabel_J2000_to_ICRS: cannot open {path}: {exc}"
             out["errors"].append(msg)
             warnings.warn(msg)
@@ -3194,6 +3202,8 @@ def relabel_J2000_to_ICRS(msfile: str, verbose: bool = False) -> Dict[str, Any]:
                 try:
                     rec = _relabel_column(tb, col)
                 except Exception as exc:  # recorded and warned, not swallowed
+                    if is_io_failure(exc):
+                        raise
                     msg = f"relabel_J2000_to_ICRS: {table}.{col} not relabelled: {exc}"
                     out["errors"].append(msg)
                     warnings.warn(msg)
@@ -3786,7 +3796,7 @@ class AJISAI:
             self.justification["finished_at"] = datetime.utcnow().isoformat() + "Z"
             self.justification["deleted_files"] = [dict(d) for d in _DELETIONS[n_deleted0:]]
             if self._sfg is not None:
-                # SFG: a run that stops undoes the growth its last CLEAN read (the grower never raises)
+                # SFG: a run that stops undoes the growth its last CLEAN read (this event never raises)
                 self._sfg({"event": "end", "ok": failed is None, "error": failed})
                 self.justification["mask_growth"] = self._sfg_summary()
             self._write_justification_json()
@@ -5109,6 +5119,8 @@ Infrastructure
                 self._tclean(self._derived["working_vis"], base, niter=0, threshold_jy=0.0, dirty=True,
                              stokes="I")
             except Exception as e:  # the raw MAD is used and the reason recorded
+                if is_io_failure(e):
+                    raise
                 return None, None, f"the Stokes I dirty image of the working MS could not be made ({e})"
         name = _image_name(base, 1)
         if not fits_path.exists() or base.name == "noise_I":
@@ -5227,6 +5239,8 @@ Infrastructure
                                    output=str(out), overwrite=True)
                 region = _read_image_plane(out)
         except Exception as e:  # scales fall back to (0, b, 3b)
+            if is_io_failure(e):
+                raise
             warnings.warn(f"[AJISAI] could not rasterise user mask {path}: {e}")
             return None
         return np.asarray(region) > 0.5
@@ -8600,6 +8614,8 @@ Infrastructure
                 warnings.warn(f"[AJISAI] start model ignored: {rec['reason']}")
                 return {}
         except Exception as ex:  # noqa: BLE001
+            if is_io_failure(ex):
+                raise
             rec["reason"] = f"could not read the model images ({ex})"
             warnings.warn(f"[AJISAI] start model ignored: {rec['reason']}")
             return {}
@@ -8743,7 +8759,7 @@ Infrastructure
     def _copy_final(self) -> None:
         """Copy the final image (or, without one, the best iteration's image) to the top-level workdir for easy
         access (tt0 for mtmfs). A copy that fails is warned about, except a full or read-only disk
-        (:func:`is_io_failure`), which stops the run ."""
+        (:func:`is_io_failure`), which stops the run."""
         src_fits = self.final_fits or self.best_fits
         src_image = self.final_image or self.best_image
         if src_fits is not None and os.path.exists(src_fits):
