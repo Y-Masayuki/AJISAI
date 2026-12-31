@@ -6885,6 +6885,11 @@ Infrastructure
         mode = self._sc["combine_spw"] if mode is None else mode
         gt = _solint.gate_table(state, self._sc["geom"], cand, s_rows, mode)
         if per_polarisation:
+            setup = self.justification["derived"].get("spectral_setup", {})
+            if any(sum(c in _solint.PARALLEL_HANDS for c in row) == 1 for row in setup.get("corr_types", [])):
+                warnings.warn("[AJISAI] A single parallel hand is present in at least one data description. "
+                              "G1 for a G table assumes two equally sensitive hands (SNR divided by sqrt 2) "
+                              "and can reject usable solutions.")
             gt = dataclasses.replace(gt, snr=gt.snr / math.sqrt(2.0))
         tb = casatools.table()
         tb.open(caltable, nomodify=False)
@@ -9109,7 +9114,8 @@ def write_ml_caltable(table: str, state, sol: Dict[str, Any], mode, int_time: Di
 
 
 def model_column_problems(vis, field_id: Optional[int]) -> List[str]:
-    """MODEL_DATA must be non-zero on every unflagged channel of the field ``field_id`` (None: every field); returns
+    """MODEL_DATA must be non-zero on an unflagged parallel hand in each usable channel of ``field_id``
+    (None: every field). Returns
     the problems found (empty: the prediction is complete). The pipeline runs this check after every model
     prediction (:func:`predict_model_column`)."""
     fid = field_id
@@ -9117,6 +9123,13 @@ def model_column_problems(vis, field_id: Optional[int]) -> List[str]:
     tb.open(str(vis) + "/DATA_DESCRIPTION")
     try:
         dd_spw = tb.getcol("SPECTRAL_WINDOW_ID")
+        pol_of = tb.getcol("POLARIZATION_ID")
+    finally:
+        tb.close()
+    tb.open(str(vis) + "/POLARIZATION")
+    try:
+        hands = {p: _solint.solved_hands(tb.getcell("CORR_TYPE", int(p)))
+                 for p in np.unique(pol_of)}
     finally:
         tb.close()
     problems: List[str] = []
@@ -9126,7 +9139,7 @@ def model_column_problems(vis, field_id: Optional[int]) -> List[str]:
             return ["no MODEL_DATA column after the model prediction"]
         any_model = False
         for dd in range(len(dd_spw)):
-            sub = tb.query(f"DATA_DESC_ID=={dd}" + ("" if fid is None else f" && FIELD_ID=={int(fid)}"),
+            sub = tb.query(f"DATA_DESC_ID=={dd} && !FLAG_ROW" + ("" if fid is None else f" && FIELD_ID=={int(fid)}"),
                            columns="MODEL_DATA,FLAG")
             try:
                 nrow = sub.nrows()
@@ -9140,6 +9153,7 @@ def model_column_problems(vis, field_id: Optional[int]) -> List[str]:
                     nr = min(chunk, nrow - start)
                     amp = np.abs(sub.getcol("MODEL_DATA", start, nr))
                     unflagged = ~np.asarray(sub.getcol("FLAG", start, nr), dtype=bool)
+                    unflagged &= hands[pol_of[dd]][:, None, None]
                     amp = np.where(np.isfinite(amp), amp, 0.0)
                     absmax = np.maximum(absmax, np.where(unflagged, amp, 0.0).max(axis=(0, 2)))
                     count += unflagged.sum(axis=(0, 2))
@@ -10550,7 +10564,7 @@ def phase_resolve(vis: str, *, stage: int, solve: Dict[str, Any], selection: Dic
         names = list(vs_new.antenna_names)
         ref_idx, shared = _resolve_reference(refant, refant_id, names)
         cmp_rec = _solint.model_resolve_compare(vs_old, vs_new, cand, combine_spw, refant=ref_idx,
-                                                minblperant=mbl)
+                                                minblperant=mbl, per_polarisation=solve.get("gaintype", "G") == "G")
         rec = {"stage": int(stage), "candidate": label, "spw_mode": _solint.spw_mode(combine_spw),
                "interp": interp, "solved_on": str(vis), "engine_table": str(engine_table),
                "field_id": fid, "refant": None if refant is None else str(refant), "refant_id": ref_idx,
@@ -10578,6 +10592,7 @@ def phase_resolve(vis: str, *, stage: int, solve: Dict[str, Any], selection: Dic
                 rec["reason"] = cmp_rec["acceptance"]["reason"] + "; gaincal wrote no table: the engine's table is kept"
             else:
                 _require_antenna_rows(expected, table)
+                _require_antenna_rows(expected, engine_table)
                 gates = _copy_gate_flags(table, engine_table)
                 rec["gate_rows"] = gates
                 why = None

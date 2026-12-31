@@ -954,17 +954,22 @@ def uv_trend_test(vs: "_so.VisSummary", s_rows: Optional[np.ndarray] = None, geo
             A[rr, ainv[:ms.size]] += 1.0
             A[rr, ainv[ms.size:]] += 1.0
             A = A * sw[ms][:, None]
-            Q, Rm = np.linalg.qr(A)
-            dg = np.abs(np.diag(Rm))
-            Q = Q[:, dg > 1e-10 * (dg.max() if dg.size else 1.0)]
+            # With missing baselines, dependent columns can precede
+            # independent ones. An unpivoted QR diagonal loses that span.
+            Q, dg, _ = np.linalg.svd(A, full_matrices=False)
+            Q = Q[:, dg > 1e-10 * dg[0]]
             yr[ms] = ya[ms] - Q @ (Q.T @ ya[ms])
             Xr[ms] = Xb[ms] - Q @ (Q.T @ Xb[ms])
         R1 = float(yr @ yr)
         if Xr.shape[1]:
-            coef, _, k, _ = np.linalg.lstsq(Xr, yr, rcond=None)
+            # Test numerical rank at the scale of the original bin columns.
+            # When gains span all bins, Xr itself consists only of roundoff.
+            U, d, Vt = np.linalg.svd(Xr, full_matrices=False)
+            tol = np.finfo(Xr.dtype).eps * max(Xr.shape) * math.sqrt(float(wb[1:].max()))
+            k = int(np.count_nonzero(d > tol))
+            coef = Vt[:k].T @ ((U[:, :k].T @ yr) / d[:k])
             fit = Xr @ coef
             D = float(fit @ fit)
-            k = int(k)
         else:
             coef = np.zeros(0)
             D, k = 0.0, 0

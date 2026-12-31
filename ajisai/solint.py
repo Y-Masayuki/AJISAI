@@ -558,6 +558,15 @@ class VisSummary:
 
 #: casacore Stokes codes of the parallel hands (RR, LL, XX, YY): gaintype 'T' uses these.
 PARALLEL_HANDS = (5, 8, 9, 12)
+#: The cross hands (RL, LR, XY, YX): their source signal is not Stokes I, so no gain is solved on them.
+CROSS_HANDS = (6, 7, 10, 11)
+
+
+def solved_hands(corr_types) -> np.ndarray:
+    """Which correlations a gain solve uses: the parallel hands, or all but the cross hands when there is none."""
+    codes = np.asarray(corr_types, int).ravel()
+    hands = np.isin(codes, PARALLEL_HANDS)
+    return hands if hands.any() else ~np.isin(codes, CROSS_HANDS)
 
 
 def _sum_per_hand(x: np.ndarray) -> np.ndarray:
@@ -599,9 +608,7 @@ def reduce_visibilities(data, model, flag, weight, flag_row=None, corr_types=Non
     if w.ndim == 2:
         w = np.broadcast_to(w[:, None, :], data.shape)
     if corr_types is not None:
-        sel = [i for i, c in enumerate(corr_types) if int(c) in PARALLEL_HANDS]
-        if not sel:
-            sel = list(range(data.shape[0]))
+        sel = [int(i) for i in np.flatnonzero(solved_hands(corr_types))]
         # Always take the copy: its memory layout fixes the order of the sums over axes (0, 1).
         data, model, flag, w = data[sel], model[sel], flag[sel], w[sel]
     ok = ~flag & np.isfinite(data) & np.isfinite(w) & (w > 0)
@@ -1785,7 +1792,7 @@ def g1_per_field(vs: VisSummary, units: Units, snr: np.ndarray,
     per: Dict[str, Dict[str, Any]] = {}
     for f in fields:
         u = np.unique(units.of_row[(vs.field == f) & (units.of_row >= 0)])
-        g = g1_gate(snr[u]) if u.size else {"pass": False, "snr_median": 0.0}
+        g = g1_gate(snr[u], threshold) if u.size else {"pass": False, "snr_median": 0.0}
         per[str(int(f))] = {"pass": bool(g["pass"]), "snr_median": float(g["snr_median"]), "n_units": int(u.size)}
     failing = [f for f, v in per.items() if not v["pass"]]
     return {"pass": not failing, "per_field": per, "failing_fields": failing,
@@ -2798,7 +2805,7 @@ def _weighted_rms_by_group(d: np.ndarray, w: np.ndarray, ok: np.ndarray, obs: np
 
 def model_resolve_compare(vs_old: VisSummary, vs_new: VisSummary, cand: Dict[str, Any], combine_spw, *,
                           split: Optional[str] = None, refant: Optional[int] = None, minblperant: int = 4,
-                          gate: bool = True) -> Dict[str, Any]:
+                          gate: bool = True, per_polarisation: bool = False) -> Dict[str, Any]:
     """Does solving a stage against a later model move its gains beyond the held-out noise?
 
     If the SFG gate fails, solve the last accepted stage once more against the final model.
@@ -2811,6 +2818,7 @@ def model_resolve_compare(vs_old: VisSummary, vs_new: VisSummary, cand: Dict[str
     included), and fixed; unlike the stage evaluation of the run (reference chain re-solved on each training half
     from state 0), nothing of the earlier stages is re-solved. Both solves use the G1 eligibility of the old
     model (the engine's gates), so the comparison scores the solutions a table with the engine's gates applies.
+    With ``per_polarisation=True``, G1 uses the old predicted SNR divided by sqrt 2 as for a G table.
     ``cand``: the stage's chosen candidate (:func:`geometry_candidates`); ``combine_spw`` its spw mode.
 
     On every G2 split the candidate is solved on the training rows against each model (:func:`_train_solution`)
@@ -2834,7 +2842,9 @@ def model_resolve_compare(vs_old: VisSummary, vs_new: VisSummary, cand: Dict[str
     zeros = np.zeros(vs_new.n_rows)
     # both solves keep the eligibility (G1) of the first solve: the table that may replace the engine's keeps the
     # engine's gates, so the comparison scores exactly the solutions that table can apply
-    gate_old = (vs_old, s_rows["old"])
+    # SNR is sqrt(sum P/s). Double s for the G gate alone, retaining
+    # the measured noise for the solutions and their loss corrections.
+    gate_old = (vs_old, 2.0 * s_rows["old"] if per_polarisation else s_rows["old"])
     sums: Dict[Tuple[str, str], List[Dict[str, Any]]] = {c: [] for c in RESOLVE_COMBINATIONS}
     half = {"old": [], "new": []}
     for sp in splits:
@@ -2894,7 +2904,8 @@ def model_resolve_compare(vs_old: VisSummary, vs_new: VisSummary, cand: Dict[str
                        "solutions, the half-to-half rms the two training-half solutions against the final model"),
         "base_phase_note": ("conditional on the earlier stages: their gains are applied as solved on all rows "
                             "(held-out rows included) and are not re-solved on the training halves"),
-        "gate_note": "both solves use the G1 eligibility of the model the stage was solved against (the engine's)",
+        "gate_note": ("both solves use the G1 eligibility of the model the stage was solved against (the engine's)"
+                      + (" with predicted SNR divided by sqrt 2 per polarisation" if per_polarisation else "")),
     }
 
 
@@ -3918,6 +3929,8 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
             for label, result in (("per_spw", per_spw[-1]), ("combined", combined[-1])):
                 for key in ("failing_antenna_ids", "antenna_snr_median_by_id"):
                     fallback[label][key] = list(result[key])
+                if result.get("reason"):
+                    fallback[label]["reason"] = result["reason"]
             if used:
                 spw_m = combine_spw = "all"
                 gates = combined
@@ -3970,7 +3983,11 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
     internal: Dict[str, Any] = {"s_rows": s_rows, "cands": cands}
     rec["_"] = internal
 
-    if not passing:
+    # A longer interval can fail the median when observations contribute
+    # different numbers of antennas and integrations. G1 can then leave
+    # only single integrations, which even/odd cannot evaluate.
+    scored = [k for k in passing if not (mode == "time" and _single_integration(cands[k]))]
+    if not scored:
         rec.update({"T_pred": None, "rule_A": None, "rule_B": None, "chosen": None,
                     "decision": "stop",
                     "reason": (f"G1: no candidate reaches a predicted solution SNR of "
@@ -3978,6 +3995,10 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
                                + (f" per spw, {fallback['combined']['snr_median']:.2f} with the spws combined"
                                   if fallback is not None else "")
                                + "); no self-calibration stage")})
+        if passing:
+            rec["reason"] = "Only single-integration candidates pass G1. The even/odd split cannot score them."
+        elif cands[-1]["g1"].get("reason"):
+            rec["reason"] = f"No candidate passes G1. The EB candidate fails {cands[-1]['g1']['reason']}"
         rec["a2prime"] = a2prime_record(stage, None, pm_over_pn_held(state, splits, s_rows),
                                         pm_over_pn(state.P, s_rows), None)
         return rec
@@ -3986,7 +4007,6 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
         to_eval = passing
         k_pred = passing[0]
     else:
-        scored = [k for k in passing if not (mode == "time" and _single_integration(cands[k]))]
         with_pred = [k for k in passing if "V_pred" in cands[k]]
         k_pred = (min(with_pred, key=lambda k: cands[k]["V_pred"]) if with_pred else passing[-1])
         eb_k = [c["index"] for c in cands if c["kind"] == "eb" and c["index"] in passing]
@@ -4030,7 +4050,7 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
     rec["rule_B"] = cands[kb]["label"] if kb is not None else None
     # The walk_ab interval of a later stage replaces rules A/B's choice
     if h3 == "walk_ab" and stage >= 2 and not only_eb:
-        ladder = [k for k in passing if not (mode == "time" and _single_integration(cands[k]))]
+        ladder = scored
 
         def entry(k: int) -> Dict[str, Any]:
             if k not in results:
@@ -4191,8 +4211,10 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
     rec["sigma_unusable"] = bool(dec.get("sigma_unusable", False))   # a non-finite sigma was not used by the gate
     rec["reason"] = dec["reason"] + (f" ({res['not_scored']})" if "not_scored" in res else "")
     if fallback is not None and fallback["used"]:
-        rec["reason"] += (f"; solved with the spws combined (G1 EB median {fallback['per_spw']['snr_median']:.2f} "
-                          f"per spw < {G1_SNR_MIN:g}, {fallback['combined']['snr_median']:.2f} combined)")
+        failure = (fallback["per_spw"].get("reason") or
+                   f"G1 EB median {fallback['per_spw']['snr_median']:.2f} per spw < {G1_SNR_MIN:g}")
+        rec["reason"] += (f"; solved with the spws combined ({failure}, "
+                          f"{fallback['combined']['snr_median']:.2f} combined)")
     rec["threshold"] = dec["threshold"]
     # record only: the held-out sigma variants of the chosen candidate and what acceptance() would decide with
     # JMIN = min(J0, JT); no decision depends on them until JMIN has been examined on real data
