@@ -96,6 +96,24 @@ def _direct(vis, halves):
 
 
 @pytest.mark.parametrize("halves", [True, False])
+def test_sums_per_hand_add_up_to_the_row_sums(ms, halves):
+    from ajisai.ms_utils import read_vis_summary
+
+    plain, vs = (read_vis_summary(ms, None, band_halves=halves, per_hand=p) for p in (False, True))
+    assert plain.S_hand is None and plain.y_hand is None and plain.y_half_hand is None
+    assert vs.S_hand.shape == vs.y_hand.shape == (2, vs.n_rows)
+    np.testing.assert_allclose(vs.S_hand.sum(axis=0), vs.S, rtol=1e-5, atol=1e-5 * np.abs(vs.S).max())
+    np.testing.assert_allclose(vs.y_hand.sum(axis=0), vs.y, rtol=1e-9)
+    if halves:
+        np.testing.assert_allclose(vs.y_half_hand.sum(axis=1), vs.y_half, rtol=1e-9)
+    else:
+        assert vs.y_half_hand is None
+    for attr in ("time", "obs", "scan", "spw", "a1", "a2", "y", "P", "S", "w", "y_half", "P_half"):
+        a, b = getattr(plain, attr), getattr(vs, attr)
+        assert (a is None and b is None) or a.tobytes() == b.tobytes(), attr
+
+
+@pytest.mark.parametrize("halves", [True, False])
 def test_summary_matches_direct_reduction(ms, halves):
     from ajisai.ms_utils import read_vis_summary
 

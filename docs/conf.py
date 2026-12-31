@@ -166,8 +166,10 @@ nitpick_ignore = [
     ("py:class", "_so.Geometry"),
     ("py:class", "'_so.Split'"),
     # Words of the numpydoc type syntax in ajisai.ms_utils.pick_cell_imsize
-    # ("str, optional", "str or sequence of str"), not classes.
+    # ("str, optional", "str or sequence of str") and
+    # ajisai.core.gaincal_every_observation ("callable, optional"), not classes.
     ("py:class", "optional"),
+    ("py:class", "callable"),
     ("py:class", "sequence"),
     # The type alias of the stage-growth half reader (a Callable), named in the
     # signature of ajisai.core.AJISAI.

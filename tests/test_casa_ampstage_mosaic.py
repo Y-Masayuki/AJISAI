@@ -488,8 +488,8 @@ def test_the_gain_check_sees_a_wrong_table(mosaic, monkeypatch):
                               ln_a=LN_A)
     real = core.write_amplitude_caltable
 
-    def inverted(table, state, sol, int_time, history=None):
-        chk = real(table, state, sol, int_time, history)
+    def inverted(table, state, sol, int_time, history=None, **kw):
+        chk = real(table, state, sol, int_time, history, **kw)
         tb = casatools.table()
         tb.open(str(table), nomodify=False)
         try:

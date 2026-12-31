@@ -1701,12 +1701,13 @@ def table_columns(j: np.ndarray, ok: np.ndarray, ant: np.ndarray, amplitude: np.
 
 def write_checks(j: np.ndarray, ok: np.ndarray, ant: np.ndarray, cparam: np.ndarray, flag: np.ndarray,
                  amplitude: np.ndarray, good: np.ndarray, valid: np.ndarray,
-                 expected_flag: np.ndarray) -> Dict[str, Any]:
+                 expected_flag: np.ndarray, left: Optional[np.ndarray] = None) -> Dict[str, Any]:
     """Checks of an amplitude table read back after the write (the ML tables' checks, mlphase.write_checks).
 
     The applied amplitudes within :data:`TABLE_ROUNDTRIP_MAX` (relative) and their phases within the same number of
     radians of 0, the flags identical to those written, and every applied solution (``good``) present in an
-    unflagged row. ``pass`` False: the table must not be applied. Pure.
+    unflagged row, except those of the units ``left`` (per unit, True: its data are not corrected by this table).
+    ``pass`` False: the table must not be applied. Pure.
     """
     jj = np.where(ok, j, 0)
     a = np.asarray(ant, np.int64)
@@ -1719,7 +1720,8 @@ def write_checks(j: np.ndarray, ok: np.ndarray, ant: np.ndarray, cparam: np.ndar
     ph_err = float(np.max(np.where(applied[None, None, :], np.abs(np.angle(cp)), 0.0))) if cp.size else 0.0
     flags_ok = bool(np.array_equal(np.asarray(flag, bool), np.asarray(expected_flag, bool)))
     have = set(zip(jj[applied].tolist(), a[applied].tolist()))
-    want_pairs = set(zip(*[x.tolist() for x in np.nonzero(good)]))
+    needed = good if left is None else good & ~np.asarray(left, bool)[:, None]
+    want_pairs = set(zip(*[x.tolist() for x in np.nonzero(needed)]))
     missing = len(want_pairs - have)
     ok_all = bool(amp_err <= TABLE_ROUNDTRIP_MAX and ph_err <= TABLE_ROUNDTRIP_MAX and flags_ok and missing == 0)
     return {"pass": ok_all, "max_amplitude_relative_error": amp_err, "max_phase_rad": ph_err,

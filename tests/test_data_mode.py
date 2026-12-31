@@ -104,7 +104,7 @@ def _data_run(tmp_path, monkeypatch, state0, gaincal=None, n_gated=2, refant_id=
     cache = {}
     ms_of = _FakeMS()
 
-    def read(path, fid, band_halves=False):
+    def read(path, fid, band_halves=False, per_hand=False):
         reads.append(str(path))
         if str(path).endswith("_applycal.tmp.ms") or str(path) == vis:
             return state0
@@ -257,7 +257,7 @@ def test_spwmap_comes_from_the_labels_gaincal_wrote(tmp_path, monkeypatch):
     geom = so.geometry(state0)
     ms_of = _FakeMS()
 
-    def read(path, fid, band_halves=False):
+    def read(path, fid, band_halves=False, per_hand=False):
         if str(path).endswith("_applycal.tmp.ms") or str(path) == vis:
             return state0
         last = aj._sc["chain"][-1]

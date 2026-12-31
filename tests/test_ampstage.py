@@ -500,6 +500,17 @@ def test_table_columns_and_write_checks_known_answer():
                                valid, cols["FLAG"][..., 1:])["pass"]
 
 
+def test_an_amplitude_solution_of_a_left_observation_needs_no_row():
+    amp, good = np.array([[1.02, 0.97], [1.01, 0.99]]), np.ones((2, 2), bool)
+    j, ok, ant = np.array([0, 0]), np.array([True, True]), np.array([0, 1])
+    cols = am.table_columns(j, ok, ant, amp, good, good, np.full((2, 2), 300.0), (1, 1, 2))
+    args = (j, ok, ant, cols["CPARAM"], cols["FLAG"], amp, good, good, cols["FLAG"])
+    assert am.write_checks(*args)["applied_solutions_missing"] == 2 and not am.write_checks(*args)["pass"]
+    chk = am.write_checks(*args, left=np.array([False, True]))
+    assert chk["pass"] and chk["applied_solutions_missing"] == 0
+    assert not am.write_checks(*args, left=np.array([True, False]))["pass"]
+
+
 def test_g3_of_the_stage_sees_an_absorbed_short_baseline_excess():
     # static gains only: the short-baseline flux does not move beyond max(3 sigma, 1 %)
     vs, _, geom, s_rows = _setup(n_ant=16, n_scans=3, n_int=8, sigma_amp=0.02, r=30.0, seed=2)

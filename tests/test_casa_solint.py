@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 
 import numpy as np
 import pytest
@@ -149,12 +150,43 @@ def test_phase_tracking_between_stage_mss(run):
     state0 = aj._sc["state0"]
     assert np.all(chain[0].state.phi0 == 0)
     if len(chain) > 1:
-        # DATA of selfcal_1.ms is DATA_0 times the stage-1 correction: phi0 is not zero,
-        # and the model of stage 1 against DATA_0 is recovered exactly
+        # DATA of selfcal_1.ms is DATA_0 times the stage-1 correction, one per polarisation: phi0 is not zero, and
+        # the hands add up to another amplitude than before the correction
         st1 = chain[1].state
         assert np.std(st1.phi0) > 1e-3
-        np.testing.assert_allclose(np.abs(st1.y0()), np.abs(st1.y), rtol=1e-9)
+        assert not np.allclose(np.abs(st1.y0()), np.abs(st1.y), rtol=1e-4)
         assert st1.n_rows == state0.n_rows
+
+
+def test_held_out_data_are_those_before_any_correction(run, tmp_path):
+    """The sums a stage is tested on equal those of the first state's DATA against the stage's model."""
+    import casatools
+    from ajisai.ms_utils import read_vis_summary
+
+    aj = run["aj"]
+    first = aj._stage(1)["selection"]
+    assert first["gaintype"] == "G" and "phase_tracking" not in first
+    later = [c for c in aj._sc["chain"] if c.stage > 1]
+    assert later
+    tb = casatools.table()
+    tb.open(aj._derived["working_vis"])
+    data0 = tb.getcol("DATA")
+    tb.close()
+    for solve in later:
+        assert aj._stage(solve.stage)["selection"]["phase_tracking"] == "per_hand"
+        copy = str(tmp_path / f"stage{solve.stage}.ms")
+        shutil.copytree(solve.state.source, copy)
+        tb.open(copy, nomodify=False)
+        tb.putcol("DATA", data0)
+        tb.close()
+        want = read_vis_summary(copy, aj._derived["resolved_field_id"], band_halves=True)
+        one_phase = solve.state.y_half * np.exp(1j * solve.state.phi0)
+        err, before = (np.abs(x - want.y_half) / np.abs(want.y_half)
+                       for x in (np.stack([solve.state.y0(h) for h in (0, 1)]), one_phase))
+        print(f"\n[held-out data] stage {solve.stage}: median error {np.median(err):.1e}, "
+              f"with one phase per row {np.median(before):.1e}")
+        assert np.median(err) < 0.1 * np.median(before)
+        assert np.median(err) < 2e-3          # the phase slope of linearPD over a spw
 
 
 def test_records_and_justification_file(run):

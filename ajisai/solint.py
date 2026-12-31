@@ -339,7 +339,10 @@ class VisSummary:
     ``S = sum V`` over the same elements tracks the phase applied between
     two states of the same rows. ``phi0`` is the per-row phase that maps
     this state's data back to state 0 (``DATA_0 = DATA e^{i phi0}``), set by
-    :meth:`track_phase`.
+    :meth:`track_phase`. One phase per row is exact while both parallel hands
+    got the same corrections. ``S_hand``, ``y_hand`` and ``y_half_hand`` are
+    the same sums for each parallel hand, read once a table per polarisation
+    has been applied: each hand is then brought back by its own phase.
 
     Time axis (read by ``ajisai.ms_utils.read_vis_summary``): ``interval`` is the INTERVAL of
     each row (s), from which :func:`geometry` places the rows on integration
@@ -383,6 +386,13 @@ class VisSummary:
     # one field, or a summary built in a test). The solution units ignore it (the gains combine the fields); G1 is
     # also applied to every field's units (:func:`g1_per_field`)
     field: Optional[np.ndarray] = None
+    # the sums per parallel hand, (2, rows) and for y_half_hand (2 band halves, 2, rows); optional, dropped by
+    # track_phase, which keeps their sums on the scale of state 0 in _y0 and _y0_half
+    S_hand: Optional[np.ndarray] = None
+    y_hand: Optional[np.ndarray] = None
+    y_half_hand: Optional[np.ndarray] = None
+    _y0: Optional[np.ndarray] = None
+    _y0_half: Optional[np.ndarray] = None
 
     def __post_init__(self):
         self.time = np.asarray(self.time, dtype=float)
@@ -484,14 +494,22 @@ class VisSummary:
 
     def y0(self, half: Optional[int] = None) -> np.ndarray:
         """``sum w DATA_0 M*`` of this state's model: the data of state 0 against this model."""
+        if self._y0 is not None:
+            return self._y0 if half is None else self._y0_half[half]
         y = self.y if half is None else self.y_half[half]
         return y * np.exp(1j * self.phi0)
 
     def track_phase(self, state0: "VisSummary") -> None:
-        """Set ``phi0`` from the phase-tracking sums of state 0 (exact for phase-only gains).
+        """Find the phase that brings each row back to state 0, from the phase-tracking sums ``S`` of both states.
 
         The training half is used to re-solve the reference state from state 0,
         so every state's model must be compared with DATA_0.
+
+        One phase per row (``phi0``) is exact for phase corrections that both parallel hands share. After a table per
+        polarisation the hands differ, and one phase leaves an error that grows with their difference and with the
+        noise of a row. With the sums per hand in both states (``S_hand``, ``y_hand``) each hand is brought back by its
+        own phase before the hands are added, which is exact again. The correction is taken as constant over
+        the channels of a spw; the slope that 'linearPD' gives it is the bandwidth over the frequency times the phase.
         """
         if self.S is None or state0.S is None:
             raise ValueError("phase tracking needs the S sums of both states")
@@ -499,6 +517,17 @@ class VisSummary:
             raise ValueError("the rows of the two states differ; cannot track the applied phase")
         prod = state0.S * np.conj(self.S)
         self.phi0 = np.where(np.abs(prod) > 0, np.angle(prod), 0.0)
+        if self.y_hand is None:
+            return
+        if self.S_hand is None or state0.S_hand is None:
+            raise ValueError("phase tracking per hand needs the S sums per hand of both states")
+        back = state0.S_hand * np.conj(self.S_hand)
+        size = np.abs(back)
+        back = np.where(size > 0, back / np.where(size > 0, size, 1.0), 1.0)
+        self._y0 = (self.y_hand * back).sum(axis=0)
+        if self.y_half_hand is not None:
+            self._y0_half = (self.y_half_hand * back[None]).sum(axis=1)
+        self.S_hand = self.y_hand = self.y_half_hand = None
 
     #: Row arrays a later state may share with state 0 when they are bit-identical.
     SHARED_ROW_ARRAYS = ("time", "obs", "scan", "spw", "a1", "a2", "field", "interval", "uvdist_m", "w")
@@ -528,8 +557,13 @@ class VisSummary:
 PARALLEL_HANDS = (5, 8, 9, 12)
 
 
+def _sum_per_hand(x: np.ndarray) -> np.ndarray:
+    """(correlation, channel, row) summed over the channels: the first correlation and the others, (2, rows)."""
+    return np.stack([x[:1].sum(axis=(0, 1)), x[1:].sum(axis=(0, 1))])
+
+
 def reduce_visibilities(data, model, flag, weight, flag_row=None, corr_types=None,
-                        halves: bool = False) -> Dict[str, np.ndarray]:
+                        halves: bool = False, per_hand: bool = False) -> Dict[str, np.ndarray]:
     """Per-row ``y = sum w V M*``, ``P = sum w |M|^2`` and ``S = sum V`` of one chunk.
 
     Compute ``z = sum w V M* / sum w |M|^2`` in one pass over DATA,
@@ -541,6 +575,9 @@ def reduce_visibilities(data, model, flag, weight, flag_row=None, corr_types=Non
     ``PARALLEL_HANDS``; all correlations when ``None``) of unflagged,
     finite, positively weighted samples enter. ``halves=True`` adds the sums
     over the lower and upper half of the channels (``nchan >= 2``).
+    ``per_hand=True`` adds ``S_hand``, ``y_hand`` (2, nrow) and, with
+    ``halves``, ``y_half_hand`` (2, 2, nrow): the same sums for each parallel
+    hand (zero for the second hand of data with one).
 
     ``W`` is the weight of the row in gaincal's solution time: the weights of both
     parallel hands summed over the channels where both are valid (gaintype
@@ -568,7 +605,10 @@ def reduce_visibilities(data, model, flag, weight, flag_row=None, corr_types=Non
     del flag
     if flag_row is not None:
         ok &= ~np.asarray(flag_row, dtype=bool)[None, None, :]
-    S = np.where(ok, data, 0.0).sum(axis=(0, 1))
+    v = np.where(ok, data, 0.0)
+    S = v.sum(axis=(0, 1))
+    S_hand = _sum_per_hand(v) if per_hand else None
+    del v
     n_valid = ok.sum(axis=(0, 1))
     if data.shape[0] >= 2:
         both = ok[0] & ok[-1]
@@ -602,8 +642,12 @@ def reduce_visibilities(data, model, flag, weight, flag_row=None, corr_types=Non
         "W": wt,
     }
     nchan = prod.shape[1]
+    if per_hand:
+        out["S_hand"], out["y_hand"] = S_hand, _sum_per_hand(prod)
     if halves and nchan >= 2:
         h = nchan // 2
+        if per_hand:
+            out["y_half_hand"] = np.stack([_sum_per_hand(prod[:, :h]), _sum_per_hand(prod[:, h:])])
         out["y_half"] = np.stack([prod[:, :h].sum(axis=(0, 1)), prod[:, h:].sum(axis=(0, 1))])
         out["P_half"] = np.stack([pw[:, :h].sum(axis=(0, 1)), pw[:, h:].sum(axis=(0, 1))])
     return out
@@ -2249,6 +2293,8 @@ class StageSolve:
     # Per antenna, the candidate whose solutions the stage applied (None:
     # the antenna kept the previous stage); None = one interval for every antenna (``cand``)
     per_antenna: Optional[List[Optional[Dict[str, Any]]]] = None
+    # Pairs (observation, spw) without a row in the stage's table: they kept the previous stage's correction
+    left: Tuple[Tuple[int, int], ...] = ()
 
 
 def _solve_units_scaled(vs: VisSummary, units: Units, y: np.ndarray, P: np.ndarray, rows: np.ndarray,
@@ -2365,6 +2411,8 @@ def _reference_phase(chain: List[StageSolve], geom: Geometry, combine_spw: bool,
         else:
             dphi, ok = _train_solution(st.state, geom, st.cand, mode, split, base, st.s_rows,
                                        refant, minblperant)
+        for o, w in st.left:
+            dphi = np.where((st.state.obs == o) & (st.state.spw == w), 0.0, dphi)
         base = base + dphi
     return base
 

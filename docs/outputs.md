@@ -323,6 +323,19 @@ The main keys are listed below.
     reference string sent to CASA. See `n_solutions` and
     `flagged_solution_fraction` for solution counts and flag fractions.
 
+    `casa_references` in `selection` has one entry per gain table. Its
+    `solves` lists the gaincal solves of the table (one per window group)
+    as `ajisai.gaincal_every_observation` returns them. `table` is
+    `"one call"`, or `"per observation"` when the rows of at least one
+    observation come from a gaincal call of its own, because the one call
+    lost its solutions and that call recovered them (`recovered`). `calls`
+    is 1 plus the number of observations solved again. The rows of all
+    other observations are those of the one call. `without_solution` lists
+    the pairs of observation and window that stay without one, and `observations_without_solution`
+    the observations with none at all, with their UTC start and ExecBlock
+    uid. A warning names both kinds. A re-solve by `phase_resolve` has
+    `solves` in its own record.
+
     `applycal` records interpolation, mode, weight handling and maps.
     For combined windows, `reference_frequency` gives the frequency
     written to `CHAN_FREQ` of the label window in `SPECTRAL_WINDOW`.
@@ -352,6 +365,22 @@ The main keys are listed below.
     keeps the image, FITS and calibration table but removes the stage MS.
     Available selection fields include the following.
 
+    - `missing_observations`: the data without a row in the gain table,
+      which keep the previous stage's correction. One entry per
+      observation with `observation`, `spws`, `start`, `execblock` and
+      `reason`. Absent when every observation has its rows. Also written
+      for fixed stages and the amplitude stage.
+    - `empty_solve`: present when the stage was made twice, because
+      gaincal returned no solution, or none for one observation, although
+      the data predict them. `outcome` is `"solved_again"`, `"partial"`
+      (applied without the data in `missing_observations`), `"rejected"`
+      (no solution in the second solve either) or `"evaluated_again"`
+      (the new evaluation ended the stage before a solve). `attempts`
+      has one record per solve that lost solutions, with the number of
+      `solutions`, the `missing` pairs, the `comparison` of the copy with
+      its source and the fractions of zero and non-finite values in the
+      columns of `copy` and `source`. `justification["selfcal"]["empty_solves"]`
+      lists the stages.
     - `measured`: `s` per spw (noise scale from adjacent integrations, with
       its sigma and number of pairs), `r` (solution-SNR rate per antenna,
       median, 10th percentile, per spw), `D_eff` (`tau_s`, `C`, `D`,

@@ -122,11 +122,65 @@ by amplitudes at zero phase. This includes the line re-solve. A phase
 solution, including an ML phase skeleton or an `ap` solve retaining
 phase, requires a valid reference on every valid row.
 
+Send every gaincal call through `gaincal_every_observation`. Solve all
+observations in one call. An observation is solved again on its own only
+when one of its window labels has a measured SNR and no unflagged
+solution. Its rows are then replaced in a copy of the table, and the
+copy is kept only when solutions come back and the number of solutions
+falls nowhere. Count per observation and window, or per observation for
+a combined solve. Never solve the other observations again: CASA can
+choose other substitutes there, which changes rows that are right.
+gaincal with `append=True` sorts the rows of the whole table, so find
+the rows of a call by observation and window label, not by row number.
+A call that adds rows to a pair the table already holds is not checked.
+Replace a table by renaming, never by removing it first, and do
+everything else that can fail before that. Keep the working folder when
+the original table could not be put back: it holds the only copy. Raise
+file errors of AJISAI's own as a `core.StorageError` (here
+`TableReplaceError`); `is_io_failure` is true for them whatever the
+error number, so they are never taken for a stage without solutions.
+
+Never apply a table to data it holds no row for. `applycal` gives an
+observation without any row the solutions of another observation with
+the same window number and antennas, with every interpolation. With
+`linear` it does so for a single window without rows too. Compare the
+pairs of observation and window in the source MS with the rows of the
+table: a pair is served by a row of its own window, of its own baseband
+in a per-baseband table, or by any row of its observation when all
+windows are combined. Leave the other pairs out of the `applycal`
+selection, record them and warn. A flagged row counts as a row, and data
+without an unflagged sample of positive weight are not listed. AJISAI's
+own phases and amplitudes go into the rows gaincal wrote. An
+observation, window or baseband without any row there is no failure of
+the written table: it stays good for the others. One missing solution
+among rows that exist is a failure.
+
+Remove the table of an earlier solve before a new one, and stop when it
+is still there: gaincal would leave it or add to it, and old solutions
+would be read as new.
+
+Take a loss of solutions for a failure of the disk before taking it for
+an answer of the data. Make the stage once more, from the copy on, when
+gaincal returns nothing although the predicted median SNR reaches
+`minsnr`, or no row for data with baselines enough. Read nothing again
+from the first copy. If the second solve loses them too, compare the
+values of the copy with those of its source (without HISTORY, which
+every task writes to): stop the run when they differ, and otherwise go
+on without the lost solutions. gaincal takes its weights from
+`SIGMA_SPECTRUM` or `SIGMA`, the predictions come from `WEIGHT_SPECTRUM`
+or `WEIGHT`, so damage of the noise column alone does not show in the
+prediction.
+
 Stop the run at every failed copy or write of a working file when the
 disk failed or is full (`is_io_failure`): measurement sets, gain tables,
 images, masks and frame labels. No other way is taken instead of such a
 file, such as another noise estimate or no mask. Only records and plots
 may be missing.
+
+Compare names and sizes of all files after every copy of an MS. This
+finds a truncated or missing file, which casacore reads as zeros without
+an error. It does not find wrong contents in a file of the right size.
+Such damage is found only when the solutions of an observation are lost.
 
 In `casa_references` count each row with any unflagged cell once.
 Use `counts_by_id` for actual references and `unrecorded_count` for
@@ -225,10 +279,11 @@ the loss table of the selected solver.
    weighted visibility–model cross sum and `D_h` the weighted model
    power on the held-out rows. Coherence is `sum_h abs(N_h) / sum_h D_h`.
    A paired antenna jackknife estimates the uncertainty.
-   With the frequency halves, a stage after one solved per polarisation
-   is not fully held out: where the X and Y phases differ, the phase the
-   stage works on is taken from both halves of a row together, and a
-   little of the held-out noise reaches the solving half.
+   Every stage is tested on the data before any correction, against its
+   current model. AJISAI finds the phase the earlier stages applied to a
+   row from the sum of its visibilities in both states and removes it.
+   After a stage solved per polarisation it does so for each parallel
+   hand before it adds the hands, because their corrections differ.
 5. **Choose the interval.** Rule A optimises the loss-corrected score.
    Rule B chooses one step shorter than the raw optimum, or the shortest
    candidate if already there. Keep the longer answer. The default

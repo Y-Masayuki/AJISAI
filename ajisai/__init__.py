@@ -65,6 +65,8 @@ from .core import (
     selfcal_measurement,
     selfcal_amplitude,
     amplitude_closure_after,
+    # gaincal that keeps the solutions of observations without a common antenna
+    gaincal_every_observation,
     # MS helpers that the orchestrator uses internally
     list_target_fields,
     # Image / RMS helpers
@@ -129,6 +131,7 @@ __all__ = [
     "selfcal_measurement",
     "selfcal_amplitude",
     "amplitude_closure_after",
+    "gaincal_every_observation",
     "solint",
     "mlphase",
     "perant",

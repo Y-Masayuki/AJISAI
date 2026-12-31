@@ -33,6 +33,7 @@ from ajisai.core import is_io_failure
     (RuntimeError("[Errno 51]"), False),
     (RuntimeError("no solutions found in errno28.ms"), False),
     (RuntimeError("no solutions found in errno 28.ms"), False),
+    (core.TableReplaceError(errno.EBUSY, "x"), True),
     (OSError(errno.EBUSY, "x"), False),
     (RuntimeError("no solutions found"), False),
     (ValueError("bad"), False),
@@ -69,6 +70,16 @@ def test_gaincal_reraises_io_failure(monkeypatch):
         _gaincal(monkeypatch, RuntimeError("[Errno 28]"))
     with pytest.raises(OSError):
         _gaincal(monkeypatch, OSError(errno.ENOSPC, "No space left on device"))
+
+
+def test_a_table_that_cannot_be_replaced_is_not_a_stage_without_solutions(monkeypatch):
+    with pytest.raises(core.TableReplaceError, match="busy"):
+        _gaincal(monkeypatch, core.TableReplaceError(errno.EBUSY, "busy"))
+
+
+def test_gaincal_other_exception_is_a_warning(monkeypatch):
+    with pytest.warns(UserWarning, match="gaincal raised"):
+        assert _gaincal(monkeypatch, RuntimeError("no data")) == (0, False)
 
 
 # ------------------------------------------------------------- every copy and every write of a working file

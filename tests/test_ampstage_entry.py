@@ -32,6 +32,7 @@ def _entry_fakes(monkeypatch, vs, events, write_pass=True):
     monkeypatch.setattr(core, "_require_casa", lambda: None)
     monkeypatch.setattr(core, "_field_id_for", lambda vis, field: 0)
     monkeypatch.setattr(core, "_fields_with_rows", lambda vis: 1)
+    monkeypatch.setattr(core, "_missing_solutions", lambda *args: {})
     monkeypatch.setattr(core, "_copy_ms", lambda src, dst: events.append(("copy", str(src), str(dst))))
     monkeypatch.setattr(core, "_safe_rmtree_path", lambda p, reason=None: events.append(("rm", str(p))))
     monkeypatch.setattr(core, "_ft_model",
@@ -43,7 +44,7 @@ def _entry_fakes(monkeypatch, vs, events, write_pass=True):
         return vs
     monkeypatch.setattr(core, "read_vis_summary", read)
 
-    def write(table, state, sol, int_time, history=None):
+    def write(table, state, sol, int_time, history=None, gaps=False):
         events.append(("write", str(table)))
         return {"pass": write_pass, "table": str(table)}
     monkeypatch.setattr(core, "write_amplitude_caltable", write)

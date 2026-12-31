@@ -191,6 +191,51 @@ def test_table_columns_and_write_checks_roundtrip():
                                units, geom.int_time, 0)["pass"]
 
 
+def _two_observations():
+    """The solution of two scans whose second scan is made a second observation, and its table rows."""
+    vs, _ = simulate(n_ant=8, n_scans=2, n_int=8, it=6.0, r=3.0, halves=True, seed=2)
+    geom = so.geometry(vs)
+    sol = _sol(vs, geom)
+    units = sol["units"]
+    second = units.time > 0.5 * (units.time.min() + units.time.max())
+    units = dataclasses.replace(units, obs=second.astype(units.obs.dtype))
+    t = np.repeat(units.time, vs.n_ant)
+    ant = np.tile(np.arange(vs.n_ant), units.time.size)
+    return vs, sol, units, {0: 6.0, 1: 6.0}, t, np.repeat(units.obs, vs.n_ant), np.zeros(t.size, int), ant
+
+
+def _checked(rows, units, vs, sol, int_time, t, obs, spw, ant, gaps):
+    t, obs, spw, ant = t[rows], obs[rows], spw[rows], ant[rows]
+    j, ok, _ = ml.match_rows(units, int_time, t, obs, spw, ant, vs.n_ant)
+    cols = ml.table_columns(j, ok, ant, sol["ph"], sol["good"], sol["valid"], sol["z"], (1, 1, t.size))
+    left = ml.units_of_missing_groups(units, j, ok)
+    return left, ml.write_checks(j, ok, ant, t, sol["ph"], sol["good"], sol["valid"], cols["CPARAM"], cols["FLAG"],
+                                 vs, units, int_time, 0, left=left if gaps else None)
+
+
+def test_an_observation_without_rows_is_left_and_the_table_of_the_others_is_good():
+    vs, sol, units, int_time, t, obs, spw, ant = _two_observations()
+    rest = (units, vs, sol, int_time, t, obs, spw, ant)
+    # every row there: nothing is left, and the record has no new key
+    left, chk = _checked(np.ones(t.size, bool), *rest, gaps=True)
+    assert not left.any() and chk["pass"] and "units_left" not in chk
+    # the second observation has no row: its units are left, the others are checked as before
+    left, chk = _checked(obs == 0, *rest, gaps=True)
+    assert np.array_equal(left, units.obs == 1)
+    assert chk["pass"] and chk["units_left"] == int((units.obs == 1).sum()), chk
+    # a caller that would apply the table to every observation gets a failure
+    _, chk = _checked(obs == 0, *rest, gaps=False)
+    assert not chk["pass"] and chk["units_without_row"] > 0
+    # one missing solution of an observation that has rows is a failure all the same
+    one = np.ones(t.size, bool)
+    one[np.flatnonzero((obs == 1) & sol["valid"][np.repeat(np.arange(units.time.size), vs.n_ant), ant])[0]] = False
+    left, chk = _checked(one, *rest, gaps=True)
+    assert not left.any() and not chk["pass"] and chk["solutions_without_row"] == 1
+    # no row at all is not a table of left observations
+    left, chk = _checked(np.zeros(t.size, bool), *rest, gaps=True)
+    assert not left.any() and not chk["pass"]
+
+
 def test_write_checks_catch_rows_outside_their_unit():
     vs, _ = simulate(n_ant=8, n_scans=2, n_int=8, it=6.0, r=3.0, halves=True, seed=2)
     geom = so.geometry(vs)
@@ -517,17 +562,19 @@ def test_gaincal_call_and_readback(monkeypatch, tmp_path):
     aj._derived.update(antenna_names=["X", "X", "Y"], refant_id=1)
     aj._casa_references = []
     calls = []
-    cols = dict(FLAG=np.zeros((1, 1, 2), bool), ANTENNA2=np.ones(2, int))
+    cols = dict(FLAG=np.zeros((1, 1, 2), bool), ANTENNA2=np.ones(2, int), SNR=np.ones((1, 1, 2)),
+                OBSERVATION_ID=np.zeros(2, int), SPECTRAL_WINDOW_ID=np.zeros(2, int))
     tb = SimpleNamespace(nrows=lambda: 2, getcol=cols.__getitem__, open=lambda path: None, close=lambda: None)
     monkeypatch.setattr(core, "casatools", SimpleNamespace(table=lambda: tb))
-    monkeypatch.setattr(core, "casatasks", SimpleNamespace(gaincal=lambda **kw: calls.append(kw)))
     tab = tmp_path / "g.cal"
-    tab.mkdir()
+    monkeypatch.setattr(core, "casatasks", SimpleNamespace(gaincal=lambda **kw: (calls.append(kw), tab.mkdir())))
     assert aj._run_gaincal(str(tmp_path), str(tab), "inf", core.SelfcalStep("p", "inf"), "0", "X") == (2, True)
     assert calls[0]["refant"] == "1" and aj._casa_references[0]["counts_by_id"] == [0, 2, 0]
     cols["ANTENNA2"][:] = -1
+    tab.rmdir()
     assert aj._run_gaincal(str(tmp_path), str(tab), "inf", core.SelfcalStep("a", "inf"), "0", "X") == (2, True)
     assert aj._casa_references[-1]["unrecorded_count"] == 2
+    tab.rmdir()
     with pytest.raises(ValueError, match="ANTENNA2"):
         aj._run_gaincal(str(tmp_path), str(tab), "inf", core.SelfcalStep("p", "inf"), "0", "X", minsnr=0.)
 

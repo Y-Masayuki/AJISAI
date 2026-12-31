@@ -784,6 +784,67 @@ def test_phase_tracking_recovers_the_applied_phase():
         other.track_phase(vs)
 
 
+def _two_hand_state(data, model, per_hand=True, halves=True, flag=None):
+    nr = data.shape[-1]
+    t = np.arange(float(nr))
+    flag = np.zeros(data.shape, bool) if flag is None else flag
+    red = so.reduce_visibilities(data, model, flag, np.arange(1.0, 2 * nr + 1).reshape(2, nr), halves=halves,
+                                 per_hand=per_hand)
+    red.pop("n_valid")
+    zero = np.zeros(nr, int)
+    return so.VisSummary(time=t, obs=zero, scan=zero, spw=zero, a1=zero, a2=zero + 1, antenna_names=["a", "b"],
+                         w=red.pop("W"), **red)
+
+
+@pytest.mark.parametrize("halves", [True, False])
+@pytest.mark.parametrize("same", [True, False])
+def test_phase_tracking_after_a_table_per_polarisation(halves, same):
+    """The data of state 0 against the later model, for hands corrected by different phases."""
+    rng = np.random.default_rng(7)
+    data, first, model = (rng.normal(size=(2, 4, 50)) + 1j * rng.normal(size=(2, 4, 50)) for _ in range(3))
+    phase = rng.uniform(-3, 3, (2, 1, 50))
+    if same:
+        phase[1] = phase[0]
+    state0 = _two_hand_state(data, first, halves=halves)
+    want = _two_hand_state(data, model, halves=halves)
+    now = _two_hand_state(data * np.exp(-1j * phase), model, halves=halves)
+    y, P = now.y.copy(), now.P.copy()
+    now.track_phase(state0)
+    row = _two_hand_state(data * np.exp(-1j * phase), model, per_hand=False, halves=halves)
+    row.track_phase(state0)
+    for half in (None, 0, 1) if halves else (None,):
+        ref = want.y if half is None else want.y_half[half]
+        np.testing.assert_allclose(now.y0(half), ref, rtol=1e-11)
+        assert np.allclose(row.y0(half), ref, rtol=1e-9) == same       # one phase per row is not enough
+    np.testing.assert_array_equal(now.y, y)                            # the data the stage solves on stay
+    np.testing.assert_array_equal(now.P, P)
+    np.testing.assert_array_equal(now.phi0, row.phi0)
+    assert now.S_hand is None and now.y_hand is None and now.y_half_hand is None
+
+
+def test_phase_tracking_per_hand_with_one_hand_flagged_or_absent():
+    rng = np.random.default_rng(8)
+    data, model = (rng.normal(size=(2, 4, 6)) + 1j * rng.normal(size=(2, 4, 6)) for _ in range(2))
+    phase = rng.uniform(-3, 3, (2, 1, 6))
+    flag = np.zeros(data.shape, bool)
+    flag[1, :, 2] = True                       # the second hand lost its solution
+    now = _two_hand_state(data * np.exp(-1j * phase), model, flag=flag)
+    now.track_phase(_two_hand_state(data, model))
+    want = _two_hand_state(data, model, flag=flag)
+    np.testing.assert_allclose(now.y0(), want.y, rtol=1e-11)
+    np.testing.assert_allclose(now.y0(1), want.y_half[1], rtol=1e-11)
+    one = so.reduce_visibilities(data[:1], model[:1], flag[:1], np.ones((1, 6)), halves=True, per_hand=True)
+    np.testing.assert_array_equal(one["y_hand"][0], one["y"])
+    assert not one["y_hand"][1].any() and not one["S_hand"][1].any() and not one["y_half_hand"][:, 1].any()
+
+
+def test_phase_tracking_per_hand_needs_the_sums_of_state_0():
+    rng = np.random.default_rng(9)
+    data = rng.normal(size=(2, 4, 5)) + 1j * rng.normal(size=(2, 4, 5))
+    with pytest.raises(ValueError, match="per hand"):
+        _two_hand_state(data, data).track_phase(_two_hand_state(data, data, per_hand=False))
+
+
 # ---------------------------------------------------------------------------
 # Rules A/B, choice, correction and acceptance
 # ---------------------------------------------------------------------------
