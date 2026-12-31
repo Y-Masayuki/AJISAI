@@ -3,7 +3,6 @@ why it stopped. None of these tests needs CASA."""
 from __future__ import annotations
 
 import json
-import os
 import textwrap
 import warnings
 from pathlib import Path
