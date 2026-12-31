@@ -6,8 +6,7 @@ public ALMA dataset of the protoplanetary disk TW Hya, observed at Band 7
 [Project 2011.0.00340.S](https://almascience.eso.org/aq/?result_view=observation).
 
 ```{note}
-The run log, figures and numbers on this page were made with AJISAI 0.3.5
-and CASA 6.7.6.14 with the default science settings, which use the
+The reference run uses AJISAI 0.3.5, CASA 6.7.6.14 and the default
 [data-driven phase schedule](../design.md). See
 [Compare your run with the reference](#compare-your-run-with-the-reference)
 for other CASA versions.
@@ -139,10 +138,9 @@ While AJISAI runs, you will see a banner, then progress messages. The
 reference run (AJISAI 0.3.5, CASA 6.7.6.14) printed the following (abridged:
 `...` stands for omitted lines, among them the lines of the other candidate
 intervals of stages 2 and 3). This run used a cell of 1/(5 u_max) and
-a self-calibration CLEAN threshold of 3 sigma_th. The phase stages
-passed the held-out tests. In the lines `rule A ..., rule B ...`, the interval
-after the arrow is the longer of the two proposals (see
-[Design](../design.md)). The final CLEAN reached 2 sigma_th.
+a self-calibration CLEAN threshold of 3 sigma_th. All three phase
+stages passed the held-out tests (see [Design](../design.md)). The
+final CLEAN reached 2 sigma_th.
 
 ```
 [AJISAI] refant = DA42 (hybrid: nearest to the geometric center (3-D distance) among 19 antennas with flag_fraction < 0.25)
@@ -182,27 +180,27 @@ after the arrow is the longer of the two proposals (see
 [AJISAI] final image 2 sigma : F_model=2106.619, F_unc=not measurable, F_corr=2106.619 mJy -> stop (F_corr changed by 19.7 mJy since the previous stage <= max(3 sigma_F, 1% F_corr) = 21.1 mJy)
 ```
 
-How to read the lines of a stage ([How AJISAI works](../how_it_works.md)
-explains the terms):
+Match the stage log to the equations in [How AJISAI works](../how_it_works.md).
 
-- `G1 pass (SNR 25.7)`: the predicted signal-to-noise ratio of the antenna
-  solutions. The median must be at least 5.
-- `V_pred`: the predicted phase variance left after the correction, in
-  rad². Smaller is better.
-- `dV_held`: the measured change of the loss on the data left out of the
-  solve, with its uncertainty σ. A negative value favours the new gains.
-- `corrected improvement`: the same change with the sign reversed,
-  corrected for the extra noise of solving on half the data. A positive
-  value favours the new gains.
+- `G1 pass (SNR 25.7)` means the median of positive predicted solution
+  SNRs reached the threshold of 5.
+- `V_pred` estimates the remaining phase variance per antenna in rad².
+  Smaller is better.
+- `dV_held` is the change in held-out log loss (`g2.dV_raw`), with
+  jackknife uncertainty σ. A negative value favours the new gains.
+- `corrected improvement` reverses the sign and accounts for the extra
+  noise of half-data solves. A positive value favours the new gains.
 - `rule A` takes the interval with the largest corrected improvement.
-  `rule B` takes one step shorter than the interval with the smallest loss
-  on the held-out data. AJISAI uses the longer of the two answers.
-- The last part gives the decision and its reason.
+  `rule B` moves one passing interval shorter than the raw loss minimum
+  if possible. AJISAI takes the longer usable answer. The printed rules
+  refer to the initial search. Check `selection.h3` if the search expands.
+- The arrow gives the chosen interval and the trial decision. Check the
+  following lines for the outcome after imaging.
 
-Stage 3 chose a longer interval than stage 2. AJISAI tests a new set of
-intervals against the updated model in every stage. Stage 2 had already
-removed the fast changes, so the smaller and slower remainder needed a
-longer interval.
+Stage 3 tested the updated model. One scan gave the smallest raw loss,
+so rule B proposed the next shorter interval, 187.5 s. This also gave the
+largest corrected improvement, even after the search extended to 114.9 s.
+Thus stage 3 used a longer interval than stage 2 (72.58 s).
 
 The `sigma_th` line shows a property of this dataset. sigma_th is measured
 on the Stokes Q dirty image, `(XX-YY)/2`, taken as free of signal, but in
@@ -288,16 +286,17 @@ Overall improvement (no self-cal -> stage 3):
 | RMS  [uJy/beam]         | 3381.38 -> 1658.93 (**2.04x down**) |
 | Beam [mas, geom. mean]  | 481.4 -> 481.4 (unchanged)      |
 
-All three stages have `status="ok"`. Stage 1 (one solution per execution
+All three stages have `status="ok"`. Stage 1 (one interval per execution
 block) was applied, and stages 2 (72.58 s) and 3 (187.5 s) were accepted on
 the held-out integrations. The main loop reached its three-attempt limit.
 This MS has one window, so no constants stage followed. From stage 2,
 a decrease in dynamic range can veto a stage. No veto occurred here.
 Stage 3 was the last accepted stage. With `amplitude="never"`, the
 default, no amplitude stage ran. The final image continued the CLEAN of
-stage 3 and stopped at 2 sigma_th (3.17 mJy), where its flux had
-converged (F_corr 2086.9 -> 2106.6 mJy, a change within 1 %): dynamic range
-218.03, peak 347.41 mJy/beam, RMS 1593.44 uJy/beam.
+stage 3 and stopped at 2 sigma_th (3.17 mJy), where the model flux changed
+by less than 1% (2086.9 to 2106.6 mJy). No mask component had measurable
+residual flux. The final dynamic range was 218.03, with peak 347.41 mJy/beam
+and RMS 1593.44 uJy/beam.
 
 The reference-antenna selection picked `DA42`, the antenna nearest to the
 geometric center of the array (3-D distance) among the 19 antennas (out of
@@ -402,8 +401,7 @@ final image uses the same calibrated data and is CLEANed to 2 sigma_th.
 
 ## Compare your run with the reference
 
-The repository keeps the output of the reference run. The files use example
-paths and the run timestamps are redacted.
+Compare these two files with your output.
 
 - `docs/_static/metrics.csv`: per-stage metrics in CSV form
 - `docs/_static/justification.json`: settings, measurements and key decisions

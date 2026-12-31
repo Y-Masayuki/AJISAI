@@ -4,16 +4,16 @@ AJISAI
 **Automated Justification-based Imaging and Self-calibration for ALMA Infrastructure**
 
 AJISAI 0.3.5 automates imaging and self-calibration of ALMA continuum
-data with CASA. It measures the solution intervals from your data, tests
-every correction on data that the solution has not seen, and stops when a
-round no longer helps.
+data with CASA. By default it chooses the solution intervals from your
+data, tests every phase correction on data that the solution has not seen,
+and stops when a round no longer helps.
 
 .. figure:: _static/how_loop.png
-   :alt: The steps of one self-calibration stage in AJISAI
+   :alt: Interval choice and image checks in phase stages 2 and 3
    :target: how_it_works.html
    :width: 100%
 
-   One stage of AJISAI. :doc:`how_it_works` explains each step with
+   Main phase stages 2 and 3. :doc:`how_it_works` explains each step with
    figures and equations.
 
 New here? Read :doc:`installation` for setup, :doc:`quickstart` for a
@@ -33,9 +33,11 @@ How AJISAI tests a phase correction
 2. It solves on one half of the integrations and measures how well the
    gains align the other half with the model. Then it swaps the halves.
    Short scans can use frequency halves. The model uses both halves.
-3. A loss-corrected score, which accounts for the extra noise of solving
-   on half the data, decides whether the full solve is made. From stage 2, a fall in peak
-   divided by RMS vetoes the correction when both measurements are finite.
+3. The loss-corrected score estimates the gain in coherent signal. It
+   allows for the extra noise of solving on half the data.
+   Stage 1 allows a small loss. Later phase stages require an improvement
+   exceeding its uncertainty. From stage 2 a fall in peak/RMS vetoes
+   the correction when both measurements are finite.
 
 See :doc:`design` for the decision rules. Use :doc:`outputs` to match a
 stage in ``selfcal_summary.png`` to its reason in ``justification.json``.

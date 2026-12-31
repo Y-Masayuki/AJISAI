@@ -17,12 +17,12 @@ data in CASA. Its name comes from the Japanese word for hydrangea (紫陽花).
    measurements and reasons for key choices such as the reference antenna,
    image geometry and solution intervals.
 3. **Check phase corrections on held-out data.** AJISAI solves trial gains
-   on one half of the integrations and measures how well they align the
-   other half with the sky model. Then it swaps the halves. Short scans
-   can use halves of the band. The sky model uses both halves.
-   The loss-corrected score is the change in coherence, corrected for the
-   extra noise of solving on half the data. Its uncertainty σ comes from leaving out one
-   antenna at a time. It is not the noise of the image.
+   on every other integration and measures how well they align the
+   integrations in between with the sky model. Then it swaps the halves.
+   Short scans can use halves of the band. The sky model uses both halves.
+   The loss-corrected score estimates the gain in coherent signal, allowing
+   for the extra noise of solving on half the data. Its uncertainty σ comes
+   from leaving out one antenna at a time. It is not the noise of the image.
    The first stage lines up the execution blocks and may lose up to 2σ.
    Later stages must gain more than 1σ. From stage 2 a fall in image
    dynamic range also rejects a stage.
@@ -34,7 +34,7 @@ Held-out tests can favour separate windows or basebands.
 The automated rules are deterministic for fixed data, configuration,
 software versions and mask inputs.
 
-![One stage of AJISAI](https://raw.githubusercontent.com/Y-Masayuki/AJISAI/main/docs/_static/how_loop.png)
+![Main phase stages 2 and 3](https://raw.githubusercontent.com/Y-Masayuki/AJISAI/main/docs/_static/how_loop.png)
 
 [How AJISAI works](https://ajisai.readthedocs.io/en/latest/how_it_works.html)
 explains the method with figures and equations. The
@@ -75,11 +75,11 @@ and [output records](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/outputs
 
 ## Example results: TW Hya Band 7 demo
 
-To verify the pipeline end-to-end, AJISAI was run on the public
+The demo uses the public
 [ALMA TW Hya Band 7 dataset](https://casaguides.nrao.edu/index.php?title=First_Look_at_Imaging_CASA_6)
-(Project 2011.0.00340.S) via `examples/run_twhya_demo.py`. The figures and
-numbers below come from AJISAI 0.3.5 with the default settings
-(`SelfcalSchedule(mode="data")`) and CASA 6.7.6.14.
+(Project 2011.0.00340.S) and the default data schedule.
+Run `examples/run_twhya_demo.py` with AJISAI 0.3.5 and CASA 6.7.6.14
+to reproduce the example.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Y-Masayuki/AJISAI/main/docs/_static/selfcal_summary.png" alt="TW Hya self-cal summary" width="500"/>
@@ -92,7 +92,7 @@ numbers below come from AJISAI 0.3.5 with the default settings
 | RMS  [uJy/beam]  | 3381.38       | 1658.93        | **2.04x down**            |
 | Beam [arcsec]    | 0.559 x 0.415 | 0.559 x 0.415  | unchanged                 |
 
-Three phase stages were applied: one solution per execution block
+Three phase stages were applied: one interval per execution block
 (stage 1), then solution intervals of 72.58 s (stage 2) and 187.5 s
 (stage 3), both chosen from the data and accepted on the held-out
 integrations. This single-window dataset reached the main loop limit.
@@ -124,8 +124,7 @@ antennas (out of 26) that passed the flag-fraction threshold (<25%):
 </p>
 
 The TW Hya examples include [per-stage metrics](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/_static/metrics.csv)
-and [the run record](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/_static/justification.json). The record uses
-example paths and omits the original timestamps. See the
+and [the run record](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/_static/justification.json). See the
 [TW Hya tutorial](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/tutorials/twhya.md) for the full walk-through.
 
 ## Quick start

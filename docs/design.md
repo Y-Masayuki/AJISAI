@@ -102,8 +102,8 @@ balances these effects again at each attempt.
 AJISAI estimates a noise variance scale $s$ per window from adjacent
 integrations. Model power and the rescaled weights give each antenna a
 signal-to-noise ratio (SNR) rate $r_i$. Over $T$ seconds its predicted SNR is
-roughly $r_i\sqrt{T}$. The SNR in a CASA table measures the solution
-`gaincal` actually obtained.
+roughly $r_i\sqrt{T}$. A `gaincal` solution has its own
+measured SNR.
 
 AJISAI also correlates model-weighted visibilities at different time
 lags. Uncorrelated thermal noise adds no mean cross term at nonzero lag.
@@ -147,7 +147,8 @@ checks its own `minsnr` (default 3).
 
 Eligible later solves use maximum likelihood (ML). An ML gain also needs
 a valid solution and a score $z_{\rm cv} \ge 2$ measuring agreement across band
-halves. Starting from unit gains, the fit can reach a local maximum on
+halves. This score occupies the SNR column in ML tables.
+Starting from unit gains, the fit can reach a local maximum on
 a sparse array. High SNR and agreement between halves cannot exclude it.
 
 ## How do trial gains perform on other data?
@@ -193,14 +194,14 @@ $$
 \Delta = -\Delta V_{\rm raw} + c_{\rm cand} - c_{\rm ref}.
 $$
 
-Here $c$ is the estimated extra loss of the candidate and of the
-reference (the corrections so far).
+The estimated extra losses $c_{\rm cand}$ and $c_{\rm ref}$ are
+`correction_cand` (also `corr`) and `correction_ref` in `g2`.
 
 $\Delta V_{\rm raw}$ (`dV_raw`) is the candidate loss minus the reference
 loss. Each is $-\ln C$.
-Positive $\Delta$ (`improvement_corr`) favours the candidate. Subtract the
-previous stage's correction only if the new interval is no longer.
-The correction can outweigh a small raw loss.
+Positive $\Delta$ (`improvement_corr`) favours the candidate. Use the
+previous stage's correction for $c_{\rm ref}$ only if the new interval is
+no longer. Otherwise it is zero. The correction can outweigh a small raw loss.
 
 ### Which candidate wins?
 
@@ -255,10 +256,11 @@ coherent amplitude on many baselines, including long ones with an
 antenna below the G1 threshold.
 
 For one table AJISAI subtracts the circular mean phase of the corrected
-antennas in each solution, with equal weights.
+antennas in each solution, with equal weights. For fitted phases
+$\hat\phi_k$ this mean is
 
 $$
-c = \arg\sum_a e^{i\phi_a}.
+\bar\phi = \arg\sum_k e^{\mathrm{i}\hat\phi_k}.
 $$
 
 This can average down reference errors while preserving gain amplitudes,

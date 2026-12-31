@@ -165,17 +165,20 @@ def figure_loop():
     fig, ax = plt.subplots(figsize=(10.2, 4.0))
     ax.set(xlim=(0, 14.2), ylim=(-0.25, 5.3))
     ax.axis("off")
+    ax.text(7.1, 5.02, "Main phase stages 2 and 3", ha="center", weight="bold", fontsize=11)
     w, h = 2.45, 1.3
     xs = [0.05, 2.95, 5.85, 8.75, 11.65]
     top, low = 3.4, 0.55
-    box(ax, xs[0], top, w, h, "1  Image", "CLEAN to 3 $\\sigma_{th}$\ninside the mask")
-    box(ax, xs[1], top, w, h, "2  Measure", "noise, SNR rate,\nphase changes")
-    box(ax, xs[2], top, w, h, "3  List intervals", "one integration ...\none scan, one EB")
-    box(ax, xs[3], top, w, h, "4  SNR gate", "predicted SNR\nof a solution $\\geq$ 5")
+    box(ax, xs[0], top, w, h, "1  Sky model", "from the last\nretained CLEAN")
+    box(ax, xs[1], top, w, h, "2  Measure", "noise, model power,\nphase changes")
+    box(ax, xs[2], top, w, h, "3  List intervals", "within scans,\nper scan or per EB")
+    box(ax, xs[3], top, w, h, "4  SNR gate", "median predicted\nSNR $\\geq$ 5")
     box(ax, xs[4], top, w, h, "5  Held-out test", "solve on one half,\nscore on the other")
-    box(ax, xs[4], low, w, h, "6  Decide", "does the score\nreally improve?")
-    box(ax, xs[2] + 0.55, low, w + 1.4, h, "7  Apply, and image again", "solve on all data, correct a copy;\nundo if the dynamic range falls")
-    box(ax, xs[0] + 0.55, low, w + 1.4, h, "8  Final image", "data of the last accepted stage,\nCLEANed deeper")
+    box(ax, xs[4], low, w, h, "6  Decide", "improvement above\nits uncertainty?")
+    box(ax, xs[2] + 0.55, low, w + 1.4, h, "7  Apply and reimage",
+        "solve on all data, image a copy\nveto if peak/RMS falls")
+    box(ax, xs[0] + 0.55, low, w + 1.4, h, "8  Final CLEAN",
+        "use the last retained data\nafter any extra stages")
     y = top + h / 2
     for a, b in zip(xs[:-1], xs[1:]):
         arrow(ax, (a + w + 0.05, y), (b - 0.05, y))
@@ -187,14 +190,16 @@ def figure_loop():
     # next stage
     ax.plot([x7 + w7 / 2, x7 + w7 / 2, xs[0] + w / 2], [low + h + 0.05, 2.62, 2.62], color="black", lw=1.5)
     arrow(ax, (xs[0] + w / 2, 2.62), (xs[0] + w / 2, top - 0.05))
-    ax.text((xs[0] + x7 + w7 / 2 + w / 2) / 2, 2.78, "next stage: the better image gives a better model",
+    ax.text((xs[0] + x7 + w7 / 2 + w / 2) / 2, 2.78, "After a successful stage 2, try stage 3",
             ha="center", fontsize=9.5)
-    # stop
+    # End of the main loop, including a veto after imaging.
     x8, w8 = xs[0] + 0.55, w + 1.4
+    arrow(ax, (x7 - 0.05, low + h / 2), (x8 + w8 + 0.05, low + h / 2))
+    ax.text((x7 + x8 + w8) / 2, low + h / 2 + 0.2, "veto or limit", ha="center", fontsize=9)
     ax.plot([mid, mid, x8 + w8 / 2], [low - 0.05, 0.05, 0.05], color="black", lw=1.5)
     arrow(ax, (x8 + w8 / 2, 0.05), (x8 + w8 / 2, low - 0.05))
-    ax.text((mid + x8 + w8 / 2) / 2, -0.17, "no: stop, and keep the last accepted stage", ha="center", fontsize=9.5)
-    ax.set_ylim(-0.4, 4.9)
+    ax.text((mid + x8 + w8 / 2) / 2, -0.23, "No usable trial or too little improvement ends the main loop", ha="center", fontsize=9.5)
+    ax.set_ylim(-0.4, 5.35)
     save(fig, "how_loop.png")
 
 
@@ -312,11 +317,11 @@ def figure_held_out():
     q = ax[1]
     q.plot(T, mean[:, 2], color="#a9a79f", lw=5, solid_capstyle="round", label="true loss")
     q.plot(T, mean[:, 0], color=BLUE, marker="o", ms=5.5, label="scored on the solved data")
-    q.plot(T, mean[:, 1], color=ORANGE, marker="o", ms=5.5, label="scored on the other half")
+    q.plot(T, mean[:, 1], color=ORANGE, marker="o", ms=5.5, label="held out, loss-corrected")
     q.set_xscale("log")
     q.set_xticks([18, 36, 72, 144, 288, 576], ["18 s", "36 s", "72 s", "2.4 min", "4.8 min", "9.6 min"])
     q.minorticks_off()
-    q.set(xlabel="solution interval", ylabel="loss of coherence  $V=-\\ln C$", title="Why the halves matter")
+    q.set(xlabel="solution interval", ylabel="log loss", title="Why the halves matter")
     q.grid(axis="y", color=GRID, lw=0.7)
     q.legend(loc="upper left", fontsize=8.7)
     q.axhline(0, color=SOFT, lw=1.0, zorder=0)
@@ -360,11 +365,12 @@ def figure_measured():
     q.set(ylabel="$D(\\tau)$ [rad$^2$]", title="How fast the phase changes", ylim=(-0.005, None))
     q.legend(loc="upper left")
     q = ax[1]
-    r = np.array([v for v in m["r"]["unit_per_antenna_id"] if v is not None])
-    for v in r:
-        q.plot(x, v * np.sqrt(x), color="#b7d3f6", lw=1)
-    q.plot([], [], color="#b7d3f6", lw=1.4, label="one antenna")
-    q.plot(x, np.median(r) * np.sqrt(x), color=BLUE, label="median antenna")
+    # G1 pools the positive predictions. Its median differs from both
+    # the median of antenna medians and the continuous-coverage estimate.
+    per_ant = np.array([c["g1"]["antenna_snr_median_by_id"] for c in cand], dtype=float)
+    q.plot(T, per_ant, color="#b7d3f6", lw=1)
+    q.plot([], [], color="#b7d3f6", lw=1.4, label="per-antenna medians")
+    q.plot(T, [c["g1"]["snr_median"] for c in cand], color=BLUE, marker="o", ms=4, label="G1 median")
     q.axhline(5, color=ORANGE, lw=1.8)
     q.text(4300, 4.2, "gate: 5", ha="right", va="top", color=INK, fontsize=9)
     time_axis(q, "solution interval $T$")
@@ -401,7 +407,7 @@ def figure_decisions():
         q.axhline(0, color=SOFT, lw=1.2)
         q.annotate("chosen: accepted", (chosen, imp[chosen] + sig[chosen]), xytext=(0, 7),
                    textcoords="offset points", ha="center", fontsize=9, weight="bold")
-        q.set_xticks(x, [f"{c['T_s']:.0f} s" if c["label"][0].isdigit() else
+        q.set_xticks(x, [f"{c['T_s']:.1f} s" if c["label"][0].isdigit() else
                          {"scan": "one scan", "EB": "one EB"}[c["label"]] for c in ev])
         q.set_xlim(-0.6, len(ev) - 0.4)
         q.set_ylim(min(0, (imp - sig).min()) - 0.06 * (imp + sig).max(), 1.2 * (imp + sig).max())
