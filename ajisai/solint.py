@@ -924,13 +924,16 @@ def geometry(vs: VisSummary) -> Geometry:
         ut = np.unique(slot_time[sel_o])
         utimes[oi] = ut
         if it_iv is None:
-            tgrid[sel_o] = np.rint((slot_time[sel_o] - ut[0]) / it).astype(np.int64)
+            tgrid[sel_o] = np.floor((slot_time[sel_o] - ut[0]) / it + 0.5).astype(np.int64)
         else:
             # the scan's offset on the observation's grid plus the slot: two integrations of a
             # scan never share a cell, also when the scan starts a half-integer number of
             # integrations after the first (rint of each row's time put two in one cell)
+            # Round half slots consistently across scans: ties to even
+            # would merge starts at e.g. 1.5 and 2.5. Simultaneous spws
+            # in different scans must still share their grid cell.
             for idx, origin in slot0:
-                tgrid[idx] = int(np.rint((origin - ut[0]) / it)) + k_in_scan[idx]
+                tgrid[idx] = math.floor((origin - ut[0]) / it + 0.5) + k_in_scan[idx]
             tgrid[sel_o] -= min(int(tgrid[sel_o].min()), 0)
         obs_span[oi] = float(ut[-1] - ut[0] + it)
         n_slots = int(sum(scan_nint[j] for j, x in enumerate(scan_obs) if x == oi))
@@ -1365,8 +1368,8 @@ def _lag_structure_function(vs: VisSummary, s_rows: np.ndarray, geom: Geometry,
                 np.add.at(per, ant2, binned)
             tau_w += (dn.sum(axis=0) * lag_s) @ onehot
             npairs += np.rint(cnt.sum(axis=0)) @ onehot
-    present = np.flatnonzero((np.bincount(vs.a1, minlength=n_ant)
-                              + np.bincount(vs.a2, minlength=n_ant)) > 0)
+    present = np.flatnonzero((np.bincount(vs.a1, vs.P, n_ant)
+                              + np.bincount(vs.a2, vs.P, n_ant)) > 0)
     keep = (den > 0) & (npairs > 0)
     tau = np.where(keep, tau_w / np.where(den > 0, den, 1.0), 0.5 * (edges[:-1] + edges[1:]))
     with np.errstate(invalid="ignore", divide="ignore"):
@@ -2108,7 +2111,10 @@ def solve_phases(Y: np.ndarray, Q: np.ndarray, refant: Optional[int] = None,
                  minblperant: int = 4, n_iter: int = 200, tol: float = 1e-10,
                  reference_ids: Optional[np.ndarray] = None
                  ) -> Tuple[np.ndarray, np.ndarray]:
-    """Phase-only antenna solutions maximising ``Re sum_ij Y_ij e^{-i(phi_i - phi_j)}``.
+    """Iterative phase-only fit to increase ``Re sum_ij Y_ij e^{-i(phi_i - phi_j)}``.
+
+    The all-ones start can converge to a local solution, even for noiseless
+    data on a sparse graph. Convergence does not certify a global maximum.
 
     Each iteration updates ``phi_i <- arg sum_j sum_k w V M* e^{i phi_j}``. Every second iteration the new
     phasor is averaged with the previous one (``g <- (g + g_new) / |g + g_new|``) to damp a two-cycle
@@ -2227,13 +2233,15 @@ def extrapolated_loss(snr: np.ndarray, loss: Callable[[Any], np.ndarray] = phase
 
 
 def thermal_rows(vs: VisSummary, units: Units, snr: np.ndarray, good: np.ndarray,
-                 rows: np.ndarray, interp: str = "linear", loss: Callable[[Any], np.ndarray] = phase_loss) -> float:
+                 rows: np.ndarray, interp: str = "linear", loss: Callable[[Any], np.ndarray] = phase_loss,
+                 *, power: Optional[np.ndarray] = None) -> float:
     """P-weighted mean over ``rows`` of the solution-noise loss ``(v_1 + v_2)/2``.
 
     Rule A estimates ``kappa L(SNR)`` from the loss table.
     ``v_a(t) = sum_k c_k(t)^2 L(SNR_ak)`` of the interpolated solutions
     (``c = 1`` for the nearest solution with ``interp="nearest"``). An end without a
     good solution is not corrected and adds no loss. ``loss`` replaces the loss table.
+    ``power`` is the evaluated band's model power (default: full band).
     """
     L = loss(np.where(snr > 0, snr, np.nan))
     L = np.where(np.isfinite(L), L, 0.0)
@@ -2241,7 +2249,7 @@ def thermal_rows(vs: VisSummary, units: Units, snr: np.ndarray, good: np.ndarray
     v1, ok1 = _row_values(L, good, lo, hi, f, vs.a1, phase=False)
     v2, ok2 = _row_values(L, good, lo, hi, f, vs.a2, phase=False)
     ok = (ok1 | ok2) & rows
-    w = np.where(rows, vs.P, 0.0)
+    w = np.where(rows, vs.P if power is None else power, 0.0)
     tot = w.sum()
     return float(np.sum(np.where(ok, 0.5 * (v1 + v2), 0.0) * w) / tot) if tot > 0 else 0.0
 
@@ -2254,6 +2262,9 @@ class Split:
     held: np.ndarray
     half_train: Optional[int] = None   # band split: index of the half used for training
     half_held: Optional[int] = None
+
+    def held_power(self, vs):
+        return vs.P if self.half_held is None else vs.P_half[self.half_held]
 
 
 def make_splits(vs: VisSummary, geom: Geometry, mode: str) -> List[Split]:
@@ -2614,8 +2625,6 @@ def holdout_coherence(vs: VisSummary, geom: Geometry, cand: Optional[Dict[str, A
     baseline-based noise its variance is ``2(n - 1)/(n - 2)`` times the true one (sigma up to about 1.41 times
     high, conservative). G2's difference is dominated by antenna-based solution noise.
     """
-    present = np.flatnonzero((np.bincount(vs.a1, minlength=vs.n_ant)
-                              + np.bincount(vs.a2, minlength=vs.n_ant)) > 0)
     rsums = []
     csums = []
     # Bin the same corrected rows for the time jackknife before releasing
@@ -2657,6 +2666,7 @@ def holdout_coherence(vs: VisSummary, geom: Geometry, cand: Optional[Dict[str, A
     out["phase_sums"] = {"weighted_cross_sum": _finite_or_none(cross),
                          "weighted_prediction_square_sum": _finite_or_none(power),
                          "best_fraction": fraction}
+    present = np.flatnonzero(sum(s["Da"] for s in rsums) > 0)
     dv = np.array([-math.log(_coherence(csums, a)) + math.log(_coherence(rsums, a))
                    for a in present])
     n = dv.size
@@ -2739,10 +2749,13 @@ def loss_correction(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], splits
         snr_half = unit_snr(vs, units_tr, s_rows, rows=sp.train, P=P_tr)
         good = good_full & solved_ends(vs, units_tr, P_tr, sp.train, minblperant)
         low = bool(np.any(good & (snr_half > 0) & (snr_half < LOSS_SNR_MIN)))
-        held_vals.append(thermal_rows(vs, units_tr, snr_half, good, sp.held, interp))
-        beyond.append(thermal_rows(vs, units_tr, snr_half, good, sp.held, interp, extrapolated_loss)
+        # The noise comes from the training half, its weight from the
+        # opposite half, exactly as in _held_sums (also for odd nchan).
+        power = sp.held_power(vs)
+        held_vals.append(thermal_rows(vs, units_tr, snr_half, good, sp.held, interp, power=power))
+        beyond.append(thermal_rows(vs, units_tr, snr_half, good, sp.held, interp, extrapolated_loss, power=power)
                       if low else 0.0)
-        held_w.append(float(np.sum(np.where(sp.held, vs.P, 0.0))))
+        held_w.append(float(np.sum(np.where(sp.held, power, 0.0))))
         for o in np.unique(vs.obs):
             uo = (units_tr.obs == o) & np.isfinite(units_tr.time)
             if not uo.any():
@@ -2856,8 +2869,7 @@ def model_resolve_compare(vs_old: VisSummary, vs_new: VisSummary, cand: Dict[str
                 sums[(solved, evaluated)].append(_held_sums(vss[evaluated], sp, d))
     coh = {c: _coherence(s) for c, s in sums.items()}
     V = {c: (-math.log(x) if np.isfinite(x) and x > 0 else float("nan")) for c, x in coh.items()}
-    present = np.flatnonzero((np.bincount(vs_new.a1, minlength=vs_new.n_ant)
-                              + np.bincount(vs_new.a2, minlength=vs_new.n_ant)) > 0)
+    present = np.flatnonzero(sum(s["Da"] for s in sums[("new", "new")]) > 0)
     dv = np.array([-math.log(_coherence(sums[("new", "new")], a)) + math.log(_coherence(sums[("old", "new")], a))
                    for a in present])
     n = dv.size

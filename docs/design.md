@@ -280,7 +280,9 @@ the loss table of the selected solver.
    least 5. Every field of a mosaic must also pass. AJISAI flags individual
    solutions below 5. CASA solutions have a separate `minsnr` floor of 3
    by default. ML requires a valid solution and `z_cv ≥ 2` in addition
-   to G1.
+   to G1. The iterative ML fit starts from unit gains. On a sparse
+   network it can converge to a local maximum even at high SNR. Neither
+   the SNR nor the agreement of the band halves rules this out.
 4. **Held-out choice (G2).** Start with promising intervals near the
    predicted minimum and the EB. Solve on even integrations and evaluate
    on odd integrations, then reverse the roles. Use frequency halves
@@ -288,7 +290,10 @@ the loss table of the selected solver.
    these halves are available. For each direction `h`, let `N_h` be the
    weighted visibility–model cross sum and `D_h` the weighted model
    power on the held-out rows. Coherence is `sum_h abs(N_h) / sum_h D_h`.
-   A paired antenna jackknife estimates the uncertainty.
+   The loss from a training solution is weighted by the model power
+   of the opposite, held-out half. The two powers can differ even for
+   uniform weights when the channel count is odd. A paired jackknife
+   over antennas with positive held-out power estimates the uncertainty.
    The split tests trial gains conditional on the sky model and G1
    prediction, which use both halves. Trial phase solves use the sum
    of the parallel hands even for a production solve per polarisation.

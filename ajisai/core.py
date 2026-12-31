@@ -53,6 +53,7 @@ import re
 import shutil
 import tempfile
 import time
+import uuid
 import warnings
 from dataclasses import asdict, dataclass, field as _dc_field
 from datetime import datetime, timedelta, timezone
@@ -3049,10 +3050,26 @@ def paths_overlap(a, b) -> bool:
     return bool(_path_ids(a) & chain(b) or _path_ids(b) & chain(a))
 
 
+def _input_paths(path):
+    """Include linked subtables: deleting a previous output could break the input before it is copied."""
+    yield path
+    seen = set()
+    for base, dirs, files in os.walk(path, followlinks=True):
+        real = os.path.realpath(base)
+        if real in seen:
+            dirs.clear()
+            continue
+        seen.add(real)
+        for name in dirs + files:
+            child = os.path.join(base, name)
+            if os.path.islink(child):
+                yield child
+
+
 def _refuse_own_files(inputs: Sequence[Tuple[str, Any]], files: Sequence[Any], what: str) -> None:
     """ValueError when an input overlaps a file the call writes or removes. ``inputs``: (name, path); ``files``: the
-    paths; ``what``: the call, for the message. Reads and writes nothing."""
-    for name, path in inputs:
+    paths; ``what``: the call, for the message. Checks directory entries without modifying them."""
+    for name, path in ((name, p) for name, root in inputs for p in _input_paths(root)):
         for f in files:
             if paths_overlap(path, f):
                 raise ValueError(f"[AJISAI] {what}: {name} {path} is one of its own files, {f}, or holds or lies inside "
@@ -3570,7 +3587,7 @@ def select_refant(
             idx = int(np.argmin(dist))
             chosen = names[idx]
             reason = (f"no antenna has flag_fraction < {flag_threshold:.2f}; "
-                      f"fell back to geometric_center over all antennas")
+                      f"fell back to geometric_center for the selected data")
             fallback_used = True
         else:
             # Among candidates: nearest to geometric center
@@ -9075,15 +9092,19 @@ Infrastructure
             if isinstance(obj, (list, tuple)):
                 return [_convert(v) for v in obj]
             return obj
-        # A short write must not destroy the last complete record. A plain open keeps the user's file mode.
-        part = self.workdir / f"justification.json.{os.getpid()}.part"
+        # Create exclusively with the user's umask. Preserve a private
+        # record's permissions before writing any data to its replacement.
+        dest = self.workdir / "justification.json"
+        part = self.workdir / f"justification.json.{uuid.uuid4().hex}.part"
+        stream = open(part, "x")
         try:
-            with open(part, "w") as f:
+            with stream as f:
+                if dest.is_file() and not dest.is_symlink():
+                    os.fchmod(f.fileno(), dest.stat().st_mode & 0o777)
                 json.dump(_convert(self.justification), f, indent=2)
-            os.replace(part, self.workdir / "justification.json")
+            os.replace(part, dest)
         finally:
-            if part.exists():
-                part.unlink()
+            part.unlink(missing_ok=True)
 
 
 # ============================================================================
@@ -9162,7 +9183,7 @@ def write_ml_caltable(table: str, state, sol: Dict[str, Any], mode, int_time: Di
 
 
 def model_column_problems(vis, field_id: Optional[int]) -> List[str]:
-    """MODEL_DATA must be non-zero on an unflagged parallel hand in each usable channel of ``field_id``
+    """MODEL_DATA must be non-zero on an unflagged parallel hand of a cross-correlation in each usable channel of ``field_id``
     (None: every field). Returns
     the problems found (empty: the prediction is complete). The pipeline runs this check after every model
     prediction (:func:`predict_model_column`)."""
@@ -9187,7 +9208,8 @@ def model_column_problems(vis, field_id: Optional[int]) -> List[str]:
             return ["no MODEL_DATA column after the model prediction"]
         any_model = False
         for dd in range(len(dd_spw)):
-            sub = tb.query(f"DATA_DESC_ID=={dd} && !FLAG_ROW" + ("" if fid is None else f" && FIELD_ID=={int(fid)}"),
+            sub = tb.query(f"DATA_DESC_ID=={dd} && ANTENNA1!=ANTENNA2 && !FLAG_ROW"
+                           + ("" if fid is None else f" && FIELD_ID=={int(fid)}"),
                            columns="MODEL_DATA,FLAG")
             try:
                 nrow = sub.nrows()
@@ -9239,8 +9261,8 @@ AMP_FILES = {"receiving": "amplitude_receiving.ms", "table": "amplitude.acal", "
 
 def _amp_own_files(results_dir: str) -> List[str]:
     """The files :func:`selfcal_amplitude` writes or removes under ``results_dir``."""
-    own = [os.path.join(results_dir, v) for v in AMP_FILES.values()]
-    return own + sorted(str(p) for p in Path(results_dir).glob(AMP_FILES["predict"] + ".*"))
+    # predict_model_column picks another prefix if any matching file exists.
+    return [os.path.join(results_dir, v) for k, v in AMP_FILES.items() if k != "predict"]
 
 
 def _ft_model(vis, field_id: Optional[int], model_images: Sequence[str], nterms: int,
@@ -9310,7 +9332,6 @@ def predict_model_column(vis, field_id: Optional[int], model_images: Sequence[st
     name = AMP_FILES["predict"]
     # The parent can be a caller's MS directory, with unrelated files.
     if any(parent.glob(f"{name}.*")):
-        import uuid
         name += "_" + uuid.uuid4().hex
     _safe_rmtree_glob(parent, f"{name}.*")
     kw: Dict[str, Any] = dict(vis=str(vis), imagename=str(parent / name),
