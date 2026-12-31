@@ -933,7 +933,7 @@ def read_vis_summary(vis: str, field: Optional[str] = None, band_halves: bool = 
     :func:`ajisai.solint.reduce_visibilities` over the parallel hands
     (WEIGHT_SPECTRUM on the rows where it is defined, else WEIGHT:
     :func:`weight_column_queries`), the UV
-    distance (m), the INTERVAL, the row's weight in gaincal's solution time
+    distance (m), the INTERVAL, the row's weight in the predicted solution time
     (``W`` of the reduction) and, with ``band_halves=True``, the sums over
     the lower and upper half of each spw's channels. ``per_hand=True`` adds the
     sums of each parallel hand (``S_hand``, ``y_hand``, ``y_half_hand``), with

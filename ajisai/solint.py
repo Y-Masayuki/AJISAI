@@ -348,10 +348,11 @@ class VisSummary:
 
     Time axis (read by ``ajisai.ms_utils.read_vis_summary``): ``interval`` is the INTERVAL of
     each row (s), from which :func:`geometry` places the rows on integration
-    slots; ``w`` the weight of the row in gaincal's solution time (the
+    slots; ``w`` the weight of the row in the predicted solution time (the
     WEIGHT, or WEIGHT_SPECTRUM, of the channels whose two parallel hands are
     unflagged, summed over both hands: gaintype 'T' drops a channel with
-    either hand flagged); ``scan_bounds`` maps (observation, scan) to the
+    either hand flagged; gaincal itself takes 1/SIGMA**2, see
+    :func:`solution_units`); ``scan_bounds`` maps (observation, scan) to the
     first and last TIME of all rows of the scan, fully flagged rows
     included (gaincal's time grid starts at the first of them). Without
     them (summaries built directly, e.g. in tests) the distinct TIME values
@@ -591,7 +592,7 @@ def reduce_visibilities(data, model, flag, weight, flag_row=None, corr_types=Non
     ``halves``, ``y_half_hand`` (2, 2, nrow): the same sums for each parallel
     hand (zero for the second hand of data with one).
 
-    ``W`` is the weight of the row in gaincal's solution time: the weights of both
+    ``W`` is the weight of the row in the predicted solution time: the weights of both
     parallel hands summed over the channels where both are valid (gaintype
     'T' drops a channel with either hand flagged; a channel flagged in half
     the band counts half), CASA 6.5.1 ``tests/test_casa_time_axis.py``; with
@@ -1623,10 +1624,13 @@ def solution_units(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], combine
     the first row of the scan, fully flagged rows included
     (``Geometry.scan_origin``; ``'int'``: every distinct TIME).
     The solution time is the mean time of the unit's rows weighted by
-    ``VisSummary.w``: gaincal's solution TIME (CASA 6.5.1 and 6.7.0: WEIGHT
-    x10 on the first of six integrations puts the solution at 6.0 s instead
-    of 15.0 s; for a solution over several scans CASA also weights each scan
-    by the coherent amplitude of its phase-only solve, which is left out).
+    ``VisSummary.w``. gaincal weights its solution TIME by 1/SIGMA**2, from
+    SIGMA_SPECTRUM where the table has it and SIGMA otherwise; WEIGHT and
+    WEIGHT_SPECTRUM do not move it. ``w`` is read from WEIGHT, so the two
+    times agree where WEIGHT = 1/SIGMA**2: SIGMA / sqrt(10) with WEIGHT x10
+    on the first of six integrations puts both at 6.0 s instead of 15.0 s.
+    For a solution over several scans CASA also weights each scan by the
+    coherent amplitude of its phase-only solve, which is left out.
     Without row weights, the mean of the unit's integration times. Only the
     rows in ``rows`` count when given (e.g. the training half). ``n_times``:
     integrations (slots) per unit.
@@ -1904,9 +1908,10 @@ def _row_nearest(units: Units, row_time: np.ndarray, row_obs: np.ndarray,
     nearest to the row's TIME (same observation and group), ties (within
     :data:`_NEAREST_TIE_S`) to the earlier one (``tests/test_casa_solint.py``).
     The times are those of the full-data solutions (``Units.time_full``,
-    gaincal's weighted times): with WEIGHT x10 on integrations 0 and 3 of
-    3-integration intervals the solutions sit at 1.5 s and 19.5 s and
-    integration 2 (12 s) gets the second interval's solution
+    weighted as in :func:`solution_units`): with SIGMA / sqrt(10), and WEIGHT
+    x10 to match, on integrations 0 and 3 of 3-integration intervals the
+    solutions sit at 1.5 s and 19.5 s and integration 2 (12 s) gets the
+    second interval's solution
     (``tests/test_casa_time_axis.py``); with even weights an interior row gets
     its own interval. The value is the unit's solution in ``units`` (in G2 the
     training-half solution of the interval production would use), among the

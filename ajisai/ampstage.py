@@ -1836,7 +1836,7 @@ def combined_dr_limit(per_eb: Dict[Any, Dict[str, Any]], weights: Dict[Any, floa
 
 def eb_weight_fractions(vs: "_so.VisSummary") -> Dict[int, float]:
     """Each EB's share of the data weight, the w_k of the combined limit when the caller gives none: the sum of the
-    rows' weight in gaincal's solution time (``VisSummary.w``, both parallel hands, the natural weight tclean sums;
+    rows' weight in the predicted solution time (``VisSummary.w``, both parallel hands, the natural weight tclean sums;
     the model power ``P`` when the summary has no ``w``). A caller may pass its own fractions instead."""
     w = vs.w if vs.w is not None else vs.P
     tot = float(np.sum(w))

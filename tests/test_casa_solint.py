@@ -8,7 +8,8 @@ Checks, with real gaincal/applycal/split/tclean:
   per EB, then data-driven stages) and leaves the input MS untouched;
 * the numpy model of gaincal's solution intervals matches the tables
   gaincal writes (every table row is matched to a predicted solution, and
-  the solution times agree), so the G1 gate flags the right solutions;
+  the solution times agree: gaincal weights them by 1/SIGMA**2, the model by
+  WEIGHT, equal here), so the G1 gate flags the right solutions;
 * the phase tracking between stage MSs works (state 0 is recovered);
 * the stage records hold the measured quantities, candidates and decisions;
 * every combined-spw stage's table carries in its label spws the reference
