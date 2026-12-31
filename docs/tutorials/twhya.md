@@ -6,7 +6,7 @@ public ALMA dataset of the protoplanetary disk TW Hya, observed at Band 7
 [Project 2011.0.00340.S](https://almascience.eso.org/aq/?result_view=observation).
 
 ```{note}
-The reference run uses AJISAI 0.3.5, CASA 6.7.6.14 and the default
+The reference run uses AJISAI 0.4.0, CASA 6.7.6.14 and the default
 [data-driven phase schedule](../design.md). See
 [Compare your run with the reference](#compare-your-run-with-the-reference)
 for other CASA versions.
@@ -135,7 +135,7 @@ print(f"Working directory: {aj.workdir}")
 ```
 
 While AJISAI runs, you will see a banner, then progress messages. The
-reference run (AJISAI 0.3.5, CASA 6.7.6.14) printed the following (abridged:
+reference run (AJISAI 0.4.0, CASA 6.7.6.14) printed the following (abridged:
 `...` stands for omitted lines, among them the lines of the other candidate
 intervals of stages 2 and 3). This run used a cell of 1/(5 u_max) and
 a self-calibration CLEAN threshold of 3 sigma_th. All three phase
@@ -316,7 +316,7 @@ reader.
 
 ```text
 {
-  "ajisai_version": "0.3.5",
+  "ajisai_version": "0.4.0",
   "casa_version": "6.7.6.14",
   ...
   "derived": {

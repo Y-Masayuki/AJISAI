@@ -4,12 +4,14 @@ All notable changes to AJISAI are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.3.5] - 2026-12-31
+## [0.4.0] - 2026-12-31
 
 Less memory, a better phase correction on the baselines of antennas without a solution, a fix in how the rows of a gain
 table are matched to the solutions of the data, and fixes in the held-out test. Per-antenna solution intervals can
 also change the correction of baselines with two corrected ends (see Changed).
-`ajisai.ASEBI_API` stays 17.
+This is a minor release: the phase tables have a new zero point and there are new public functions, so the intervals,
+the accepted stages and the images can differ from those of 0.3. The configuration fields and their defaults are those
+of 0.3.4, and `ajisai.ASEBI_API` stays 17.
 
 ### Changed
 
@@ -544,7 +546,7 @@ Initial public release.
 - `imdata` runtime dependency. FITS image loading is implemented
   directly on top of astropy.
 
-[0.3.5]: https://github.com/Y-Masayuki/AJISAI/compare/v0.3.4...v0.3.5
+[0.4.0]: https://github.com/Y-Masayuki/AJISAI/compare/v0.3.4...v0.4.0
 [0.3.4]: https://github.com/Y-Masayuki/AJISAI/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/Y-Masayuki/AJISAI/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/Y-Masayuki/AJISAI/compare/v0.2.1...v0.3.2

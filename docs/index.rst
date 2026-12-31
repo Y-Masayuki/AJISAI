@@ -3,7 +3,7 @@ AJISAI
 
 **Automated Justification-based Imaging and Self-calibration for ALMA Infrastructure**
 
-AJISAI 0.3.5 automates imaging and self-calibration of ALMA continuum
+AJISAI 0.4.0 automates imaging and self-calibration of ALMA continuum
 data with CASA. By default it chooses the solution intervals from your
 data, tests every phase correction on data that the solution has not seen,
 and stops when a round no longer helps.
@@ -109,7 +109,7 @@ and the specific version of the software you used.
 Yamaguchi, M., Machida, M. N., Tominaga, R. T., et al. 2026, ApJ, 1006, 232,
 `doi:10.3847/1538-4357/ae819b <https://doi.org/10.3847/1538-4357/ae819b>`_
 
-**Software**: Yamaguchi, M. 2026, AJISAI 0.3.5, Zenodo,
+**Software**: Yamaguchi, M. 2026, AJISAI 0.4.0, Zenodo,
 `doi:10.5281/zenodo.23053992 <https://doi.org/10.5281/zenodo.23053992>`_ (see also ``CITATION.cff``).
 
 This DOI covers all archived releases, and its page lists the DOI of
