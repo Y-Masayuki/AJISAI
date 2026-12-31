@@ -34,7 +34,7 @@ How a stage is decided (:func:`evaluate_stage`):
 4. G2: held-out coherence with an even/odd split of the integrations in
    each scan (band halves when scans have fewer than 4 integrations),
    antenna delete-one paired jackknife (:func:`holdout_coherence`);
-   rule A (loss-table corrected argmin) and rule B (one candidate shorter
+   rule A (largest loss-table corrected improvement) and rule B (one candidate shorter
    than the held-out argmin), the longer when they disagree
    (:func:`choose_solint`); when ``2 D_eff(T_hat)`` from adjacent solutions
    exceeds 1 rad^2, nearest-interpolation variants of the evaluated
@@ -84,8 +84,8 @@ from . import commonphase as _cp
 
 #: True SNR of the CASA loss table.
 LOSS_TABLE_SNR = (2.0, 2.5, 3.0, 4.0, 5.0, 7.0, 10.0, 20.0)
-#: CASA gaincal phase-solution loss -ln C at that true SNR (per antenna; the
-#: coherence of a baseline between two such antennas is exp(-L)).
+#: CASA gaincal phase-solution loss -ln C at that true SNR, where C is the
+#: coherence of a baseline between two antennas of that SNR.
 LOSS_TABLE_NEG_LN_C = (0.844, 0.400, 0.198, 0.0856, 0.0492, 0.0233, 0.0113, 0.0027)
 
 #: G1:
@@ -194,9 +194,10 @@ _NEAREST_TIE_S = 1e-3
 # ============================================================================
 
 def casa_loss(snr) -> np.ndarray:
-    """CASA phase-solution loss ``L = -ln C`` per antenna at a true SNR.
+    """CASA phase-solution loss ``L = -ln C`` of a baseline between two antennas of a true SNR.
 
-    Rule A uses the CASA loss table.
+    Used for gaincal solutions; the maximum-likelihood solver has its own
+    table (:func:`phase_loss`).
 
     Log-log interpolation in the table; above SNR 20 the thermal limit
     ``L = 0.0027 (20/SNR)^2``; below SNR 2 the first segment is extended
@@ -317,7 +318,7 @@ def optimal_solint(tau0: float, beta: float, r: float, a: Optional[float] = None
 def variance_ratio(x, beta: float):
     """``V(x T*) / V* = (x^beta + beta/x) / (1 + beta)``.
 
-    Increasing the interval to 1.5 times the optimum raises the variance by 8-15 %. Doubling it costs 25-50 %.
+    For ``beta`` from 1 to 5/3, 1.5 times the optimum raises the variance by 8-15 % and twice the optimum by 25-50 %.
     """
     x = np.asarray(x, dtype=float)
     return (x ** beta + beta / x) / (1.0 + beta)
@@ -436,11 +437,11 @@ class VisSummary:
 
         The same nu_ref that the core writes into the label spw
         of every combined-spw table (``label_reference_frequencies``), which applycal 'linearPD' scales from
-        (CHAN_FREQ of the label spw in the table's SPECTRAL_WINDOW). The arithmetic mean of the spw centres would equal
-        gaincal's value only for spws of equal bandwidth and one EB per table. G2's scaled solve does not depend
-        on nu_ref (the solved phase scales with nu_ref; moving nu_ref by 2 % changes the applied phases by about
-        2e-6 rad), so the choice of nu_ref changes no G2 decision; G2 models an ideal scaled solve and does not
-        see a wrong nu_ref in a table (gaincal solves unscaled and linearPD multiplies by nu_s / nu_ref).
+        (CHAN_FREQ of the label spw in the table's SPECTRAL_WINDOW). The arithmetic mean of the spw centres
+        generally differs from gaincal's value when the bandwidths differ. In G2's scaled solve the solved phase
+        scales with nu_ref, so the applied phases do not depend on it as long as no phase is close to a wrap at
+        +-pi. G2 models an ideal scaled solve and does not see a wrong nu_ref in a table (gaincal solves unscaled
+        and linearPD multiplies by nu_s / nu_ref).
         """
         if not self.spw_freq_hz or not self.n_rows:
             return None
@@ -511,7 +512,7 @@ class VisSummary:
         One phase per row (``phi0``) is exact for phase corrections that both parallel hands share. After a table per
         polarisation the hands differ, and one phase leaves an error that grows with their difference and with the
         noise of a row. With the sums per hand in both states (``S_hand``, ``y_hand``) each hand is brought back by its
-        own phase before the hands are added, which is exact again. A hand whose channels sum to exactly zero has no
+        own phase before the hands are added, which is exact for a phase that is constant over the channels. A hand whose channels sum to exactly zero has no
         phase of its own and takes that of the row. The correction is taken as constant over the channels of a spw; the
         slope that 'linearPD' gives it is the bandwidth over the frequency times the phase.
         """
@@ -585,8 +586,9 @@ def reduce_visibilities(data, model, flag, weight, flag_row=None, corr_types=Non
     ``data``, ``model``, ``flag``: (npol, nchan, nrow) as casatools returns
     them; ``weight``: (npol, nrow) (WEIGHT) or (npol, nchan, nrow)
     (WEIGHT_SPECTRUM). Only the parallel hands (``corr_types`` in
-    ``PARALLEL_HANDS``; all correlations when ``None``) of unflagged,
-    finite, positively weighted samples enter. ``halves=True`` adds the sums
+    ``PARALLEL_HANDS``; all correlations when ``None``, and those that are
+    not cross hands when there is no parallel hand) of unflagged, finite,
+    positively weighted samples enter. ``halves=True`` adds the sums
     over the lower and upper half of the channels (``nchan >= 2``).
     ``per_hand=True`` adds ``S_hand``, ``y_hand`` (2, nrow) and, with
     ``halves``, ``y_half_hand`` (2, 2, nrow): the same sums for each parallel
@@ -1026,11 +1028,11 @@ def noise_scale(vs: VisSummary, geom: Geometry) -> Dict[int, Dict[str, Any]]:
     For each baseline and spw, consecutive integrations of a scan give
     ``d = z_{k+1} - z_k`` with ``z = y/P``. Its component parallel to the
     pair's mean ``y_k + y_{k+1}`` (whose noise is independent of the noise
-    of ``d``) carries the noise ``s (1/P_k + 1/P_{k+1})`` and only the
+    of ``d`` when both integrations have the same ``s``) carries the noise ``s (1/P_k + 1/P_{k+1})`` and only the
     second-order part of the signal-phase change between the two
     integrations. ``s`` is the mean ratio; ``s = 1`` means WEIGHT is right
     for the summed unit. Without any pair the spw gets ``s = 1``
-    (``"method": "assumed"``).
+    (``"method": "assumed (no adjacent integrations)"``).
 
     The recorded ``sigma`` (record only; no decision reads it) is measured from
     the scatter between chains: consecutive pairs of one baseline, spw and scan
@@ -1284,11 +1286,12 @@ def lag_structure_function(vs: VisSummary, s_map: Dict[int, Dict[str, Any]], geo
                            batch: int = 256) -> Dict[str, Any]:
     """``D_eff(tau) = -ln C(tau)`` from the model-weighted lag correlation.
 
-    The correlation is ``C(tau) = sum P Re[z(t+tau) z*(t)] / sum P (|z|^2 - 2s/P)``.
+    The correlation is ``C(tau) = sum w Re[z(t+tau) z*(t)] / sum w B`` with ``w = sqrt(P_t P_{t+tau})`` and ``B``
+    the mean of ``|z|^2 - 2s/P`` over the two times. ``D_eff`` is NaN where the correlation is not positive.
     In one example the estimate agreed with the flux-weighted pair structure function within 0.018.
 
     Pairs of integrations of the same baseline and spw in one observation,
-    weighted by ``sqrt(P_t P_{t+tau})``; the numerator is a product of
+    enter; the numerator is a product of
     noises at different times (unbiased), the denominator subtracts the noise
     power ``2s/P`` (needs ``s``). Computed with FFTs on the integration grid
     of each observation; lags are binned (single lags up to 8 IT, then
@@ -1404,7 +1407,7 @@ def fit_structure_function(tau, D, sigma_D) -> Dict[str, Any]:
 
     The fit can reach the upper limit beta = 2. Some data have no measurable structure.
 
-    Weighted least squares in D (all lags with finite sigma), amplitude
+    Weighted least squares in D (all lags with a finite D and a finite positive sigma), amplitude
     linear for each beta on a grid over ``BETA_RANGE``. Without at least
     two lags or with an amplitude below ``FIT_MIN_SIGNIFICANCE`` sigma
     the structure is "not significant" and the atmospheric term is zero.
@@ -1753,9 +1756,9 @@ def _full_snr(vs, geom, units, s_rows):
 
 
 def g1_gate(snr: np.ndarray, threshold: float = G1_SNR_MIN) -> Dict[str, Any]:
-    """G1: the candidate passes when the typical (median) solution's predicted SNR >= 5.
+    """G1: the candidate passes when the typical (median) solution's predicted SNR >= ``threshold`` (5).
 
-    Apply the gate to the predicted true SNR ``r_i sqrt(T)`` for each antenna
+    The median is taken over the solutions with a positive predicted SNR. Apply the gate to the predicted true SNR ``r_i sqrt(T)`` for each antenna
     and solution. Below the gate, applymode 'calonly' keeps the previous
     stage's correction. The candidate interval floor is ``(5/r_median)^2``.
 
@@ -1891,7 +1894,7 @@ def _weights_function(interp: str) -> Callable:
 def kappa_geometry(eval_times, sol_times, interp: str = "linear") -> float:
     """``kappa`` = mean over the evaluated integrations of ``sum_k c_k(t)^2``.
 
-    Linear interpolation gives 2/3 on a uniform interior grid, 1 for T = IT or one solution per EB,
+    Linear interpolation gives 2/3 on a fine, uniform interior grid, 1 for T = IT or one solution per EB,
     about 0.95 for one solution per scan with long gaps and 0.54-0.60 for the even/odd halves of G2.
     Nearest interpolation gives 1.
     """
@@ -2021,7 +2024,7 @@ def predict_residual_variance(vs: VisSummary, geom: Geometry, cand: Dict[str, An
     """``V_pred(T)`` of a candidate on the actual times: atmospheric + thermal terms.
 
     Evaluate ``V(T) = a (T/tau0)^beta + kappa/(r^2 T)`` on the discrete
-    candidate grid, using the CASA loss table for the thermal term below SNR 5.
+    candidate grid. The thermal term uses the loss table of the solver in use (:func:`phase_loss`).
 
     For the typical antenna (rate ``r_unit``): the atmospheric term uses the
     fitted ``D_eff`` with the variogram identity for linear interpolation of
@@ -2608,10 +2611,10 @@ def holdout_coherence(vs: VisSummary, geom: Geometry, cand: Optional[Dict[str, A
                       gate: bool = True, keep_sums: bool = False) -> Dict[str, Any]:
     """G2: held-out coherence of a candidate against the re-solved reference state.
 
-    Estimate ``C_held = |sum w V_corr M*| / sum w |M|^2`` with a paired
-    delete-one-antenna jackknife. Re-solve the reference on the training half
-    (``reference_bases``) and evaluate only on the held-out half. Swap the
-    halves and average the results.
+    Re-solve the reference on the training half (``reference_bases``) and
+    evaluate only on the held-out half, then swap the halves. With
+    ``N_h = |sum w V_corr M*|`` and ``D_h = sum w |M|^2`` of held-out half h,
+    ``C_held = sum_h N_h / sum_h D_h`` and ``V_held = -ln C_held``.
 
     ``vs`` is the current state (its model is the model of the candidate
     solve and of the evaluation); ``bases[k]`` the reference row phase of
@@ -2626,9 +2629,9 @@ def holdout_coherence(vs: VisSummary, geom: Geometry, cand: Optional[Dict[str, A
     For a candidate, ``phase_sums`` describes the linearized squared loss on these held rows.
     The coherence uses the full predicted phase independently of the recorded fraction.
 
-    The antenna delete-one jackknife is unbiased for antenna-based errors (x_b = e_i + e_j); for purely
-    baseline-based noise its variance is ``2(n - 1)/(n - 2)`` times the true one (sigma up to about 1.41 times
-    high, conservative). G2's difference is dominated by antenna-based solution noise.
+    For a mean over all baselines with equal weights, the antenna delete-one jackknife is unbiased for
+    antenna-based errors (x_b = e_i + e_j); for purely baseline-based noise its variance is
+    ``2(n - 1)/(n - 2)`` times the true one (sigma about 1.41 times high for many antennas, conservative). G2's difference is dominated by antenna-based solution noise.
     """
     rsums = []
     csums = []
@@ -2716,7 +2719,7 @@ def loss_correction(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], splits
                     minblperant: int = 4) -> Dict[str, float]:
     """Rule-A term ``kappa_held L(SNR_half) - kappa_full L(SNR_full)`` of a candidate.
 
-    With the CASA loss table, the correction gives
+    With the loss table ``L`` of the solver in use, the correction gives
     ``V_full = V_held - kappa_held L(SNR_1/2) + kappa_full L(SNR_full)``.
 
     Both terms are P-weighted means of the solution-noise loss with the
@@ -2731,8 +2734,8 @@ def loss_correction(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], splits
     the spw mode, where flags differ by spw, near-duplicate times give rows between them a weight near 0.5
     (negligible).
 
-    ``held_extrapolated`` is present only when training solutions fall below the range of the loss table: the part of
-    ``thermal_held`` that has no measured loss behind it (``extrapolated_loss``). Above
+    ``held_extrapolated`` is present only when training solutions fall below the range of the loss table: their
+    loss above that of the lowest tabulated SNR, averaged as ``thermal_held`` (``extrapolated_loss``). Above
     ``LOSS_EXTRAPOLATED_MAX`` the candidate cannot be scored (``scorable_loss``).
     """
     interp = cand.get("interp", "linear")
@@ -3083,7 +3086,7 @@ def corrected_improvement(dV_raw: float, corr_cand: float, T_cand: float,
 
 
 def rule_a(evaluated: List[Dict[str, Any]]) -> Optional[int]:
-    """Rule A: the candidate with the largest corrected improvement (smallest V_full).
+    """Rule A: the candidate with the largest corrected improvement.
 
     ``evaluated`` holds dicts with ``index``
     and ``improvement_corr``.
@@ -3097,7 +3100,8 @@ def rule_a(evaluated: List[Dict[str, Any]]) -> Optional[int]:
 
 
 def rule_b(evaluated: List[Dict[str, Any]], passing: Sequence[int]) -> Optional[int]:
-    """Rule B: one candidate shorter than the held-out argmin (no correction).
+    """Rule B: one candidate shorter than the held-out argmin (no correction), among the candidates that
+    can be scored.
 
     ``passing`` are the
     indices (shortest first) of the candidates that pass G1; when the argmin
@@ -3688,6 +3692,7 @@ def g3_short_baseline_ratio(vs: VisSummary, fraction: float = 0.2, s_rows: Optio
                             ) -> Dict[int, Dict[str, float]]:
     """G3 quantity: data/model flux ratio on the shortest ``fraction`` of the baselines (default 0.2), per EB.
 
+    These are the rows with model power up to the 20th percentile of the projected baseline length.
     Compare the ratio before and after the stage (:func:`g3_compare`). A change above max(3 sigma, 1 %)
     rejects an amplitude stage and is recorded for phase stages. Returns {observation: {``ratio``, ``sigma``,
     ``uvdist_limit_m``}}; an empty dict when the summary has no ``uvdist_m``, and an EB without model power on
@@ -3868,7 +3873,7 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
     When ``adjacent_solution_structure`` finds ``2 D_eff(T_hat) > 1 rad^2``,
     the nearest variant of the interval
     chosen from the linear candidates replaces it when its paired held-out
-    coherence is higher by more than ``NEAREST_PAIRED_SIGMA`` sigma; the
+    coherence is higher by more than ``NEAREST_PAIRED_SIGMA`` sigma (and by more than rounding, 1e-9); the
     per-interval comparisons are in ``interpolation["paired"]``.
 
     ``state``: the current data (DATA of the last accepted stage, MODEL of

@@ -46,7 +46,7 @@ ML_LOSS_NEG_LN_C = (0.5917, 0.2829, 0.1524, 0.0709, 0.0425, 0.0212, 0.0101, 0.00
 
 #: The data-side floor of the gate, z_cv >= 2, used together with G1:
 #: at a true SNR of 4 it flags 13 % of the
-#: solutions, as gaincal's minsnr 3 does, while pure noise passes 3 % (25 % for CASA's SNR column at 3).
+#: solutions, as gaincal's minsnr 3 does, while pure noise (independent between the band halves) passes 3 % (25 % for CASA's SNR column at 3).
 ZCV_MIN = 2.0
 
 #: Iteration limit of :func:`ajisai.solint.solve_phases` (its default ``n_iter``), written to the solution record.
@@ -106,7 +106,7 @@ def loss_of(solver: str):
 
 
 def wrap(x) -> np.ndarray:
-    """Wrap phases (rad) into (-pi, pi]."""
+    """Wrap phases (rad) into [-pi, pi]."""
     return np.angle(np.exp(1j * np.asarray(x, dtype=float)))
 
 
@@ -148,10 +148,10 @@ def zcv(vs: "_so.VisSummary", units: "_so.Units", y_h: Sequence[np.ndarray], P_h
     Each band half h is solved on ``rows`` alone; half h's data are judged with the other half's solution only:
     ``c_r = sum_h m_r^{h'} Re(y_h e^{-i f (phi_{h',a} - phi_{h',b})})``, ``q_r = s_r sum_h m_r^{h'} P_h`` (only
     the halves whose term enters the numerator), ``z_cv[u, i] = sum c / sqrt(sum q)`` over the rows of antenna i in
-    unit u. Pure noise gives mean 0 (each half's noise is independent of the other half's solution); a right model
+    unit u. Pure noise that is independent between the band halves gives mean 0; a right model
     gives about sqrt(H) (H the antenna's information); a spurious model component gives no signal. NaN where an
-    antenna has no evaluated term. Both band halves are scaled with the spw-centre factor ``f``; the halves'
-    centres are nu_s -+ BW/4, an error of BW/(4 nu_s) (about 0.2 % at 1.875 GHz and 230 GHz) of the phase,
+    antenna has no evaluated term. Both band halves are scaled with the spw-centre factor ``f``; the centres
+    of two equal halves are nu_s -+ BW/4, an error of BW/(4 nu_s) (about 0.2 % at 1.875 GHz and 230 GHz) of the phase,
     negligible.
 
     Args:
@@ -245,7 +245,7 @@ def gate_counts(units: "_so.Units", parts: Dict[str, np.ndarray], z: np.ndarray,
     """Count the gate's outcomes over the (unit, antenna) solutions present (predicted SNR > 0).
 
     Returns a JSON-able dict: numbers present, valid, failing G1, failing only z_cv and good; the median z_cv;
-    the flagged fraction overall and per antenna name. ``units`` is not used.
+    the flagged fraction of the valid solutions, overall and per antenna name. ``units`` is not used.
     """
     present = snr > 0
     valid = parts["valid"] & present

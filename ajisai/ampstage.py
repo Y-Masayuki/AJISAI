@@ -146,7 +146,7 @@ def _prune(Q: np.ndarray, minblperant: int) -> np.ndarray:
 
 def solve_gains(Y: np.ndarray, Q: np.ndarray, minblperant: int = 4, n_iter: int = N_ITER,
                 tol: float = TOL) -> Tuple[np.ndarray, np.ndarray]:
-    """Complex antenna gains ('ap') minimising ``sum_ij |V_ij - g_i conj(g_j) M_ij|^2`` per unit.
+    """Complex antenna gains ('ap') minimising ``sum_ij w |V_ij - g_i conj(g_j) M_ij|^2`` per unit.
 
     The 'ap' solve uses gaintype 'T' and per-unit sums. The update
     ``g_i <- sum_j Y_ij g_j / sum_j Q_ij |g_j|^2`` (alternating least squares, every second step averaged with the
@@ -204,7 +204,8 @@ def solve_units_ap(vs: "_so.VisSummary", units: "_so.Units", y: np.ndarray, P: n
         rows: bool mask of the rows used.
         minblperant: see :func:`solve_gains`.
         batch: number of solution units solved together in one vectorised block. It bounds the memory of the
-            (batch, n_ant, n_ant) sums; every unit is solved on its own, so the result does not depend on it.
+            (batch, n_ant, n_ant) sums; every unit is solved on its own, but a batch iterates until all its
+            units have converged, so the result can change within the tolerance.
 
     Returns:
         tuple of numpy.ndarray: ``(gains, valid)`` of shape (n_units, n_ant), as :func:`solve_gains`.
@@ -265,10 +266,11 @@ def normalise(amp: np.ndarray, applied: np.ndarray, W: np.ndarray, units: "_so.U
     """Normalise with one factor ``c`` per EB (observation) and solved spw group.
 
     ``ln c`` makes the W-weighted mean of ``ln`` of the applied values over every antenna and
-    interval of the EB and group exactly 0, a solution that is not applied counting as ``a = 1`` (``ln a = 0``: the
+    interval of the EB and group 0, a solution that is not applied counting as ``a = 1`` (``ln a = 0``: the
     calonly table keeps amplitude 1 there, which no ``c`` can move). Hence ``ln c = sum_applied W ln a / sum_applied
     W``, the applied values are ``a / c`` and the W-weighted geometric mean of the baseline corrections
-    ``1/(a_i a_j)`` is exactly 1 (:func:`correction_means`). Spws solved together give one factor per EB; spws
+    ``1/(a_i a_j)`` is 1 when each row takes one solution of its own unit (:func:`correction_means`; ``on_rows``
+    covers the other cases). Spws solved together give one factor per EB; spws
     solved apart one per spw, which keeps the spw ratios of the EB. Not CASA's solnorm (it normalises across every
     observation of a concatenated MS), not an unweighted antenna mean (low-SNR antennas that absorbed missing model
     flux drag it), not a per-antenna mean (it would remove the static errors the stage is for).
@@ -287,7 +289,7 @@ def normalise(amp: np.ndarray, applied: np.ndarray, W: np.ndarray, units: "_so.U
     Returns:
         tuple: ``(values, ln_c, record)``. ``values`` (n_units, n_ant) is ``a / c`` where applied and 1
         elsewhere; ``ln_c`` is the factor of each unit; ``record`` is keyed by (observation, group) and holds
-        ``ln_c``, the numbers of solutions present (W > 0) and applied, the applied share of W and the W-weighted mean of ``ln`` of the values over every solution present (0 up to rounding).
+        ``ln_c``, the numbers of solutions present (W > 0) and applied, the applied share of W and the W-weighted mean of ``ln`` of the values over every solution present (0 up to rounding without ``on_rows``).
     """
     amp = np.asarray(amp, dtype=float)
     ok = np.asarray(applied, bool) & np.isfinite(amp) & (amp > 0)
@@ -337,7 +339,7 @@ def correction_means(vs: "_so.VisSummary", units: "_so.Units", values: np.ndarra
                      good: Optional[np.ndarray] = None) -> Dict[Tuple[int, int], Dict[str, Optional[float]]]:
     """P-weighted geometric and arithmetic means of the baseline corrections ``1/(a_i a_j)`` per (EB, group).
 
-    Record both means. After normalisation the geometric mean is exactly 1 and the arithmetic
+    Record both means. After a normalisation with the same rows and weights the geometric mean is 1 and the arithmetic
     mean is ``1 + O(sigma_a^2)``. Each row takes the values as the table applies them (:func:`row_amplitudes`; ``good``:
     the applied solutions, every solution by default). ``rows`` and ``P`` as in :func:`information_weights`.
     """
@@ -533,7 +535,7 @@ def amplitude_scatter(g_even: Sequence[float], g_odd: Sequence[float], snr: Opti
 
     The amplitudes are normalised by
     the median of the mean of the halves, the scatter is 1.4826 x MAD (of the mean of the halves about 1 for the
-    total, of the difference of the halves for the thermal part), and the antennas whose amplitude departs from 1 by
+    total, of the difference of the halves, divided by sqrt(2) for one half and by 2 for their mean, for the thermal part), and the antennas whose amplitude departs from 1 by
     more than ``SCATTER_OUTLIER_NSIGMA`` x sqrt(total scatter^2 + their own thermal error^2 (1/SNR)) are listed as
     ``outliers`` with their SNR and distance from the array centre: the robust scatter is not pulled by them.
     ``sigma_a`` is the excess of the robust total scatter over the thermal part (the positive part: near the thermal
@@ -549,9 +551,9 @@ def amplitude_scatter(g_even: Sequence[float], g_odd: Sequence[float], snr: Opti
 
     Returns:
         dict: the record (``n_ant``, ``sigma_a``, ``sigma_thermal_half``, ``snr_eb``, ``sigma_total``,
-        ``sigma_a_times_snr``, ``significant``, ``outliers``, ``rule`` and, with at least 6 antennas of known SNR,
-        ``low_snr_gain_ratio``). ``sigma_a`` is None with fewer than 4 antennas with a finite positive amplitude in
-        both halves. Pure.
+        ``sigma_a_times_snr``, ``significant``, ``outliers``, ``rule`` and, with at least 6 antennas of known SNR
+        and 2 on each side of their median, ``low_snr_gain_ratio``). With fewer than 4 antennas with a finite positive
+        amplitude in both halves the record is shorter and ``sigma_a`` is None. Pure.
     """
     e = np.asarray(g_even, float)
     o = np.asarray(g_odd, float)
@@ -779,8 +781,9 @@ def closure_decomposition(vs: "_so.VisSummary", s_rows: Optional[np.ndarray] = N
     weighted least squares (weights ``rho^2 / Var(rho)``, Blackburn et al. 2020's for log closure amplitudes) with one
     factor for the EB (residual ``R0``; the common factor is what the normalisation removes, so it is not counted)
     and with ``ln a_i + ln a_j`` per scan (``R1``, equal to the chi^2 of the log closure amplitudes without counting
-    quadrangles). ``n_p = sum_scans n_ant - 1`` unknowns beyond the common factor and ``n_d = cells - sum_scans
-    n_ant`` closure degrees of freedom (from the rank of the design matrix); the gain-like excess ``G = R0 - R1 -
+    quadrangles). With ``r`` the rank of the design matrix summed over the scans (the number of antennas
+    when enough baselines connect them), there are ``n_p = r - 1`` unknowns beyond the common factor and ``n_d =
+    cells - r`` closure degrees of freedom; the gain-like excess ``G = R0 - R1 -
     n_p`` and the closure excess ``E_cl = R1 - n_d``. The EB is attempted when ``G - E_cl n_p / n_d >
     CLOSURE_NSIGMA sqrt(2 n_p)``: the second term is the share of a model error spread evenly over the baselines that
     falls into the gain space (a structured error, e.g. a deficit on the short baselines, can be absorbed beyond it;
@@ -878,12 +881,12 @@ def uv_trend_test(vs: "_so.VisSummary", s_rows: Optional[np.ndarray] = None, geo
     baseline, predicted SNR >= CLOSURE_SNR_MIN), weights ``rho^2 / Var(rho)``, with the P-weighted mean ``|uv|`` of each
     cell (kilo-wavelengths from the spw frequencies, else metres). The bins: ``n_bins`` equal widths in log ``|uv|`` (a
     missing extended component raises the shortest bins, decorrelation lowers the longest; equal widths in log keep the
-    few short baselines in their own bins), sparse bins merged (``_uv_bins``). Three nested weighted least-squares
+    few short baselines in their own bins), sparse bins merged (``_uv_bins``). Four weighted least-squares
     fits of ``ln rho``: H0 one constant (``R0``); Hb one value per bin (``R_b``, the per-bin ratios recorded);
     Ha ``ln a_i + ln a_j`` per scan (``R1``, E3's); Ha+b both (``R_ab``). The test is ``D = R1 - R_ab`` against
     chi-square with ``k = rank(Ha+b) - rank(Ha)`` degrees of freedom: the part of a ``|uv|`` trend that no antenna gain
     can represent. Antenna gains are in both models, so true antenna errors do not change ``D`` (to the order of the
-    weights) and E3b costs no power on a complete model, whatever the array layout; ``D_raw = R0 - R_b`` (Hb against
+    weights). The power depends on the baselines, and trends that antenna gains can represent stay undetected; ``D_raw = R0 - R_b`` (Hb against
     H0, which antenna errors on a centrally condensed array can mimic) is recorded only. The EB fails when ``D`` exceeds
     the ``1 - alpha`` quantile.
 
@@ -1103,12 +1106,14 @@ def _row_ends(vs: "_so.VisSummary", units: "_so.Units", values: np.ndarray, good
 
 def row_amplitudes(vs: "_so.VisSummary", units: "_so.Units", values: np.ndarray, good: np.ndarray,
                    var: Optional[np.ndarray] = None) -> Tuple[np.ndarray, np.ndarray]:
-    """Per-row baseline correction ``a_1 a_2`` of interpolated amplitude solutions and its noise variance.
+    """Per-row product ``a_1 a_2`` of interpolated amplitude solutions and its noise variance.
+
+    The product multiplies the model; the data are divided by it.
 
     With applycal 'linearperobs' and 'calonly', an antenna without a good bracketing solution keeps
     amplitude 1. The variance enters the Pi correction.
     ``var`` (n_units, n_ant): the noise variance of each value (1/SNR^2); the row's is ``(1-f)^2 v_lo + f^2 v_hi``
-    summed over its two antennas. Returns (correction, variance), both per row.
+    summed over its two antennas (an approximation for amplitudes near 1). Returns (product, variance), both per row.
     """
     n = vs.n_rows
     corr = np.ones(n)
@@ -1132,7 +1137,7 @@ def heldout_residual(vs: "_so.VisSummary", geom: "_so.Geometry", cand: Dict[str,
     ``g = a_1 a_2``, ``E = sum_held w |V - g M|^2 / sum_held w |M|^2`` and ``dE = E_ref - E_cand = sum_held [2 (g - 1)
     Re y - (g^2 - 1) P] / sum_held P`` (positive is better; only ``y`` and ``P`` are needed). The two splits are
     pooled. The held-out residual is used because G2's coherence does not see a normalised amplitude correction at
-    first order. The training solutions carry twice the noise variance of the full-data ones, so ``dE_corr = dE_raw +
+    first order. The training solutions carry about twice the noise variance of the full-data ones (equal halves), so ``dE_corr = dE_raw +
     Pi_half / 2`` with ``Pi_half`` the P-weighted mean over the held rows of the noise variance of the applied
     correction (``1/SNR_i,half^2 + 1/SNR_j,half^2`` of the training solutions, with the interpolation weights; 0 for
     an end that keeps amplitude 1). ``sigma`` is the estimator named by :data:`AMP_SIGMA` (``_improvement_stats``);
@@ -1752,15 +1757,16 @@ def corrected_summary(vs: "_so.VisSummary", sol: Dict[str, Any]) -> "_so.VisSumm
 
 def g3_stage(vs: "_so.VisSummary", sol: Dict[str, Any], s_rows: Optional[np.ndarray] = None,
              eb_names: Optional[Dict[int, str]] = None) -> Dict[str, Any]:
-    """G3 of the amplitude stage: the data/model flux ratio of the shortest 20 % of the baselines per EB, before and
-    after the stage with the model of the final image held fixed.
+    """G3 of the amplitude stage: the data/model flux ratio of the shortest 20 % of the baselines per EB
+    (:func:`ajisai.solint.g3_short_baseline_ratio`), before and after the stage with the model of the final image held fixed.
 
     With the model fixed the change is the stage's own change of the short-baseline flux, the signature of a gain
     that absorbed missing extended flux; the remade model would follow the corrected data and hide it.
     The after-stage data are the solution applied as the table is (:func:`corrected_summary`). An EB whose ratio
     moves by more than max(3 sigma, 1 %) fails (``ajisai.solint.g3_compare``; its sigma treats the two ratios
     as independent, conservative here). An EB that the solution corrects and whose ratio cannot be evaluated (no
-    baseline lengths, no model power on the shortest baselines, a ratio of 0) fails too. Returns ``per_eb``,
+    baseline lengths, no model power on the shortest baselines, a ratio of 0) fails too. One failing EB rejects the
+    whole stage. Returns ``per_eb``,
     ``exceeds`` (any EB) and the rule.
     """
     names = {int(k): str(v) for k, v in (eb_names or {}).items()}
@@ -1855,7 +1861,8 @@ def precondition_effect(scatter: Dict[int, Dict[str, Any]], n_ant: Dict[int, int
     combined coherent limit sqrt(N)/sigma_a, and some EB has sigma_a x snr_eb > 2.
 
     ``scatter``: :func:`even_odd_scatter`; ``n_ant``: :func:`antennas_per_observation`; ``weights``: w_k per EB;
-    ``peak_snr``: the final image's peak / rms (None: not given; the precondition is then not checked, recorded).
+    ``peak_snr``: the final image's peak / rms (None: not given; that comparison is then skipped and recorded, the significant EBs are
+    still required).
     Returns ``pass``, ``reason``, ``peak_snr``, ``dr_lim_coherent``, ``dr_lim_incoherent`` and the combination.
     """
     per = {int(o): dict(r, dr_limit=dr_limits(n_ant.get(int(o), 0), r.get("sigma_a"))) for o, r in scatter.items()}

@@ -505,7 +505,7 @@ class G2Pair:
             paired antenna delete-one jackknife sigma, and the parts.
 
         The sigma is the jackknife of the raw difference ``C_pa - C_u``, while the delta is the corrected one; the
-        scale mismatch is of order ``e^corr - 1`` (1-3 %), negligible next to the 1 sigma rule, and it is the
+        scale mismatch is of order ``e^corr - 1`` (1-3 %) and matters only very close to the 1 sigma limit. It is the
         convention of the paired comparisons in ``solint``. Neither
         sigma carries the uncertainty of the corrections themselves. ``dC_corr`` is NaN (undecidable) when a loss
         correction rests on the extrapolated loss table (``solint.scorable_loss``).

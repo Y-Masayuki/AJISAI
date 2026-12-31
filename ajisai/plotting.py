@@ -177,7 +177,7 @@ def round_labels(df: pd.DataFrame, style: str = "step") -> List[str]:
     ``style="ordinal"``
         ``'no self-cal'``, ``'1st self-cal'``, ``'2nd self-cal'``, ...
 
-    Raises ``ValueError`` for another style.
+    Raises ``ValueError`` for another style when a round after ``iteration`` 0 is labelled.
     """
     labels = []
     for _, row in df.iterrows():
@@ -331,8 +331,10 @@ def draw_refant_selection(
 
     The colour scale is discretised into ``step``-wide bins of flagged
     fraction. With ``norm_mode="threshold"`` the colour map is centred on the
-    flag threshold, so antennas on either side of the selection rule get
-    clearly different colours; ``norm_mode="linear"`` is a plain 0-1 scale.
+    flag threshold; ``norm_mode="linear"`` is a plain 0-1 scale. The cross,
+    not the colour, marks the antennas at or above the threshold. Without
+    counted rows (``antenna_row_counts`` is None) the fractions are
+    placeholders of 0.
 
     ``zoom_half_m`` draws the same selection in a square of that half-width
     centred on the chosen antenna (a zoom panel, so that the chosen antenna
@@ -450,7 +452,8 @@ def plot_refant_selection(
 
     - Antennas at their XY positions (meters from the array geometric center),
       coloured by flagged fraction in ``step``-wide bins (``cmap``).
-    - Antennas at or above the flag threshold are crossed out in grey.
+    - Antennas at or above the flag threshold are crossed out in grey. An
+      antenna without rows counts as fully flagged.
     - The chosen antenna is ringed in light purple; the geometric center is a
       black ``+``.
     - ``zoom=True`` adds a second panel below: the same selection in a square
@@ -603,7 +606,7 @@ def plot_selfcal_images(
         Each row has its own colour bar.
     vmin, vmax
         Colour range in mJy/beam; ``vmax`` defaults to the highest peak in
-        the field shown.
+        the field shown, with a margin of one pixel.
     best_iteration
         Its panel is framed and labelled "best".
     center

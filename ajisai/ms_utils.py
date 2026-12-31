@@ -639,7 +639,7 @@ def get_median_frequency(
 
     Replaces analysisUtils.medianFrequencyOfIntent. ``vis`` is the
     measurement set and ``intent`` the scan intent (all spws when
-    msmetadata cannot resolve it). WVR spws are excluded; with
+    the intent query raises an error). WVR spws are excluded; with
     ``ignore_chanavg_spws`` single-channel spws are excluded as well
     whenever a multi-channel spw remains. Returns Hz; raises
     ``RuntimeError`` when no spw is left.
@@ -1742,8 +1742,8 @@ def get_baseline_lengths(
 ) -> np.ndarray:
     """Return a 1D ndarray of physical (unprojected) baseline lengths in meters.
 
-    Computed from the ANTENNA POSITION column. Each unique baseline pair
-    appears exactly once. With ``unflagged=True``, antennas whose fully
+    Computed from the ANTENNA POSITION column. Each pair of antenna names
+    appears once, whether or not it was observed. With ``unflagged=True``, antennas whose fully
     flagged row fraction (:func:`get_antenna_flag_stats`) is at least
     ``flag_cutoff`` (0-1) are excluded.
     """
