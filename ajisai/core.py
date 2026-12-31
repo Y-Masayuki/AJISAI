@@ -259,7 +259,8 @@ def _scalars(d: Any) -> Dict[str, Any]:
 class ImagingConfig:
     """Settings of the CLEAN images (CASA ``tclean``) of a run.
 
-    Every tclean call of a run uses the same ``cell`` and ``imsize``. The
+    The dirty image and the science CLEANs of a run share ``cell`` and ``imsize``
+    (the test image of the reference antenna can be smaller). The
     science CLEANs (initial CLEAN, each self-cal iteration, the final image)
     share ``nterms``, ``reffreq`` and ``scales``; their mask can grow during
     the run. The dirty images use one Taylor term and no CLEAN mask.
@@ -290,7 +291,8 @@ class ImagingConfig:
     parallel: bool = False
     #: tclean ``uvtaper``, e.g. ``("1arcsec",)``; ``()`` — no taper.
     uvtaper: Tuple[str, ...] = ()
-    #: Number of Taylor terms of the science CLEANs; ``> 1`` selects ``"mtmfs"`` (with the multiscale scales).
+    #: Number of Taylor terms of the science CLEANs; ``> 1`` selects ``"mtmfs"``, with the scales of a
+    #: multiscale or mtmfs ``deconvolver`` and point sources only for the others.
     nterms: int = 1
     # --- Image geometry (None = derived from the data) ---
     #: Pixel size, a tclean cell string such as ``"0.0062arcsec"`` or ``"6.2mas"``; ``None`` — derived by ``cell_rule``.
@@ -313,8 +315,8 @@ class ImagingConfig:
     scales: Optional[Tuple[int, ...]] = None
     # --- CLEAN depth of the self-cal loop ---
     #: ``"pure_noise"`` — threshold ``threshold_nsigma x sigma_th``, with ``sigma_th`` measured once on the
-    #: dirty image of the difference of the parallel hands ((XX-YY)/2 or (RR-LL)/2); ``"image_rms"``: ``threshold_factor`` x the
-    #: off-source RMS of the previous image.
+    #: dirty image of the difference of the parallel hands ((XX-YY)/2 or (RR-LL)/2), or on the dirty Stokes I
+    #: image when the windows share no such pair; ``"image_rms"``: ``threshold_factor`` x the RMS of the previous image.
     threshold_mode: str = "pure_noise"
     #: Multiple of ``sigma_th`` for ``threshold_mode="pure_noise"``.
     threshold_nsigma: float = 3.0
@@ -401,7 +403,8 @@ class GainCalConfig:
     #: gaincal ``combine`` of ``mode="fixed"``. ``mode="data"`` chooses its own per stage, but a ``combine`` with
     #: ``spw`` makes it solve all spws together, whatever ``spw_mode`` says.
     combine: str = "scan"
-    #: gaincal ``interp`` (time, frequency): how tables applied before the solve are interpolated.
+    #: gaincal ``interp`` (time, frequency) of a solve without prior tables. The residual solves of
+    #: ``stage1_rule="common_first"`` apply the common table with ``applycal_interp``.
     gaincal_interp: str = "linear,linear"
     #: applycal ``interp``; ``perobs`` keeps the time interpolation from crossing an observation (execution
     #: block) boundary of a concatenated MS.
@@ -613,7 +616,7 @@ class AJISAIConfig:
     #: residual image is measured instead; ``None``: a minimum of 100 pixels (below it, the MAD of every pixel).
     rms_min_beams: Optional[float] = None
     #: Best iteration of ``schedule.mode="fixed"`` — ``"dynamic_range"``, ``"peak_snr"`` or ``"snr"``; all are
-    #: the peak divided by the off-source RMS (:func:`compute_image_stats`), so they pick the same iteration. Any
+    #: the peak divided by the RMS (:func:`compute_image_stats`), so they pick the same iteration. Any
     #: other value is refused. With ``mode="data"`` the best stage is the last accepted one.
     quality_metric: str = "dynamic_range"
     #: Handling of an iteration anomaly (e.g. a large dynamic-range drop) — ``"log_only"`` records it in
@@ -1041,9 +1044,9 @@ def leakage_corrected_noise(q, i=None, source_nsigma: float = LEAKAGE_SOURCE_NSI
     value), ``measured`` (a_hat was fitted), ``raw_jy_beam`` (the MAD-based std of every finite pixel of q),
     ``a_hat``, ``explained_fraction`` (the fraction of ``sum(Q^2)`` over the fit pixels that ``a_hat I`` explains,
     ``(sum Q I)^2 / (sum Q^2 sum I^2)``), ``corrected_equal_noise_jy_beam`` and ``corrected_gain_scale_jy_beam``
-    (the estimates of the two noise models), ``corrected_jy_beam`` (the value used when measured), ``n_pix`` (pixels finite in
-    both), ``n_fit_pix``, ``source_nsigma`` and ``fallback_reason`` (why the MAD of Q is kept; None when the
-    corrected value is used). Every key
+    (the estimates of the two noise models), ``corrected_jy_beam`` (the gain-scale estimate, at most the raw value; None when
+    it cannot be used), ``n_pix`` (pixels finite in both), ``n_fit_pix``, ``source_nsigma`` and ``fallback_reason``
+    (why there is no corrected value; None when there is one). Every key
     is present in every case (None when it does not apply). Pure.
     """
     from astropy.stats import mad_std
@@ -1817,8 +1820,9 @@ def model_zero_channels(absmax_by_chan, n_unflagged_by_chan) -> List[int]:
     """Channels with unflagged data whose MODEL is zero (or not finite) everywhere.
 
     After ``ft`` (or a tclean model prediction) every unflagged channel must
-    carry a non-zero model; zeros mean an empty model or a channel outside the
-    model's band, and the channel would be dropped from the gain solve.
+    carry a non-zero model, otherwise it would be dropped from the gain solve.
+    Causes are an empty model, a channel outside the model's band, or a model
+    that is zero at every observed UV point.
     """
     a = np.asarray(absmax_by_chan, dtype=float)
     n = np.asarray(n_unflagged_by_chan)

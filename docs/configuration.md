@@ -275,8 +275,10 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
     times the reference stops the CLEAN. The test includes the last major
     cycle of a call. Nonfinite model or Taylor-term flux in the log can
     also signal a runaway. If a call iterates without readable cycles,
-    the watch can report `judged: false` and a reason. The final residual is
-    then checked against 1000 times the dirty peak.
+    the watch can report `judged: false` and a reason. If no
+    cycle of the whole CLEAN was readable, the final residual is checked
+    against 1000 times the dirty peak, otherwise against ten times the
+    reference.
 
     Each final depth step checks the aperture flux and any watch result.
     After the depth loop, AJISAI checks the exported image for runaway
@@ -313,7 +315,8 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
     from dirty Q, `(XX-YY)/2`, or dirty V, `(RR-LL)/2`, with the selected
     leakage correction. Unless every window has XX and YY, or every
     window RR and LL, it uses the
-    off-source RMS of dirty Stokes I, which can include sidelobes.
+    RMS of dirty Stokes I measured with `rms_estimator`, which can include
+    source emission and sidelobes.
     `"image_rms"` uses `threshold_factor` times the previous image RMS.
 
 `threshold_nsigma: float = 3.0`
@@ -564,7 +567,8 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
     exceed the negative floor `|min| + 1` and reach `T_f`, both in noise units.
     With `N` the searched area in smoothed beams and `u = sqrt(2 ln N)`, `T_f`
     is the largest of 3, `u + 3π/(sqrt(3) u)` and the highest absolute value of
-    the smoothed noise image. Each region grows by one beam. The `search` record
+    the smoothed noise image outside the mask grown by one beam. For `N` of 1
+    or less `T_f` is infinite. Each region grows by one beam. The `search` record
     gives the noise, minimum, floor, threshold and regions for each factor.
 
     After clipping, each part needs variance support. At one and three
@@ -836,12 +840,13 @@ follow the ALMA pipeline recommendations for continuum imaging.
     the stage's table holds, per part, `nu_s / nu_ref` x the common phase
     plus the part's own residual (the common phase alone where the residual
     is flagged). The shorter-interval solution is not applied to the data.
-    Without a usable common solution, and for basebands, the stage uses
-    `"per_part"`.
+    For basebands, and when the common solve returns no unflagged solution
+    before G1, the stage uses `"per_part"`.
 
 `gaincal_interp: str = "linear,linear"`
-:   Interpolation in time and frequency passed to `gaincal` for tables
-    applied on the fly. `applycal_interp` sets how the solutions are applied.
+:   Interpolation in time and frequency passed to `gaincal` when it has no
+    prior tables. The residual solves of `stage1_rule="common_first"` apply
+    the common table with `applycal_interp`.
 
 `applycal_interp: str = "linearPDperobs"`
 :   `"linearPD"` scales phase by frequency. Phase interpolation depends

@@ -504,8 +504,9 @@ class G2Pair:
             dict: the loss-corrected held-out coherence difference per-antenna minus uniform (``dC_corr``), its
             paired antenna delete-one jackknife sigma, and the parts.
 
-        The sigma is the jackknife of the raw difference ``C_pa - C_u``, while the delta is the corrected one; the
-        scale mismatch is of order ``e^corr - 1`` (1-3 %) and matters only very close to the 1 sigma limit. It is the
+        The sigma is the jackknife of the raw difference ``C_pa - C_u``, while the delta is the corrected one.
+        When the corrections of the two tables differ, even by little, this sigma can differ clearly from that of the
+        corrected difference, which can change the decision. It is the
         convention of the paired comparisons in ``solint``. Neither
         sigma carries the uncertainty of the corrections themselves. ``dC_corr`` is NaN (undecidable) when a loss
         correction rests on the extrapolated loss table (``solint.scorable_loss``).

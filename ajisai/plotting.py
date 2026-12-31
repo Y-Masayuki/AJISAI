@@ -453,7 +453,7 @@ def plot_refant_selection(
     - Antennas at their XY positions (meters from the array geometric center),
       coloured by flagged fraction in ``step``-wide bins (``cmap``).
     - Antennas at or above the flag threshold are crossed out in grey. An
-      antenna without rows counts as fully flagged.
+      antenna without rows counts as fully flagged when the flags were counted.
     - The chosen antenna is ringed in light purple; the geometric center is a
       black ``+``.
     - ``zoom=True`` adds a second panel below: the same selection in a square

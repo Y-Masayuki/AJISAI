@@ -122,8 +122,8 @@ of 0.3.4, and `ajisai.ASEBI_API` stays 17.
 - A candidate is not scored and not applied when training solutions below the range of the loss table (S/N 2) change its
   loss correction by more than 0.001, and the record says why. Such a candidate could win by an extrapolated
   correction, or stop the run with an `OverflowError`. The check also holds for the re-solve of a stage against a later
-  model, whose decision is then `"keep"`, and with `acceptance="same_data_snr"`. Rule B skips candidates without a
-  finite score.
+  model, whose decision is then `"keep"`, and with `acceptance="same_data_snr"`. Rule B looks for its minimum
+  among the candidates with a finite score.
 - After a stage solved per polarisation (stage 1 by default, and the constants stage) the held-out test uses the data
   before any correction again. It brought the data of a row back with one phase for both parallel hands although their
   corrections differed. For rows of S/N 3 whose hands differ by 0.1 rad that changed the held-out sums by 1 % in the

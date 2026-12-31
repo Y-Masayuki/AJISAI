@@ -302,7 +302,7 @@ The main keys are listed below.
       With a parallel-hand pair, `noise_Q.*` or `noise_V.*` is the raw
       dirty difference image and `rms_info` describes its measurement.
       The leakage correction is numerical. Without a pair common to
-      all windows, AJISAI uses the dirty Stokes I off-source RMS and omits
+      all windows, AJISAI uses the dirty Stokes I RMS and omits
       `rms_info`.
       The `leakage` record includes `rule` (`ImagingConfig.noise_leakage`),
       `value_jy_beam` (the value used), `applied` (removing the copy of
@@ -329,7 +329,8 @@ The main keys are listed below.
       `scales.psf_check` records unsupported scales and the PSF test.
     - `mrs_arcsec`: estimated maximum recoverable scale (`value`, in arcsec),
       0.983 λ/B₅ with B₅ the 5th percentile of the antenna separations.
-      Flagged short baselines are not taken into account.
+      Every pair of antennas counts, also those whose data are flagged or
+      absent.
     - `avg_int_time_sec`, `onsource_time_sec`, `median_freq_hz`: MS
       properties relevant to imaging and self-cal.
     - `beam_check` contains `predicted_effective_beam_arcsec`,
@@ -506,7 +507,8 @@ The main keys are listed below.
       correction of all EBs. σ uses
       the noise scale of the rows of that EB, measured per spectral window
       (EBs that share a window number are measured together). A ratio that cannot be
-      evaluated (`evaluable` false) also rejects it.
+      evaluated (`evaluable` false) also rejects it if the solution corrects
+      that EB.
 
 `checks`
 :   Applicable `tclean` checks cover frequency range and positive `sumwt`.
@@ -592,7 +594,8 @@ The main keys are listed below.
     only that the model flux of successive depths agrees. The signed bias
     `restored_bias_jy` is `sum_k F_unc,k (Omega_R,k/Omega_clean - 1)`
     with `Omega_clean` the whole restoring beam. At the last depth, a
-    magnitude above the width gives a warning.
+    magnitude above the width gives a warning, unless the CLEAN was stopped
+    as a runaway, which has its own warning.
 
     **Runaway checks.** Each step records `flux_runaway` and `f_max_jy`.
     Nonfinite `F_model`, `F_unc` or `F_corr` stops the loop. So does an

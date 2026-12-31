@@ -105,7 +105,7 @@ python -m pip install -e ".[dev]"
 
 This installs AJISAI in editable mode along with development tools (`pytest`,
 `ruff`). Tests that need CASA are skipped when `casatools` or
-`casatasks` cannot be imported. To run them as well, install
+`casatasks` is not installed. To run them as well, install
 modular CASA with the development tools, fetch its runtime data (see above)
 and select the CASA tests; they build small simulated measurement sets and
 take a few minutes:

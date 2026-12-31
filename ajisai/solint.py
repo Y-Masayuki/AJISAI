@@ -439,8 +439,8 @@ class VisSummary:
         of every combined-spw table (``label_reference_frequencies``), which applycal 'linearPD' scales from
         (CHAN_FREQ of the label spw in the table's SPECTRAL_WINDOW). The arithmetic mean of the spw centres
         generally differs from gaincal's value when the bandwidths differ. In G2's scaled solve the solved phase
-        scales with nu_ref, so the applied phases do not depend on it as long as no phase is close to a wrap at
-        +-pi. G2 models an ideal scaled solve and does not see a wrong nu_ref in a table (gaincal solves unscaled
+        scales with nu_ref, so the applied phases depend on it only weakly as long as no phase is close to a wrap
+        at +-pi. G2 models an ideal scaled solve and does not see a wrong nu_ref in a table (gaincal solves unscaled
         and linearPD multiplies by nu_s / nu_ref).
         """
         if not self.spw_freq_hz or not self.n_rows:
@@ -3100,8 +3100,8 @@ def rule_a(evaluated: List[Dict[str, Any]]) -> Optional[int]:
 
 
 def rule_b(evaluated: List[Dict[str, Any]], passing: Sequence[int]) -> Optional[int]:
-    """Rule B: one candidate shorter than the held-out argmin (no correction), among the candidates that
-    can be scored.
+    """Rule B: one candidate shorter than the held-out argmin (no correction). The argmin is taken among the
+    candidates that can be scored; the shorter one need not be.
 
     ``passing`` are the
     indices (shortest first) of the candidates that pass G1; when the argmin

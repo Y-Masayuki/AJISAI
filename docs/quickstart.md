@@ -39,7 +39,7 @@ With these defaults, AJISAI works on copies and leaves the input MS intact.
   image sizing (12 m if the MS gives no diameter).
 - It estimates thermal noise from dirty Q or V, correcting for leakage
   of Stokes I when possible. Unless every window has XX and YY, or every
-  window RR and LL, it uses the off-source RMS of dirty I. Each
+  window RR and LL, it uses the RMS of dirty I. Each
   self-calibration CLEAN targets three times this noise estimate.
 - The initial CLEAN is stage 0. AJISAI tries up to three main phase
   stages. Stage 1 fits offsets per execution block (EB). Later stages

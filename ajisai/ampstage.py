@@ -204,8 +204,9 @@ def solve_units_ap(vs: "_so.VisSummary", units: "_so.Units", y: np.ndarray, P: n
         rows: bool mask of the rows used.
         minblperant: see :func:`solve_gains`.
         batch: number of solution units solved together in one vectorised block. It bounds the memory of the
-            (batch, n_ant, n_ant) sums; every unit is solved on its own, but a batch iterates until all its
-            units have converged, so the result can change within the tolerance.
+            (batch, n_ant, n_ant) sums; every unit is solved on its own, but a batch iterates until its
+            largest update is below the tolerance or the iteration limit is reached. Results of different batch
+            sizes can therefore differ slightly, by more than the tolerance.
 
     Returns:
         tuple of numpy.ndarray: ``(gains, valid)`` of shape (n_units, n_ant), as :func:`solve_gains`.
@@ -339,8 +340,8 @@ def correction_means(vs: "_so.VisSummary", units: "_so.Units", values: np.ndarra
                      good: Optional[np.ndarray] = None) -> Dict[Tuple[int, int], Dict[str, Optional[float]]]:
     """P-weighted geometric and arithmetic means of the baseline corrections ``1/(a_i a_j)`` per (EB, group).
 
-    Record both means. After a normalisation with the same rows and weights the geometric mean is 1 and the arithmetic
-    mean is ``1 + O(sigma_a^2)``. Each row takes the values as the table applies them (:func:`row_amplitudes`; ``good``:
+    Record both means. After a normalisation with the same rows, weights and applied solutions the geometric mean is 1
+    and the arithmetic mean is ``1 + O(sigma_a^2)``. Each row takes the values as the table applies them (:func:`row_amplitudes`; ``good``:
     the applied solutions, every solution by default). ``rows`` and ``P`` as in :func:`information_weights`.
     """
     if units.time.size == 0:

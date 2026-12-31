@@ -37,7 +37,8 @@ imaging = ImagingConfig(
     imsize=None,               # N or (Nx, Ny); None = primary beam (smallest dish) down to 20%
     phasecenter=None,          # image centre, e.g. "ICRS 16h00m00s -30d00m00s"
                                # None = tclean's default (the first selected field's phase centre)
-    cell_rule="umax",          # 1/(5 u_max), longest usable baseline x highest usable frequency / c
+    cell_rule="umax",          # 1/(5 u_max), u_max = longest usable baseline x highest usable
+                               # frequency / c, the largest over the windows
                                # "percentile" uses the predicted beam divided by cellpix
     cellpix=10,                # pixels per beam; cell_rule="percentile" only
     deconvolver="multiscale",  # "mtmfs" is used automatically when nterms > 1
@@ -177,7 +178,7 @@ cfg = AJISAIConfig(
     #                    | "manual" (set refant_manual)
     refant_strategy="hybrid",
     refant_manual=None,
-    refant_flag_threshold=0.25,     # hybrid: nearest to the centre below this fraction (or of all, if none)
+    refant_flag_threshold=0.25,     # hybrid: nearest to the centre below this fraction (or of all with data, if none)
     # Off-source RMS: "sigma_clip_excl" (default) | "sigma_clip" | "mad"
     #                 | "annulus" (legacy; requires rms_target_radius_arcsec)
     rms_method="sigma_clip_excl",

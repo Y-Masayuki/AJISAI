@@ -93,8 +93,8 @@ average. The first term grows with $T$ and the second falls, so the sum
 usually has a minimum, which is often broad. AJISAI evaluates both terms at the
 actual times of your data, with a table of $L$ for each solver.
 
-Independent phase errors of variance $\sigma_\phi^2$ per antenna leave the
-fraction $e^{-\sigma_\phi^2}$ of the signal on a baseline. This fraction is the
+Independent Gaussian phase errors of variance $\sigma_\phi^2$ per antenna leave,
+on average, the fraction $e^{-\sigma_\phi^2}$ of the signal on a baseline. This fraction is the
 *coherence*. At $\sigma_\phi^2=0.01$ rad² (6° per antenna) the loss is about 1%. At $0.1$ rad² (18°) it is about
 10%.
 
@@ -242,7 +242,7 @@ with the largest $\Delta$. Rule B takes the interval with the lowest
 $L_{\rm held}$ and goes one step shorter if it can. If the two disagree,
 the longer interval wins, because its solutions have less noise. An
 interval has no usable $\Delta$ when its half-data solutions are too noisy
-for a reliable $c_{\rm cand}$. It is then never chosen.
+for a reliable $c_{\rm cand}$. It is then never applied.
 
 **Accept stage 1?** Yes, unless it is clearly harmful:
 $\Delta\ge-2\sigma$. This stage removes constant offsets between EBs
