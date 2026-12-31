@@ -123,7 +123,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[docs]"
           # MyST 'linkify' extension is optional; install when present in conf.
-          pip install linkify-it-py
+          # linkify-it-py 3 no longer has the method that markdown-it-py 4.4 calls.
+          pip install "linkify-it-py<3"
 
       - name: Build HTML docs
         run: |
