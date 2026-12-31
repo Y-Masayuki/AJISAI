@@ -142,7 +142,9 @@ Module-level helper for users
 .. py:function:: list_target_fields(vis, intent="OBSERVE_TARGET#ON_SOURCE")
 
    Return target fields as dictionaries with string ``id`` and ``name``
-   entries, for example ``{"id": "0", "name": "target"}``. Names can repeat.
+   entries, for example ``{"id": "0", "name": "target"}``. The list is empty
+   when no field has the intent. If the intents cannot be read it holds every
+   field with scans, calibrators included, so check it first. Names can repeat.
    Include the ID in the project name for independent runs.
 
    .. code-block:: python

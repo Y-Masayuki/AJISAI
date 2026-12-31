@@ -17,7 +17,7 @@ of 0.3.4, and `ajisai.ASEBI_API` stays 17.
 
 - Reading the visibility summary of a large measurement set needs less memory: the per-row reduction works in place,
   the summary columns are assembled one at a time, and the states of later stages share the row arrays of the first
-  state. Every value, solution and image is unchanged.
+  state. For the same selected data every value, solution and image is unchanged.
 - The phase tables are referred to the mean phase of the corrected antennas instead of the reference antenna. An
   antenna without a usable solution is left uncorrected, and on its baselines the phase error of the reference antenna
   lowered the coherent amplitude. In simulations with 20 to 50 % of the antennas without a solution the mean amplitude
@@ -26,9 +26,9 @@ of 0.3.4, and `ajisai.ASEBI_API` stays 17.
   On a baseline joining two tables each end follows its own averaging time. The correction can change even when
   both ends are corrected. Measurements found smaller errors on average than with the reference antenna at zero,
   though individual baselines can get worse. The held-out tests use the same rule, so the
-  interval of a stage and its acceptance can change. The stage record gives the phase that was removed
-  (`common_phase`). The mean is the worse choice where the antennas without a solution stand around the reference
-  antenna; the implementation notes give the size and how rarely this occurs.
+  interval of a stage and its acceptance can change. The stage record gives the rule and summary
+  statistics of the removed phase (`common_phase`). The mean is the worse choice where the antennas without a solution
+  stand around the reference antenna; the implementation notes give the size and how rarely this occurs.
 - An automatic project name drops only a trailing `.ms` of the input, so that `a.ms.b.ms` and `a.b.ms` no longer share a
   results directory.
 
@@ -38,6 +38,8 @@ of 0.3.4, and `ajisai.ASEBI_API` stays 17.
   per polarisation on data with one parallel hand, where G1 assumes two.
 - `ajisai.gaincal_every_observation`: the gaincal call of every stage as a public function, for a calling pipeline that
   solves its own tables by the same rule.
+- `gaps` argument of `write_ml_caltable` and `write_amplitude_caltable`: rows of an observation or window group may be
+  missing. `per_hand` argument of `read_vis_summary` and `reduce_visibilities`: sums per hand.
 - `ajisai.remove_common_phase`: the same step for phase tables that a calling pipeline solved itself.
 - `ajisai.core.StorageError` and its subclasses `ajisai.core.MSCopyError` and `ajisai.core.TableReplaceError`: failures
   of the disk that stop the run, for a calling pipeline to tell apart from other errors. `ajisai.core.compare_ms_copy` compares the values of a copied
@@ -55,9 +57,10 @@ of 0.3.4, and `ajisai.ASEBI_API` stays 17.
 - `g1_per_field` uses the `threshold` it is given. The reason of a stage without a candidate names the field that failed.
 - `phase_resolve` compares the two models with the G1 rule of the table it replaces (S/N divided by sqrt 2 for a solve
   per polarisation). A run does not use this function.
-- The reference antenna is chosen among the antennas with data of the selected field, at the centre of these antennas.
+- The automatic choice of the reference antenna uses the antennas with rows of the selected field and their centre.
 - The checks of the data skip fully flagged rows with undefined weights, rows flagged by `FLAG_ROW` and the cross hands.
-  Such rows made the noise estimate undefined or stopped a run whose model was complete.
+  Such rows made the noise estimate undefined or stopped a run whose model was complete. Data without any parallel
+  hand are read without their cross hands.
 - The check of the maximum-likelihood phase table fails on zero or undefined gains. It took them for the phases written.
 - The baseline-length test of the amplitude stage finds the rank of an array with missing baselines. A sparse array could
   show a trend that antenna gains explain.
@@ -66,12 +69,13 @@ of 0.3.4, and `ajisai.ASEBI_API` stays 17.
 - `justification.json` is replaced only by a complete record. A second `run()` of the same object starts a new record.
 - The spectral copies of the start models get new names, and temporary images no longer remove files of the same prefix.
 - `correction_reach` counts the data left without a solution as not corrected.
-- The TW Hya tutorial no longer removes an existing `twhya_continuum.ms`, and the demo script no longer reuses an
-  incomplete download, extraction or split.
+- The TW Hya tutorial no longer removes an existing `twhya_continuum.ms`, and the demo script makes its
+  download, extraction and split under temporary names, so that an interrupted one is not reused. An incomplete MS
+  left by an older script is not detected.
 - Different interval tables could shift a baseline even for constant antenna phases when different antennas
   contributed to the means. The stage now fits constant antenna offsets across all tables and scans of each
-  observation and spectral-window group before taking each solution's residual mean. A single table and
-  tables with matching times and contributors retain their previous phase corrections. The record gives the
+  observation and spectral-window group before taking each solution's residual mean. A single table and tables with
+  matching times and contributors need no such fit. The record gives the
   passes of the fit and whether it converged (`common_phase.fit`).
 - An execution block that shares its spw numbers but no antenna with the previous one keeps its gain solutions (12 m and
   7 m arrays at the same fixed frequencies, or two 12 m configurations with other antennas). gaincal refers the solutions
@@ -95,10 +99,10 @@ of 0.3.4, and `ajisai.ASEBI_API` stays 17.
   fail its check.
 - A gain table of an earlier solve that cannot be removed stops the run. Its solutions could be read as those of the
   new solve.
-- A phase stage that gets no solution, or none for one observation, although the data predict them is made once more
-  from a new copy of the measurement set. The record (`empty_solve`) holds a comparison of the copy with its source.
-  The run stops when the second copy differs from its source, before that copy is evaluated or solved; with equal
-  copies the stage is rejected, or applied to the other observations. A copy that had been damaged ended the
+- In data mode, a phase stage that gets no solution, or none for one observation, although the data predict them is made
+  once more from a new copy of the measurement set. The record (`empty_solve`) holds a comparison of the copy with its
+  source. The run stops when the second copy differs from its source, before that copy is evaluated or solved; with
+  equal copies the stage is rejected, or applied to the other observations. A copy that had been damaged ended the
   self-calibration as if the data had decided it.
 - The names and file sizes of a copied measurement set are compared with those of the source, and a difference stops
   the run. casacore reads a truncated file as zeros without an error.
@@ -115,17 +119,18 @@ of 0.3.4, and `ajisai.ASEBI_API` stays 17.
 - The held-out test corrects a baseline with one solved antenna by that antenna's phase, as `applycal` with
   `applymode="calonly"` does. It left such a baseline uncorrected and counted no solution noise for it, so the stage
   was judged on other data than the ones imaged. The per-antenna test and the uniform test now follow one rule.
-- A candidate whose loss correction rests on training solutions far below the range of the loss table is not scored and
-  not applied, and the record says why. Such a candidate could win by an extrapolated correction, or stop the run with
-  an `OverflowError`. The check also holds for the re-solve of a stage against a later model, whose decision is then
-  `"keep"`, and with `acceptance="same_data_snr"`.
+- A candidate is not scored and not applied when training solutions below the range of the loss table (S/N 2) change its
+  loss correction by more than 0.001, and the record says why. Such a candidate could win by an extrapolated
+  correction, or stop the run with an `OverflowError`. The check also holds for the re-solve of a stage against a later
+  model, whose decision is then `"keep"`, and with `acceptance="same_data_snr"`. Rule B skips candidates without a
+  finite score.
 - After a stage solved per polarisation (stage 1 by default, and the constants stage) the held-out test uses the data
   before any correction again. It brought the data of a row back with one phase for both parallel hands although their
   corrections differed. For rows of S/N 3 whose hands differ by 0.1 rad that changed the held-out sums by 1 % in the
   median and by more than 5 % in one row of twenty. Each hand is now brought back by its own phase. The repeated solve
   of such a stage also leaves out the antennas that the S/N of one hand left out of its table. The interval of a
   later stage and its acceptance can change; the stages up to the first per-polarisation one, and runs without one, are
-  unchanged. The record of such a stage says `phase_tracking: "per_hand"`.
+  unchanged. The record of a stage evaluated this way says `phase_tracking: "per_hand"`.
 - The loss correction no longer counts an antenna without a solution. Such an antenna is not corrected, so it gets no
   solution noise. Its assumed loss favoured the stage: with several of them a stage that only fitted noise could be
   applied.
@@ -142,8 +147,8 @@ of 0.3.4, and `ajisai.ASEBI_API` stays 17.
   in a test case).
 - Real `DATA` with a complex model no longer stops the reading of the visibilities.
 - `import ajisai` works when casatools fails at import with an error other than `ImportError` (for example when its
-  runtime data cannot be found or downloaded). CASA then counts as unavailable, and the message of an operation that
-  needs CASA includes the original import error.
+  runtime data cannot be found or downloaded). CASA then counts as unavailable, and the `RuntimeError` of a run or a
+  main function includes the original import error.
 - The default project name no longer comes out empty when `vis` ends with a slash.
 - A run no longer deletes its input when that is a product of an earlier run in the same results directory, such as
   `final_selfcal.ms`. An input (the MS, start models, mask, candidate regions) that is a file the run writes or removes,
@@ -152,13 +157,15 @@ of 0.3.4, and `ajisai.ASEBI_API` stays 17.
   inside `intermediate/`, `diagnostics/` or `amplitude/` of the results directory is refused whatever its name.
 - An `applycal_interp` without `PD` is refused where a phase table solved from several windows would be applied with it.
   The phases were then applied without the frequency scaling that the held-out test assumes. The check reads the
-  configuration only, so `spw_mode="auto"` with such an `applycal_interp` is refused for data with one window too; use
-  `spw_mode="spw"` there.
+  configuration only, so `spw_mode="auto"` with such an `applycal_interp` is refused for data with one window too.
+  Without `PD`, use `stage1_rule="per_part"` with `phase_apply="expanded"`, or with `spw_mode="spw"` and no `"spw"` in
+  `combine`.
 - `mode="fixed"` makes no final products when no stage has a finite quality metric. It delivered the initial image as
-  the best one. The record gives the reason and names the products of an earlier run that are still there. A schedule
+  the best one. The record gives the reason and names `final_selfcal.ms`, `final.image` and `final.fits` of an earlier
+  run that are still there. A schedule
   without steps (`steps=()`) delivers its only image as before.
-- After a failure `justification.json` holds the exception under `error`. A run that the checks of the input and the
-  configuration refuse writes no record.
+- After a failure AJISAI writes the exception to `justification.json` under `error`, if the disk allows it. A run that
+  the checks of the input and the configuration refuse writes no record.
 - `n_kept` in the RMS records is the number of pixels after the clipping; it was the number before it. No RMS or
   decision changes.
 - Settings that had no effect or failed later are refused with a `ValueError`: an `on_iter_anomaly` other than
@@ -185,16 +192,17 @@ of 0.3.4, and `ajisai.ASEBI_API` stays 17.
 
 ### Documentation
 
-- The API reference covers every public configuration field, function and result with its parameters, returns and
-  exceptions as the code has them. Outdated statements are corrected: several execution blocks per run, the stage count
+- The API reference covers the entry points, every configuration field and selected helper functions, with parameters,
+  returns and main exceptions. Outdated statements are corrected: several execution blocks per run, the stage count
   of the data schedule, and the names that give the same quality metric.
 - The multi-field examples write each field to its own directory.
 - The installation guide lists which Python goes with which CASA version.
 - The paper's references give the author lists of Blackburn et al. (2019) and Pesce et al. (2024) as published.
 - The TW Hya example shows the output of this version with a CASA version that is on PyPI. The tutorial gives the run
-  time, memory and disk space, and how to compare a run with the reference. With the fixes of this version stage 2
-  takes an interval of 72.58 s (42.34 s before). The final image has a dynamic range of 218.03 (217.79) and an RMS of
-  1593.44 uJy/beam (1597.24).
+  time, memory and disk space, and how to compare a run with the reference. Compared with the example of 0.3.1 shown
+  before, stage 2 takes a nominal interval of 72.58 s instead of 42.34 s. The final image has a dynamic range of 218.03
+  instead of 217.79 and an RMS of
+  1593.44 uJy/beam instead of 1597.24.
 - The README shows only the default schedule.
 - A new page, "How AJISAI works", explains the method with figures and equations. The design page is shorter and
   explains the decision rules. Its table operations and special cases moved to a new page of implementation notes.

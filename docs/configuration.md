@@ -62,7 +62,8 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
 :   The default project name is the basename of `vis` without a
     trailing `.ms`; a `.ms` inside the name stays.
     An explicit selector adds `_field<field>`, or `_mosaic` for `"*"`.
-    Include the field ID in custom names if field names repeat.
+    Include the field ID in custom names if field names repeat, and
+    select such a field by its ID. A name selects the first match only.
 
 `results_dir: Optional[str] = None`
 :   Output directory. If `None`, AJISAI uses
@@ -106,9 +107,11 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
     working MS, `phaseshift` shifts the data and computes UVW, and then
     FIELD `PHASE_DIR`, `DELAY_DIR`, `REFERENCE_DIR` and `SOURCE.DIRECTION`
     are written with the target, each converted into its own frame
-    (`ajisai.ms_utils.write_field_direction`). `fixplanets` is not used
-    and no frame label is changed, so the result is exact (well below
-    0.01 mas) for ICRS data and for genuine J2000 data alike. The
+    (`ajisai.ms_utils.write_field_direction`). A SOURCE row shared with a
+    field that was not shifted is left as it is. `fixplanets` is not used
+    and no frame label is changed, so the written directions agree with the
+    target to well below 0.01 mas for ICRS data and for genuine J2000 data
+    alike. This says nothing about the accuracy of the target itself. The
     read-back offsets are recorded in `justification.json`
     (`derived.phase_shift.readback_offset_mas`).
     :::
@@ -196,8 +199,10 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
     relabelled J2000 -> ICRS (the frame code only; coordinates are not
     converted) and used as the working MS, but only for ALMA data observed
     before Cycle 3 (2015-10-01), whose J2000 label sits on ICRS numbers
-    (ALMA knowledgebase). Any other J2000 label (not ALMA, observed on or
-    after 2015-10-01, or with an unknown start) is genuine J2000: it is
+    (ALMA knowledgebase). The earliest observation decides
+    for the whole MS, so do not rely on it for an MS that joins data from
+    before and after that date. Any other J2000 label (not ALMA, observed on or
+    after 2015-10-01, or with an unknown start) is taken as genuine J2000: it is
     kept, the input is read directly, and AJISAI warns and records why
     (`derived.working_vis.relabel_caveat`); relabelling genuine J2000
     numbers as ICRS would move them by the frame bias (up to about 23 mas).
@@ -263,13 +268,15 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
     the growth and retry once. A final CLEAN stops with a warning and
     records the diagnosis. Disabling the watch allows one call per depth.
 
-    The residual test compares peak residuals across calls. The reference
+    When the log gives readable cycles, the residual test compares peak
+    residuals across calls. The reference
     is the larger of the dirty peak and the first starting peak when the
     CLEAN starts from the data. A nonfinite residual or one above ten
     times the reference stops the CLEAN. The test includes the last major
     cycle of a call. Nonfinite model or Taylor-term flux in the log can
     also signal a runaway. If a call iterates without readable cycles,
-    the watch can report `judged: false` and a reason.
+    the watch can report `judged: false` and a reason. The final residual is
+    then checked against 1000 times the dirty peak.
 
     Each final depth step checks the aperture flux and any watch result.
     After the depth loop, AJISAI checks the exported image for runaway
@@ -283,16 +290,17 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
     unconverged. See `final_image.stall`.
 
 `stall_window: int = 6`
-:   Number of consecutive qualifying increments in total model flux.
+:   Number of consecutive qualifying increments in total model flux
+    (at least 2).
     With the default, six increments from seven samples must alternate
     in sign. Each must reach 12% of the largest absolute flux in the window.
 
 `stall_false_rate: float = 0.01`
-:   Sets the probability that noise alone exceeds the peak threshold
-    inside the mask. Only cycles starting at or above this floor count
-    in the oscillation test. The separate CASA divergence test ignores
-    a stop if the lowest starting peak fell below this floor. The
-    residual runaway test has no noise floor.
+:   Upper limit on the probability that noise alone exceeds the peak
+    threshold inside the mask, for independent Gaussian beams. Only cycles
+    starting at or above this floor count in the oscillation test. The separate
+    CASA divergence test ignores a stop if the lowest starting peak fell below
+    this floor. The residual runaway test has no noise floor.
 
 `gain: float = 0.1`
 :   CLEAN loop gain. The default is 0.1.
@@ -304,12 +312,14 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
 :   `"pure_noise"` sets the initial and iteration thresholds to
     `threshold_nsigma × sigma_th`. AJISAI estimates `sigma_th` once
     from dirty Q, `(XX-YY)/2`, or dirty V, `(RR-LL)/2`, with the selected
-    leakage correction. Without either parallel-hand pair it uses the
+    leakage correction. Unless every window has XX and YY, or every
+    window RR and LL, it uses the
     off-source RMS of dirty Stokes I, which can include sidelobes.
     `"image_rms"` uses `threshold_factor` times the previous image RMS.
 
 `threshold_nsigma: float = 3.0`
-:   Multiple of sigma_th for `threshold_mode="pure_noise"`. CLEANing the
+:   Multiple of sigma_th for `threshold_mode="pure_noise"`. It must be
+    positive in either mode. CLEANing the
     self-calibration models deeper puts noise into the model, which the next
     gain solve then fits.
 
@@ -321,26 +331,27 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
     scales of the two parallel hands differ (`XX = (1 + a) I`,
     `YY = (1 - a) I`), `(XX-YY)/2` holds `a` times the Stokes I dirty image
     with all its sidelobes, and its MAD exceeds the noise (TW Hya demo data:
-    `a = 0.107`, 2.33 against about 1.4–1.5 mJy/beam, so the 3 sigma_th
-    CLEAN stopped near 5 times the noise). `"subtract_i"` (default): the
-    copy is measured as `a_hat = sum(Q I)/sum(I^2)` where the absolute
-    dirty Stokes I value exceeds five times its MAD-based standard
-    deviation on the same grid. There the source dominates, so noise that is
-    correlated between I and Q (hands of different gains or different
-    system temperatures) does not set `a_hat`. With fewer than 50 such
-    pixels the copy is not measured and sigma_th is the MAD of Q (a weak
+    `a = 0.107`, 2.33 against about 1.4–1.5 mJy/beam, so without the
+    correction a 3 sigma_th CLEAN would stop near 5 times the noise).
+    `"subtract_i"` (default): the copy is measured as `a_hat = sum(Q
+    I)/sum(I^2)` where the absolute dirty Stokes I value exceeds five times its
+    MAD-based standard deviation on the same grid. There the source dominates,
+    so noise that is correlated between I and Q (hands of different gains or
+    different system temperatures) has little weight in `a_hat`. With fewer than
+    50 such pixels the copy is not measured and sigma_th is the MAD of Q (a weak
     source leaves too little copy to matter; no warning). Otherwise, with
-    `d` the MAD-based std of `Q - a_hat I`, the noise lies between
+    `d` the MAD-based std of `Q - a_hat I`, the noise is estimated as
     `d/sqrt(1 + a_hat^2)` (the hands differ in their signal only and have
-    independent noise of the same size) and
+    independent noise of the same size) or as
     `d sqrt(1 + a_hat^2)/(1 - a_hat^2)` (the hands' gains differ and scale
-    their noise too). sigma_th is the second, the safe end (a higher
-    sigma_th CLEANs less deep), and never above the MAD of Q. The band is
+    their noise too). sigma_th is the second, the larger one (a higher
+    sigma_th CLEANs less deep), and never above the MAD of Q. Another noise
+    ratio of the hands can put the noise outside this band. The band is
     1.023 wide at `a_hat = 0.107` (TW Hya demo data: 1.549 to
     1.585 mJy/beam, sigma_th 1.585 mJy/beam). Without leakage `a_hat` is
     near 0 and the value is the MAD of Q (within 0.05 % in two observed
     data sets). The raw MAD, `a_hat`, the number of pixels it was
-    fitted on, both ends of the band and the value used are recorded in
+    fitted on, both estimates and the value used are recorded in
     `justification.json["derived"]["sigma_th"]["leakage"]` (see
     [Output artifacts](outputs.md)); when no I image of the same grid is
     available or `a_hat` is not a finite value between -1 and 1, the raw
@@ -350,7 +361,8 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
     not removed. `"none"` uses the raw MAD estimate of dirty Q or V.
 
 `final_depth: Tuple[float, ...] = (3.0, 2.0, 1.0, 0.5)`
-:   Final CLEAN thresholds in units of `sigma_th`. The first final image
+:   Final CLEAN thresholds in units of `sigma_th`, positive and strictly
+    decreasing. The first final image
     uses `final_selfcal.ms`. Conditional amplitude calibration can trigger
     another final CLEAN on the amplitude-stage MS. An empty tuple disables
     final imaging and uses the selected stage image for `final.*`.
@@ -384,7 +396,9 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
 :   tclean gridder.
 
 `pbcor: bool = False`
-:   Whether to apply primary-beam correction in tclean.
+:   Whether tclean also makes a primary-beam corrected image. The
+    statistics, the reported fluxes and `final.*` always use the uncorrected
+    image.
 
 `parallel: bool = False`
 :   Run tclean in parallel mode (mpicasa).
@@ -439,7 +453,8 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
 :   Number of pixels per synthesized beam for `cell_rule="percentile"`.
 
 `scales: Optional[Tuple[int, ...]] = None`
-:   Scales in pixels for `"multiscale"` or `"mtmfs"`. Other configured
+:   Scales in pixels for `"multiscale"` or `"mtmfs"`, not empty and not
+    negative. Other configured
     deconvolvers use `[0]` when forced to multi-term CLEAN. `None` selects
     `[0, 1, 3] x b` with `b` the dirty-image beam FWHM in pixels. Which
     scales serve a source best depends on its structure; a caller that knows
@@ -447,11 +462,13 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
     `0, b, 3b, 9b, ...` up to the largest scale that fits a mask region; CASA
     ignores scales too large for the mask). Then, given or derived,
     every scale whose scale-PSF (the dirty PSF convolved twice with CASA's
-    component) does not peak at the component's own position is dropped:
-    the uv coverage has no baseline short enough to see it, and when its
-    largest sidelobe is negative CASA's multiscale minor cycle refuses to
+    component) does not peak at the component's own position is dropped.
+    This happens when the uv coverage hardly sees the scale. When its
+    largest sidelobe is negative, CASA's multiscale minor cycle refuses to
     start and the CLEAN leaves no component. Dropped scales are recorded
     (`derived.scales.psf_check`); a dropped given scale is warned about.
+    The test does not measure the shortest baseline, and a scale that passes
+    can still be poorly constrained.
 
 ### Masking
 
@@ -507,9 +524,9 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
           multiscale CLEAN), the residual smoothed to that beam;
           `sigma_f` its robust rms outside the mask grown by one beam;
         * the level `max(3, |min_f| + 1) sigma_f`, with `min_f` the most
-          negative smoothed value in a band of 3 smoothed beams around the
-          mask (calibration errors leave negative and positive artefacts of
-          the same size near a bright source);
+          negative smoothed value, in units of `sigma_f`, in a band of 3
+          smoothed beams around the mask (calibration errors leave negative and
+          positive artefacts of the same size near a bright source);
         * an attached part must cover at least half a smoothed beam.
           This rule excludes detached parts. Explicit candidates undergo
           separate validation even when the search is off.
@@ -547,10 +564,12 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
 :   With SFG, give smoothing factors in restoring beams, such as `(3, 9)`.
     An empty tuple disables the search. When active, the search replaces
     the attached-growth rule. It looks for parts touching the mask above
-    `max(3, |min| + 1)` times the noise. Detached peaks must reach `T_f`
-    and exceed the negative floor `(|min| + 1)` in noise units. Each
-    region grows by one beam. The `search` record gives the noise, minimum,
-    floor, threshold and regions for each factor.
+    `max(3, |min| + 1)` times the noise. Detached peaks must
+    exceed the negative floor `|min| + 1` and reach `T_f`, both in noise units.
+    With `N` the searched area in smoothed beams and `u = sqrt(2 ln N)`, `T_f`
+    is the largest of 3, `u + 3π/(sqrt(3) u)` and the highest absolute value of
+    the smoothed noise image. Each region grows by one beam. The `search` record
+    gives the noise, minimum, floor, threshold and regions for each factor.
 
     After clipping, each part needs variance support. At one and three
     beams, compute `z_s = (mean((r_s / sigma_s)^2) - 1) × sqrt(N_s / 2)`.
@@ -561,8 +580,9 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
 
 `mask_growth_search_detached_at_level: bool = False`
 :   A component at 3σ may touch the mask while a part at the higher
-    threshold does not. Set this option to test that part as detached.
-    It must pass the peak, floor and size tests. The record identifies
+    threshold does not. Set this option to test that part as detached
+    (it needs `mask_growth_search`). It must pass the peak and floor tests.
+    A detached part has no minimum size at this step. The record identifies
     the rule as `attached`, `detached` or `detached_at_level` and gives
     totals in `taken_by_rule`.
 
@@ -629,13 +649,23 @@ accepted, as described under `mask_growth`.
 
 ### auto-multithresh tunables
 
+AJISAI passes these five settings to CASA's auto-multithresh. The defaults
+follow the ALMA pipeline recommendations for continuum imaging.
+
 `sidelobethreshold: float = 2.0`
+:   Multiple of the sidelobe level.
+
 `noisethreshold: float = 4.25`
+:   Multiple of the image noise.
+
 `lownoisethreshold: float = 1.5`
+:   Multiple of the noise down to which a mask can grow.
+
 `minbeamfrac: float = 0.3`
+:   Smallest region kept, as a fraction of the beam area.
+
 `growiterations: int = 75`
-:   These are CASA's auto-multithresh parameters. The defaults follow
-    the ALMA pipeline recommendations for continuum imaging.
+:   Largest number of growth iterations.
 
 ## `GainCalConfig`
 
@@ -648,9 +678,9 @@ accepted, as described under `mask_growth`.
     likelihood (ML), `gaincal` builds the table with `minsnr=0`. ML keeps
     valid solutions with predicted SNR ≥ 5 and `z_cv ≥ 2`. Flag fractions
     are available for measured solutions. An unsuccessful attempt can
-    lack a solve record. With `applymode="calonly"`, flagged gains leave
-    the corresponding data uncorrected: CASA then applies the solution of
-    the other antenna of the baseline alone. The held-out test treats a
+    lack a solve record. With `applymode="calonly"`, a flagged gain contributes
+    no correction and does not flag the data. CASA then applies the solution
+    of the other antenna of the baseline alone. The held-out test treats a
     baseline with one solved antenna the same way.
 
 `gaintype: str = "T"`
@@ -663,8 +693,9 @@ accepted, as described under `mask_growth`.
 `combine: str = "scan"`
 :   Fixed mode uses this combination in `gaincal`. Data mode combines
     scans for a solution per execution block (EB) and keeps them separate
-    for scan and shorter intervals. Including `"spw"` forces combined
-    spectral windows. In both modes AJISAI appends `field` when solving
+    for scan and shorter intervals. Data mode accepts only `scan` and `spw`
+    here. Including `"spw"` forces combined spectral windows and overrides
+    `spw_mode`. In both modes AJISAI appends `field` when solving
     several fields jointly.
 
     One call solves all EBs. gaincal can flag every solution of an EB
@@ -705,7 +736,8 @@ accepted, as described under `mask_growth`.
     accepted constants stage, AJISAI can re-solve those constants up to
     five times against successive updated models. A failed re-solve
     ends this sequence. `"spw"` forces separate windows without a stage-1
-    fallback. `"all"` forces combined windows.
+    fallback, as long as `combine` does not include `"spw"`. `"all"` forces
+    combined windows.
 
     In a combined table the reference frequency is the bandwidth-weighted
     mean centre frequency of the windows with data in each EB and group.
@@ -744,7 +776,8 @@ accepted, as described under `mask_growth`.
 `h3_rule: str = "walk_ab"`
 :   In later data-mode stages, rule A chooses the largest corrected
     improvement. Rule B starts with the lowest uncorrected held-out
-    variance and moves one interval shorter if possible.
+    loss among the candidates with a usable score and moves one interval
+    shorter if possible.
 
     `"walk_ab"` starts near the predicted best interval. It also considers
     the EB and rule B's candidate. If rule A picks an edge of the tested
@@ -762,7 +795,7 @@ accepted, as described under `mask_growth`.
 :   Later ML stages with combined windows can assign a different
     interval to each antenna. Starting at the stage interval, AJISAI
     tries longer candidates up to the scan. It takes the shortest one
-    with network Fisher SNR (`fisher_w`) of at least 5. This SNR uses
+    whose median network Fisher SNR (`fisher_w`) is at least 5. This SNR uses
     model power and weights. An antenna that never passes keeps the
     previous correction. The reference antenna keeps the stage interval.
 
@@ -770,7 +803,8 @@ accepted, as described under `mask_growth`.
     data. Both the corrected difference and σ must be finite, with σ
     positive. The difference must exceed 1σ. There is no absolute floor.
     For an accepted assignment, AJISAI applies one ML table per interval
-    in a single `applycal` call with `calonly`. Each table has unflagged
+    together with `calonly`, in one `applycal` call unless observations need
+    separate calls. Each table has unflagged
     solutions only for its assigned antennas. See `selection.per_antenna`
     and `solve.tables`. Use `"off"` for a uniform interval.
 
@@ -778,7 +812,9 @@ accepted, as described under `mask_growth`.
 :   The band split requires a median scan shorter than four integrations
     and available frequency halves. For antennas that changed interval,
     `"one_sided"` corrects only the new table's terms for training loss.
-    `"two_sided"` also corrects the uniform table's terms. AJISAI records
+    `"two_sided"` also corrects the uniform table's terms. The one-sided form
+    can slightly favour the new intervals. This split compares whole windows,
+    so an EB with a single window keeps the uniform interval. AJISAI records
     both differences and uses the configured one. The time split always
     corrects both tables.
 
@@ -796,17 +832,21 @@ accepted, as described under `mask_growth`.
     interpolate the other way round than the combined table.
 
 `stage1_rule: str = "per_part"`
-:   (`mode="data"`, stage 1) `"per_part"` (default): each part (spw,
-    polarisation) is solved on its own. `"common_first"`: first one solution
-    per EB and antenna with the spws and polarisations combined and, when G2
-    finds a shorter combined interval on the data before the stage, a
-    solution at that interval; the parts are then solved on top of both, and
+:   (`mode="data"`, stage 1) `"per_part"` (default): each selected
+    window group is solved on its own, and each polarisation too when its
+    predicted SNR passes G1 (`stage1_per_polarisation`). `"common_first"`: first
+    one solution per EB and antenna with the spws and polarisations combined
+    and, when G2 finds a shorter combined interval on the data before the stage,
+    a solution at that interval; the parts are then solved on top of both, and
     the stage's table holds, per part, `nu_s / nu_ref` x the common phase
     plus the part's own residual (the common phase alone where the residual
     is flagged). The shorter-interval solution is not applied to the data.
+    Without a usable common solution, and for basebands, the stage uses
+    `"per_part"`.
 
 `gaincal_interp: str = "linear,linear"`
-:   Interpolation in time and frequency for the gain table.
+:   Interpolation in time and frequency passed to `gaincal` for tables
+    applied on the fly. `applycal_interp` sets how the solutions are applied.
 
 `applycal_interp: str = "linearPDperobs"`
 :   `"linearPD"` scales phase by frequency. Phase interpolation depends
@@ -838,9 +878,10 @@ accepted, as described under `mask_growth`.
     the span between its good neighbours passes uncorrected).
 
 `calwt: bool = False`
-:   Calibrate the weights when applying. `False` (v0.3 default; v0.2:
-    `True`): the self-calibration tables never change WEIGHT, so an
-    amplitude step cannot rescale the weights by |g|².
+:   Calibrate the weights when applying. The conditional amplitude stage
+    always uses `False`. `False` (v0.3 default; v0.2: `True`): the
+    self-calibration tables never change WEIGHT, so an amplitude step cannot
+    rescale the weights by |g|².
 
 `spwmap: Tuple[int, ...] = ()`
 :   spwmap passed to applycal for every gain table with `mode="fixed"`, e.g.
@@ -943,11 +984,11 @@ accepted, as described under `mask_growth`.
       any structure of the data/model ratio in |uv| that antenna gains cannot represent refuses the stage once the
       data detect it, the structure of a CLEAN model included. A 3" Gaussian (1.3 beams) CLEANed with multiscale was
       refused at every S/N at which E1 admits the stage, down to a peak/sigma_th of 314 (D = 44 to 22800 against
-      chi2_0.999(7) = 24.5; at 93 E3b passed and the held-out test rejected the stage). A point source CLEANed with
-      Högbom was refused from a peak/sigma_th of about 3600 (D = 72 on one pointing, 77 on the mosaic at 3900) and
-      applied at 1200 to 1300 (D = 10 and 6.5). The mosaic is not needed for the refusal: D per (peak/sigma_th)^2 on
-      the mosaic is 0.9 to 1.1 times that on one pointing for the point source, 0.9 to 2.5 times for the Gaussian.
-      Where E3b refused, the image's own peak/rms was 190 to 870 (limited by the antenna errors).
+      chi2_0.999(7) = 24.5 (Wilson-Hilferty approximation); at 93 E3b passed and the held-out test rejected the stage).
+      A point source CLEANed with Högbom was refused from a peak/sigma_th of about 3600 (D = 72 on one pointing, 77 on
+      the mosaic at 3900) and applied at 1200 to 1300 (D = 10 and 6.5). The mosaic is not needed for the refusal: D per
+      (peak/sigma_th)^2 on the mosaic is 0.9 to 1.1 times that on one pointing for the point source, 0.9 to 2.5 times
+      for the Gaussian. Where E3b refused, the image's own peak/rms was 190 to 870 (limited by the antenna errors).
       With E3b off (evaluation only) the stage would have applied in each of the 15 refused cases tried (2 to 20 mJy),
       with amplitudes of 72 to 94 % of the injected errors (inside its mask a deep CLEAN takes part of the antenna errors' pattern into the model): 22 to
       42 % of the error would be left, a bias 2 to 85 times the solutions' noise. A model of the point source CLEANed
@@ -966,8 +1007,9 @@ accepted, as described under `mask_growth`.
       `ValueError`.
     - `solint`: solution interval, e.g. `"inf"`, `"60s"`, or `"6*IT"`.
     - `solnorm`: when `True` (default `False`), the gain solutions are
-      normalized to unit mean. Always set this for amplitude self-cal to preserve the
-      absolute flux scale.
+      normalized to unit mean. Set this for amplitude self-cal
+      to limit changes of the flux scale, and check the flux against an
+      independent reference. Unit mean gain alone does not guarantee it.
     - `label`: human-readable name used in the justification log and
       output filenames (default `None`).
 
@@ -1038,12 +1080,12 @@ It writes the summary and gallery at the end of `run()`.
 :   Half-width of the field shown, in units of the geometric-mean beam.
 
 `images_fov_radius_arcsec: Optional[float] = None`
-:   Half-width of the field shown in arcsec; overrides
-    `images_fov_beam_factor` when set.
+:   Half-width of the field shown in arcsec; a positive value overrides
+    `images_fov_beam_factor`.
 
 `images_center: str = "phase"`
 :   `"phase"` centres the panels on the phase center (the reference
-    pixel); `"peak"` on the brightest pixel of the last image.
+    pixel); `"peak"` on the brightest pixel of the last available image.
 
 ```python
 from ajisai import AJISAIConfig, PlotConfig

@@ -5,8 +5,9 @@ AJISAI
 
 AJISAI 0.4.0 automates imaging and self-calibration of ALMA continuum
 data with CASA. By default it chooses the solution intervals from your
-data, tests every phase correction on data that the solution has not seen,
-and stops when a round no longer helps.
+data and tests every phase correction on data that the trial solution has not
+seen. After a pass it solves again on all the data. It stops when a later
+round no longer helps.
 
 .. figure:: _static/how_loop.svg
    :alt: Interval choice and image checks in phase stages 2 and 3

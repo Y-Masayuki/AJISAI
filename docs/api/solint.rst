@@ -16,7 +16,8 @@ Selection rules
 
    The median predicted solution SNR must reach 5. In a mosaic each
    field must also pass. Individual solutions below 5 are flagged in the
-   calibration table; their data pass uncorrected (applymode ``'calonly'``).
+   calibration table; with applymode ``'calonly'`` they contribute no
+   correction. A valid solution at the other end of a baseline still applies.
 
 .. py:data:: STAGE1_SKIP_SIGMA
 

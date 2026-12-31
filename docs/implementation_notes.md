@@ -217,6 +217,9 @@ $$
 T_* = \left(\frac{\kappa \tau_0^\beta}{a\beta r^2}\right)^{1/(\beta+1)}.
 $$
 
+The minimum exists for positive $a$, $\beta$ and $\kappa$. Without an
+atmospheric term the prediction only falls with $T$. At $\beta=2$ the ideal
+coefficient $a$ of linear interpolation vanishes and $T_*$ has no meaning.
 Here $T$ and $\tau_0$ are in seconds, $r$ is the median SNR rate per square
 root second and $\beta$ is the slope. The diagnostic uses the atmospheric
 coefficient $a$ for linear interpolation and $\kappa = 2/3$. The candidate
@@ -308,12 +311,14 @@ For combined windows the held-out test interpolates first and scales by
 first. Between two solutions on either side of ±π the two can differ.
 When only one of the two antennas of a baseline crosses ±π, once, and its
 shorter arc has the same direction before and after the scaling, the
-difference is at most `2π |nu / nu_ref − 1|`. It is larger when the
-scaling reverses the direction. For example, solutions of 95 and −95 degrees at
-100 GHz, applied at 94 GHz, give about 169 degrees half way between them when
-they are interpolated first and 0 when they are scaled first. The differences add up when
-the two antennas cross ±π in opposite directions. Such differences exist for every choice of the common phase,
-and a table cannot hold the number of turns that would remove them.
+difference is at most `2π |nu / nu_ref − 1|`. It can be larger when the
+scaling reverses the direction, depending on the position between the solutions.
+For example, solutions of 95 and −95 degrees at 100 GHz, applied at 94 GHz, give
+about 169 degrees half way between them when they are interpolated first and 0
+when they are scaled first. The differences add up when the two antennas cross
+±π in opposite directions. Another common phase can remove the difference for
+one pair of solutions, but any fixed choice can meet it elsewhere. A table
+cannot hold the number of turns that would remove it.
 
 ### Reported limits of centring
 
@@ -411,8 +416,9 @@ positive length, `by_uv` is null. The other summaries remain available.
 With `source` set to `summary`, the stage uses the selected rows before
 applying its correction. The weight is the solve weight of the row, split
 equally between the two parallel hands when paired. In that case only
-channels with both hands usable contribute. A single hand retains its weight.
-When both hands have the same gain
+channels with both hands usable contribute to this weight. A usable hand can
+still contribute to the phase solve when the other is flagged. A single hand
+retains its weight. When both hands have the same gain
 flags, the whole weight goes to one class.
 
 The fixed schedule and stages whose summary lacks integration times or
@@ -428,6 +434,7 @@ within 0.001 s in the distance comparison). Linear uses
 both neighbours between solution times and just one at a solution time or
 beyond an edge. A baseline is `previous` if either antenna has no usable
 solution or a required solution is flagged, even without a `flag` suffix.
+This class therefore includes baselines corrected at one end only.
 For each table, the distinct solution times of all antennas in the selected
 window and observations form the slots. The datum's slot is the nearest
 one in time, with ties going to the earlier slot. An antenna has that slot

@@ -37,7 +37,7 @@ imaging = ImagingConfig(
     imsize=None,               # N or (Nx, Ny); None = primary beam (smallest dish) down to 20%
     phasecenter=None,          # image centre, e.g. "ICRS 16h00m00s -30d00m00s"
                                # None = tclean's default (the first selected field's phase centre)
-    cell_rule="umax",          # 1/(5 u_max), maximum usable projected UV distance in wavelengths
+    cell_rule="umax",          # 1/(5 u_max), longest usable baseline x highest usable frequency / c
                                # "percentile" uses the predicted beam divided by cellpix
     cellpix=10,                # pixels per beam; cell_rule="percentile" only
     deconvolver="multiscale",  # "mtmfs" is used automatically when nterms > 1
@@ -67,10 +67,10 @@ imaging = ImagingConfig(
     stall_check=True,
     stall_chunk_niter=1500,    # maximum iterations between checks (at least 1)
     stall_window=6,            # six qualifying increments need seven model flux samples
-    stall_false_rate=0.01,     # noise exceedance probability for the peak inside the mask
+    stall_false_rate=0.01,     # upper limit on the noise exceedance probability inside the mask
     # Model images (one per Taylor term) the first CLEAN starts from (tclean startmodel), for an
     # image-only run after a small change of the data; ignored, with the reason recorded, when
-    # they do not match the run's image geometry. () = none.
+    # their number or image size in pixels does not match. Cell and centre are not checked. () = none.
     startmodel=(),
     # "auto-multithresh" is the default on supported CASA versions (6.5+).
     # "interactive" needs a viewer. "user" needs a CRTF or mask image. "none" disables masking.
@@ -121,7 +121,7 @@ gaincal = GainCalConfig(
                                # per-antenna table: "one_sided" | "two_sided"
     phase_apply="linearPD",    # how a combined-spw phase table is applied: "linearPD" | "expanded"
                                # Expanded rows include frequency scaling. Keep linear or nearest timing.
-    stage1_rule="per_part",    # "per_part": stage 1 solves each part (spw, polarisation) on its own
+    stage1_rule="per_part",    # "per_part": stage 1 solves the window groups (and hands, if G1 allows) on their own
                                # | "common_first": first one EB solution with spws and polarisations combined
 )
 
@@ -134,7 +134,7 @@ gaincal = GainCalConfig(
 # Fixed mode attempts each step and selects by quality_metric.
 #   calmode: "p" (phase) | "a" (amplitude; phase is preserved) | "ap" (both)
 #   solint accepts CASA intervals or "N*IT" (mean integration time, median INTERVAL fallback).
-#   solnorm: True for amplitude steps, to preserve the flux scale
+#   solnorm: True for amplitude steps, to limit changes of the flux scale
 schedule = SelfcalSchedule(
     mode="data",
     amplitude="never",
@@ -177,7 +177,7 @@ cfg = AJISAIConfig(
     #                    | "manual" (set refant_manual)
     refant_strategy="hybrid",
     refant_manual=None,
-    refant_flag_threshold=0.25,     # hybrid prefers lower fractions, then falls back to geometry
+    refant_flag_threshold=0.25,     # hybrid: nearest to the centre below this fraction (or of all, if none)
     # Off-source RMS: "sigma_clip_excl" (default) | "sigma_clip" | "mad"
     #                 | "annulus" (legacy; requires rms_target_radius_arcsec)
     rms_method="sigma_clip_excl",

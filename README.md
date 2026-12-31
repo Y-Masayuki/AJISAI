@@ -88,7 +88,7 @@ to reproduce the example.
 | metric           | no self-cal   | stage 3 (best) | change                    |
 | ---------------- | ------------- | -------------- | ------------------------- |
 | Dynamic range    | 95.35         | 209.72         | **2.20x up**              |
-| Peak [mJy/beam]  | 322.41        | 347.90         | +25.50 mJy (+7.9%)        |
+| Peak [mJy/beam]  | 322.41        | 347.90         | +25.50 mJy/beam (+7.9%)   |
 | RMS  [uJy/beam]  | 3381.38       | 1658.93        | **2.04x down**            |
 | Beam [arcsec]    | 0.559 x 0.415 | 0.559 x 0.415  | unchanged                 |
 
@@ -116,8 +116,9 @@ row uses a gamma of 0.3 to show the noise pattern. The frame marks stage 3.
 </p>
 
 AJISAI's hybrid reference-antenna selection chose `DA42`, the antenna
-nearest to the geometric center of the array (3-D distance) among the 19
-antennas (out of 26) that passed the flag-fraction threshold (<25%):
+nearest (3-D distance) to the geometric center of the 19 antennas with data
+for this field, all below the flag-fraction threshold (<25%). The other
+seven antennas have no data here and are crossed out:
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Y-Masayuki/AJISAI/main/docs/_static/ajisai_refant_selection.png" alt="TW Hya refant selection" width="500"/>
@@ -169,11 +170,13 @@ ajisai_<projname>/
 
 The final CLEAN can converge at its first threshold or continue deeper.
 If it is disabled or runs away, `final.*` uses the selected stage image.
-Gain plots require `casaplotms` and a working X display.
+Gain plots require `casaplotms` and, on Linux, a working X display.
 
 ## Multi-field workflow
 
-For measurement sets containing several target fields:
+For measurement sets containing several target fields, check the list
+first. If the intents cannot be read it holds every field with scans,
+calibrators included.
 
 ```python
 from ajisai import AJISAI, AJISAIConfig, list_target_fields
