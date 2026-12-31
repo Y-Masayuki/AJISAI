@@ -64,9 +64,19 @@ jobs:
   # CASA tests on simulated measurement sets, with modular CASA from PyPI
   # -------------------------------------------------------------------------
   casa:
-    name: pytest -m casa (modular CASA, Python 3.11)
+    name: pytest -m casa (${{ matrix.part }}, Python 3.11)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # The tests of missing rows take about half of the total time. The
+        # second job runs every other test file, so a new file is always run.
+        include:
+          - part: missing rows
+            select: tests/test_casa_missing_observation.py
+          - part: all others
+            select: tests --ignore=tests/test_casa_missing_observation.py
 
     steps:
       - name: Check out the repository
@@ -99,7 +109,7 @@ jobs:
         env:
           OMP_NUM_THREADS: "2"
         run: |
-          pytest -m casa -v --tb=short
+          pytest ${{ matrix.select }} -m casa -v --tb=short
 
   # -------------------------------------------------------------------------
   # Documentation build (sanity check that Sphinx still works)
