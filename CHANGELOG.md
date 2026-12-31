@@ -6,16 +6,57 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Less memory, a fix in how the rows of a gain table are matched to the solutions of the data, and fixes in the held-out
+test. Where every antenna has a solution, the rows were matched to their own solution before and the choice of the
+spectral-window grouping stays the same, the same data and configuration give the same phase solutions.
+`ajisai.ASEBI_API` stays 17.
+
 ### Changed
 
-- Reading a measurement set and keeping the stages of the loop take less memory: the columns are read and joined one at
-  a time, temporaries are released once used, and later stages share the arrays that do not change. The results are the
-  same bit for bit.
+- Reading the visibility summary of a large measurement set needs less memory: the per-row reduction works in place,
+  the summary columns are assembled one at a time, and the states of later stages share the row arrays of the first
+  state. Every value, solution and image is unchanged.
 - An automatic project name drops only a trailing `.ms` of the input, so that `a.ms.b.ms` and `a.b.ms` no longer share a
   results directory.
 
 ### Fixed
 
+- Rows of a gain table over several scans are matched to the solution whose data cover their time. gaincal writes such
+  a solution at a mean time in which a scan with a fainter model weighs less. With short scans spread over a long time
+  that lay farther from the predicted time than the matching allowed: the G1 gate left the rows alone without a
+  warning, and the maximum-likelihood phase table failed its check and was not used. The gate and the
+  maximum-likelihood tables now share one rule (`ajisai.solint.match_solution_units`), and the gate also uses the
+  spw a row is labelled with to tell solutions of the same times in different scans apart.
+- Rows the G1 gate cannot match to a solution give a warning with the observation and the number of rows. The stage
+  record gives them per observation (`g1_gate_applied.unmatched_per_observation`).
+- The held-out test corrects a baseline with one solved antenna by that antenna's phase, as `applycal` with
+  `applymode="calonly"` does. It left such a baseline uncorrected and counted no solution noise for it, so the stage
+  was judged on other data than the ones imaged. The per-antenna test and the uniform test now follow one rule.
+- A candidate whose loss correction rests on training solutions far below the range of the loss table is not scored and
+  not applied, and the record says why. Such a candidate could win by an extrapolated correction, or stop the run with
+  an `OverflowError`. The check also holds for the re-solve of a stage against a later model, whose decision is then
+  `"keep"`, and with `acceptance="same_data_snr"`.
+- The loss correction no longer counts an antenna without a solution. Such an antenna is not corrected, so it gets no
+  solution noise. Its assumed loss favoured the stage: with several of them a stage that only fitted noise could be
+  applied.
+- The maximum-likelihood phase solver removes antennas below `minblperant` until the set no longer changes, instead of in
+  at most three passes.
+- A stage compares every other grouping of the spectral windows with the default grouping, and each has to pass G1 with
+  its own solutions. The second alternative was compared with the first one when that had passed, and G1 was that of
+  the default grouping. The record of the chosen candidate gives the values of the chosen grouping.
+- The short-baseline flux test (G3) uses the noise scale of the rows of each EB, measured per spectral window, instead
+  of the median over all rows. EBs that share a window number are measured together. An amplitude correction whose flux
+  ratio cannot be evaluated is rejected.
+- The amplitude corrections are normalised as they are applied, interpolated in time and with the ends without a solution
+  at 1. When antennas had a solution in part of the intervals only, their geometric mean differed from 1 (by up to 0.7 %
+  in a test case).
+- Real `DATA` with a complex model no longer stops the reading of the visibilities.
+- A failed write that CASA reports only by its error number (`[Errno 28]`, `errno=28`) stops the run, as one reported
+  by its message does. It was taken for a gaincal without solutions. An input/output error (errno 5) counts as such a
+  failure.
+- A failed or full disk also stops the run while the Stokes I noise image, the user mask on the image grid, the frame
+  labels of the working copy or a grown mask are written, and while a start model is read. The run went on with a
+  warning and another noise estimate, no mask bound for the scales, the old labels, the mask as it was, or no start model.
 - `import ajisai` works when casatools fails at import with an error other than `ImportError` (for example when its
   runtime data cannot be found or downloaded). CASA then counts as unavailable, and the message of an operation that
   needs CASA includes the original import error.
@@ -23,20 +64,19 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A run no longer deletes its input when that is a product of an earlier run in the same results directory, such as
   `final_selfcal.ms`. An input (the MS, start models, mask, candidate regions) that is a file the run writes or removes,
   holds one or lies inside one, also through a link, is refused before anything is written, and the functions that
-  remove working files refuse to remove an input. The measurement and amplitude functions follow the same rule.
+  remove working files refuse to remove an input. The measurement and amplitude functions follow the same rule. An MS
+  inside `intermediate/`, `diagnostics/` or `amplitude/` of the results directory is refused whatever its name.
 - An `applycal_interp` without `PD` is refused where a phase table solved from several windows would be applied with it.
-  The phases were then applied without the frequency scaling that the held-out test assumes.
+  The phases were then applied without the frequency scaling that the held-out test assumes. The check reads the
+  configuration only, so `spw_mode="auto"` with such an `applycal_interp` is refused for data with one window too; use
+  `spw_mode="spw"` there.
 - `mode="fixed"` makes no final products when no stage has a finite quality metric. It delivered the initial image as
-  the best one. The record gives the reason.
-- After a failure `justification.json` holds the exception under `error`.
+  the best one. The record gives the reason and names the products of an earlier run that are still there. A schedule
+  without steps (`steps=()`) delivers its only image as before.
+- After a failure `justification.json` holds the exception under `error`. A run that the checks of the input and the
+  configuration refuse writes no record.
 - `n_kept` in the RMS records is the number of pixels after the clipping; it was the number before it. No RMS or
   decision changes.
-- A failed write that CASA reports only by its error number (`[Errno 28]`, `errno=28`) stops the run, as one reported
-  by its message does. It was taken for a gaincal without solutions. An input/output error (errno 5) counts as such a
-  failure.
-- A failed or full disk also stops the run while the Stokes I noise image, the user mask on the image grid, the frame
-  labels of the working copy or a grown mask are written, and while a start model is read. The run went on with a
-  warning and another noise estimate, no mask bound for the scales, the old labels, the mask as it was, or no start model.
 - Settings that had no effect or failed later are refused with a `ValueError`: an `on_iter_anomaly` other than
   `"log_only"`, a `SelfcalStep.calmode` other than `"p"`, `"a"` and `"ap"`, and a `stall_chunk_niter` below 1.
 - An unknown `quality_metric` is refused with a `ValueError` instead of being read as `"peak_snr"`.
