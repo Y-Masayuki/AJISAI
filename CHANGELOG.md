@@ -11,6 +11,35 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Reading a measurement set and keeping the stages of the loop take less memory: the columns are read and joined one at
   a time, temporaries are released once used, and later stages share the arrays that do not change. The results are the
   same bit for bit.
+- An automatic project name drops only a trailing `.ms` of the input, so that `a.ms.b.ms` and `a.b.ms` no longer share a
+  results directory.
+
+### Fixed
+
+- `import ajisai` works when casatools fails at import with an error other than `ImportError` (for example when its
+  runtime data cannot be found or downloaded). CASA then counts as unavailable, and the message of an operation that
+  needs CASA includes the original import error.
+- The default project name no longer comes out empty when `vis` ends with a slash.
+- A run no longer deletes its input when that is a product of an earlier run in the same results directory, such as
+  `final_selfcal.ms`. An input (the MS, start models, mask, candidate regions) that is a file the run writes or removes,
+  holds one or lies inside one, also through a link, is refused before anything is written, and the functions that
+  remove working files refuse to remove an input. The measurement and amplitude functions follow the same rule.
+- An `applycal_interp` without `PD` is refused where a phase table solved from several windows would be applied with it.
+  The phases were then applied without the frequency scaling that the held-out test assumes.
+- `mode="fixed"` makes no final products when no stage has a finite quality metric. It delivered the initial image as
+  the best one. The record gives the reason.
+- After a failure `justification.json` holds the exception under `error`.
+- `n_kept` in the RMS records is the number of pixels after the clipping; it was the number before it. No RMS or
+  decision changes.
+- A failed write that CASA reports only by its error number (`[Errno 28]`, `errno=28`) stops the run, as one reported
+  by its message does. It was taken for a gaincal without solutions. An input/output error (errno 5) counts as such a
+  failure.
+- A failed or full disk also stops the run while the Stokes I noise image, the user mask on the image grid, the frame
+  labels of the working copy or a grown mask are written, and while a start model is read. The run went on with a
+  warning and another noise estimate, no mask bound for the scales, the old labels, the mask as it was, or no start model.
+- Settings that had no effect or failed later are refused with a `ValueError`: an `on_iter_anomaly` other than
+  `"log_only"`, a `SelfcalStep.calmode` other than `"p"`, `"a"` and `"ap"`, and a `stall_chunk_niter` below 1.
+- An unknown `quality_metric` is refused with a `ValueError` instead of being read as `"peak_snr"`.
 
 ### Documentation
 
@@ -20,6 +49,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The multi-field examples write each field to its own directory.
 - The installation guide lists which Python goes with which CASA version.
 - The paper's references give the author lists of Blackburn et al. (2019) and Pesce et al. (2024) as published.
+- The example of a fixed schedule in the configuration guide runs as it stands, and the output guide shows how to read
+  the record with a strict JSON reader.
 
 ## [0.3.4] - 2026-12-18
 

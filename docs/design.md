@@ -122,6 +122,12 @@ by amplitudes at zero phase. This includes the line re-solve. A phase
 solution, including an ML phase skeleton or an `ap` solve retaining
 phase, requires a valid reference on every valid row.
 
+Stop the run at every failed copy or write of a working file when the
+disk failed or is full (`is_io_failure`): measurement sets, gain tables,
+images, masks and frame labels. No other way is taken instead of such a
+file, such as another noise estimate or no mask. Only records and plots
+may be missing.
+
 In `casa_references` count each row with any unflagged cell once.
 Use `counts_by_id` for actual references and `unrecorded_count` for
 ANTENNA2 = −1 (no reference recorded). Allow −1 only for amplitude-only
@@ -370,7 +376,8 @@ after re-imaging. See [Configuration](configuration.md#selfcalschedule).
 
 **Fixed mode** attempts each configured step. A step without usable
 solutions can be skipped. AJISAI selects the highest available
-`quality_metric`. In either mode, `on_iter_anomaly` controls reporting.
+`quality_metric`, and no stage when none has a finite value. In either mode
+an iteration anomaly is recorded and warned about (`on_iter_anomaly`).
 The data-driven stop and veto rules operate separately. For benchmarks,
 `acceptance="same_data_snr"` uses an increase in same-data image SNR for
 acceptance while retaining the held-out interval tests.

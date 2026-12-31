@@ -367,7 +367,7 @@ def test_the_mask_the_clean_used_is_compared_with_the_crtf(tmp_path):
                                            "crtf_not_used_pix": 0, "used_not_crtf_pix": 1}
 
 
-def test_errors_are_recorded_never_raised(tmp_path):
+def test_errors_other_than_a_failed_disk_are_recorded_not_raised(tmp_path):
     g, p = _start(tmp_path, fail={1})
     orig = p.read_text()
     _stage(g, 1)                                           # the reader raises: recorded, the CRTF unchanged

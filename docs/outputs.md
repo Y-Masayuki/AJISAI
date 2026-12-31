@@ -69,6 +69,7 @@ The result has DATA without MODEL or CORRECTED scratch columns. Stage 0
 gives a DATA-only copy of the working MS. In data mode this is the
 phase product. If conditional amplitude calibration succeeds, AJISAI
 keeps this MS and sets `final_ms.path` to `final_selfcal_amplitude.ms`.
+It is not written when no stage could be selected (see `best`).
 
 ## `metrics.csv`
 
@@ -173,8 +174,32 @@ the [API reference](api/plotting.rst).
 ## `justification.json`
 
 This file records the configuration, measured quantities and principal
-decisions. Python's encoder permits nonfinite values such as `NaN`.
-Normalise them for strict JSON readers. The main keys are listed below.
+decisions. A quantity that could not be measured can be `NaN`, which
+Python reads and strict JSON does not allow. For a strict reader, write
+it as `null`:
+
+```python
+import json
+
+def strict(v):
+    if isinstance(v, dict):
+        return {k: strict(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [strict(x) for x in v]
+    return None if isinstance(v, float) and v - v != 0 else v
+
+with open("ajisai_<projname>/justification.json") as f:
+    record = json.load(f)
+print(json.dumps(strict(record), allow_nan=False, indent=2))
+```
+
+The main keys are listed below.
+
+`error`
+:   Only after a failure: `type` and `message` of the exception that ended
+    the run. The other keys hold what was measured and decided until then.
+    A run refused by the checks of the input and the configuration writes
+    no `justification.json`.
 
 `ajisai_version`, `casa_version`
 :   Software versions used.
@@ -374,7 +399,10 @@ Normalise them for strict JSON readers. The main keys are listed below.
 `best`
 :   `iteration`, `image` and `rule` identify the selected stage.
     `metric_key` is `dynamic_range` or `snr`. The corresponding `value`
-    can be missing or nonfinite.
+    can be missing or nonfinite. With `mode="fixed"` and no stage with a
+    finite metric, `iteration` is `null` and `reason` says why; the run
+    then makes no final MS and no final image, and
+    `products_of_an_earlier_run` lists those already in the directory.
 
 `final_ms`
 :   Path, stage, source MS and columns of the delivered MS when available.

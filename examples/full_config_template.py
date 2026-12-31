@@ -65,7 +65,7 @@ imaging = ImagingConfig(
     final_aperture_arcsec=None,     # None = the CLEAN mask region (5 beams without a mask)
     # The watch checks for oscillation, CASA divergence and runaway residuals.
     stall_check=True,
-    stall_chunk_niter=1500,    # maximum iterations between checks
+    stall_chunk_niter=1500,    # maximum iterations between checks (at least 1)
     stall_window=6,            # six qualifying increments need seven model flux samples
     stall_false_rate=0.01,     # noise exceedance probability for the peak inside the mask
     # Model images (one per Taylor term) the first CLEAN starts from (tclean startmodel), for an
@@ -126,13 +126,13 @@ gaincal = GainCalConfig(
 )
 
 # --- Self-calibration stages -------------------------------------------------
-# Data mode ignores steps. It tries up to three main phase stages, starting with
+# Data mode refuses other steps than the default ones below. It tries up to three main phase stages, starting with
 # one solution per EB. An accepted short stage with automatic grouping and multiple
 # windows enables a constants stage and up to five re-solves. See docs/design.md.
 # The default uses held-out data. Falling dynamic range can veto stages from stage 2.
 # amplitude="conditional" tests amplitude gains after final imaging. "never" skips them.
 # Fixed mode attempts each step and selects by quality_metric.
-#   calmode: "p" (phase) | "a" (amplitude; phase is preserved)
+#   calmode: "p" (phase) | "a" (amplitude; phase is preserved) | "ap" (both)
 #   solint accepts CASA intervals or "N*IT" (mean integration time, median INTERVAL fallback).
 #   solnorm: True for amplitude steps, to preserve the flux scale
 schedule = SelfcalSchedule(
@@ -191,7 +191,7 @@ cfg = AJISAIConfig(
     # Best iteration of mode="fixed": "dynamic_range" (default) | "peak_snr"
     # Data mode uses the last accepted stage, or the initial CLEAN if none pass.
     quality_metric="dynamic_range",
-    on_iter_anomaly="log_only",     # controls anomaly reporting
+    on_iter_anomaly="log_only",     # the only value: an anomaly is recorded and warned about
     # For eligible pre-Cycle-3 ALMA data with J2000 codes, relabel a copy
     # as ICRS. The coordinates and the input MS stay unchanged.
     relabel_j2000_to_icrs=True,

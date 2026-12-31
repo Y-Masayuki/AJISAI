@@ -46,14 +46,19 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+# Any exception counts as "CASA unavailable" (casatools raises its own error at
+# import when its runtime data cannot be found or fetched).
+_CASA_IMPORT_ERROR: Optional[str] = None
 try:
     import casatools  # type: ignore
     import casatasks  # type: ignore
     _HAS_CASA = True
-except ImportError:
+except Exception as _casa_err:
     casatools = None  # type: ignore
     casatasks = None  # type: ignore
     _HAS_CASA = False
+    _CASA_IMPORT_ERROR = f"{type(_casa_err).__name__}: {_casa_err}"
+    del _casa_err
 
 
 # ============================================================================
@@ -88,6 +93,7 @@ def _require_casa() -> None:
             "ajisai.ms_utils requires casatools/casatasks. "
             "Run from within CASA or install modular CASA via "
             "'pip install casatools casatasks'."
+            + (f" Import error: {_CASA_IMPORT_ERROR}" if _CASA_IMPORT_ERROR else "")
         )
 
 

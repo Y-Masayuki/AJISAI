@@ -6,7 +6,7 @@ for imaging, calibration, scheduling and plotting.
 
 ```python
 from ajisai import (
-    AJISAI, AJISAIConfig, ImagingConfig, GainCalConfig, SelfcalSchedule, PlotConfig,
+    AJISAI, AJISAIConfig, ImagingConfig, GainCalConfig, SelfcalSchedule, SelfcalStep, PlotConfig,
 )
 
 cfg = AJISAIConfig(
@@ -19,6 +19,8 @@ cfg = AJISAIConfig(
 AJISAI(cfg).run()
 ```
 
+Only a fixed schedule needs `SelfcalStep` (see
+[`SelfcalSchedule`](#selfcalschedule)).
 See the [API reference](api/index.rst) for entry points and helpers.
 
 ## Full configuration template
@@ -47,13 +49,20 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
     `ImagingConfig(gridder="mosaic")`.
 
 `projname: Optional[str] = None`
-:   The default project name is the basename of `vis` without `.ms`.
+:   The default project name is the basename of `vis` without a
+    trailing `.ms`; a `.ms` inside the name stays.
     An explicit selector adds `_field<field>`, or `_mosaic` for `"*"`.
     Include the field ID in custom names if field names repeat.
 
 `results_dir: Optional[str] = None`
 :   Output directory. If `None`, AJISAI uses
     `./ajisai_<projname>/` under the current working directory.
+    A run removes the products of an earlier run there. It raises
+    `ValueError`, before anything is written, when an input (`vis`,
+    `startmodel`, `user_mask` or a file of `mask_growth_candidates`) is a
+    file the run writes or removes, holds one or lies inside one; links are
+    followed. To self-calibrate the `final_selfcal.ms` of an earlier run,
+    give another `results_dir`.
 
 ### Phase shift (off by default)
 
@@ -153,14 +162,16 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
 
 `quality_metric: str = "dynamic_range"`
 :   Fixed mode maximises `"dynamic_range"` (peak divided by off-source
-    RMS) or `"peak_snr"`. Data mode uses the last accepted stage, or
+    RMS) or `"peak_snr"` (also `"snr"`), the peak over the same RMS. When no
+    stage has a finite value, AJISAI selects none, records the reason in
+    `best` and writes no final products. Data mode uses the last accepted stage, or
     stage 0 if none pass. From stage 2, a strictly lower image dynamic
     range than the previous applied stage vetoes acceptance when both
     measurements are finite.
 
 `on_iter_anomaly: str = "log_only"`
-:   Controls anomaly reporting. The only setting logs the anomaly.
-    Independent rules can stop the run for missing solutions, veto a
+:   Controls anomaly reporting. `"log_only"`, the only value, records the
+    anomaly and warns; any other value raises `ValueError`. Independent rules can stop the run for missing solutions, veto a
     stage or undo pending mask growth.
 
 ### Data hygiene
@@ -228,7 +239,7 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
 
 `stall_chunk_niter: int = 1500`
 :   Maximum iterations per call when watching convergence. Smaller chunks
-    allow earlier detection at the cost of more restarts.
+    allow earlier detection at the cost of more restarts. At least 1.
 
 `stall_check: bool = True`
 :   With the watch enabled, AJISAI reads the CASA minor-cycle log after
@@ -542,7 +553,7 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
     totals in `taken_by_rule`.
 
 `mask_growth_candidates: Optional[Any] = None`
-:   Supply a CRTF of candidate regions or a mapping `{origin: CRTF}`.
+:   Supply a CRTF of candidate regions or a `dict` `{origin: CRTF}`.
     Each origin's parts face clipping, variance support and validation
     separately. This works with or without a search. The default supplies
     no candidates.
@@ -671,7 +682,8 @@ accepted, as described under `mask_growth`.
     mean centre frequency of the windows with data in each EB and group.
     AJISAI writes this to `CHAN_FREQ` for the label window in
     `SPECTRAL_WINDOW`. The held-out evaluation and `linearPD` scale phase
-    by `nu_s / nu_ref`.
+    by `nu_s / nu_ref`. A combined phase table therefore needs an
+    `applycal_interp` with `PD` or `phase_apply="expanded"`.
 
 `stage1_per_polarisation: bool = True`
 :   (`mode="data"`) Solve stage 1 and the constants stage with
@@ -739,6 +751,9 @@ accepted, as described under `mask_growth`.
     phase scaled by `nu_s / nu_ref`. AJISAI uses the identity map and
     keeps the selected time interpolation (linear or nearest). It removes
     `PD` to avoid scaling twice. See `solve.tables` for the expanded tables.
+    The scaled phases are written between -180 and 180 degrees. Where two
+    adjacent solutions lie on either side of that limit, a window can
+    interpolate the other way round than the combined table.
 
 `stage1_rule: str = "per_part"`
 :   (`mode="data"`, stage 1) `"per_part"` (default): each part (spw,
@@ -764,6 +779,14 @@ accepted, as described under `mask_growth`.
     only when adjacent solutions differ by more than 1 rad rms
     (`2 D_eff > 1 rad^2`) and nearest interpolation beats linear at the
     chosen interval on held-out data by more than 2 sigma.
+
+    A value without `PD` applies the phase of a combined table unscaled to
+    every window, while the held-out test assumes the scaling. AJISAI
+    raises `ValueError` before the run for a setting that would do so: use
+    `"linearPDperobs"`. Without `PD`, data mode with
+    `stage1_rule="per_part"` runs with `phase_apply="expanded"`, or with
+    `spw_mode="spw"` and no `"spw"` in `combine`. Fixed mode with phase
+    steps runs without `"spw"` in `combine`.
 
 `applymode: str = "calonly"`
 :   applycal mode. `"calonly"` ensures that flagged solutions do NOT
@@ -818,11 +841,14 @@ accepted, as described under `mask_growth`.
         can be skipped. Select the highest available `quality_metric`.
 
 `steps: Tuple[SelfcalStep, ...]`
-:   The steps of `mode="fixed"` (ignored, and refused if changed, with
-    `mode="data"`). Default, the v0.2 ladder `ajisai.FIXED_SCHEDULE_STEPS`:
+:   The steps of `mode="fixed"`. With `mode="data"` any other value than
+    the default raises `ValueError`. An empty tuple makes the initial image
+    only. Default, the v0.2 ladder `ajisai.FIXED_SCHEDULE_STEPS`:
 
     ```python
-    SelfcalSchedule(mode="fixed", steps=(
+    from ajisai import SelfcalSchedule, SelfcalStep
+
+    schedule = SelfcalSchedule(mode="fixed", steps=(
         SelfcalStep("p", "inf",  label="phase_inf"),
         SelfcalStep("p", "6*IT", label="phase_6IT"),
         SelfcalStep("p", "3*IT", label="phase_3IT"),
@@ -879,14 +905,15 @@ accepted, as described under `mask_growth`.
 `SelfcalStep`
 :   A single step of `mode="fixed"`. Fields:
 
-    - `calmode`: `"p"` for phase, `"a"` for amplitude (which also
-      preserves phase). Passed straight through to `gaincal`.
+    - `calmode`: `"p"` for phase, `"a"` for amplitude (the phases stay as
+      they are) or `"ap"` for both, as in `gaincal`. Any other value raises
+      `ValueError`.
     - `solint`: solution interval, e.g. `"inf"`, `"60s"`, or `"6*IT"`.
-    - `solnorm`: when `True`, the gain solutions are normalized to unit
-      mean. Always set this for amplitude self-cal to preserve the
+    - `solnorm`: when `True` (default `False`), the gain solutions are
+      normalized to unit mean. Always set this for amplitude self-cal to preserve the
       absolute flux scale.
     - `label`: human-readable name used in the justification log and
-      output filenames.
+      output filenames (default `None`).
 
 To run a custom fixed schedule:
 
