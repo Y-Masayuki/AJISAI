@@ -830,6 +830,16 @@ follow the ALMA pipeline recommendations for continuum imaging.
     adjacent solutions lie on either side of that limit, a window can
     interpolate the other way round than the combined table.
 
+    With `"linearPD"` in CASA 6.7.4, a jump of more than 180 degrees between
+    adjacent solutions of an antenna adds or removes one turn. That turn stays
+    in all its later solutions of the same observation until another jump
+    cancels it. In window `s` each turn shifts the applied phase by
+    `360 |nu_s / nu_ref - 1|` degrees, for example 23 degrees in a window
+    15.5 GHz from a reference frequency of 240 GHz. `"expanded"` applies the
+    same phase in CASA 6.5.6 and 6.7.4 and does not accumulate turns. The
+    [implementation notes](implementation_notes.md) give the measured size
+    and the limits of `"expanded"`.
+
 `stage1_rule: str = "per_part"`
 :   (`mode="data"`, stage 1) `"per_part"` (default): each selected
     window group is solved on its own, and each polarisation too when its
