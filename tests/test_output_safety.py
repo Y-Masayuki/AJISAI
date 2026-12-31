@@ -3,6 +3,7 @@ why it stopped. None of these tests needs CASA."""
 from __future__ import annotations
 
 import json
+import os
 import textwrap
 import warnings
 from pathlib import Path
@@ -90,6 +91,18 @@ def test_a_link_inside_results_dir_that_names_the_input_is_refused(tmp_path, nam
         with pytest.raises(ValueError, match="own files"):
             _job(given, results_dir=str(tmp_path / "out"))._validate_inputs()
     assert link.is_symlink() and (vis / "table.dat").exists()
+
+
+@pytest.mark.parametrize("name", [core.SFG_MASK_NAME, "clean_sc1.mask", "sc1.pcal"])
+def test_a_name_of_the_run_that_links_into_the_input_is_refused(tmp_path, name):
+    ms = _ms(tmp_path / "in.ms")
+    before = (ms / "table.dat").read_bytes()
+    out = tmp_path / "out"
+    (out / "intermediate").mkdir(parents=True)
+    (out / "intermediate" / name).symlink_to(ms / "table.dat")
+    with pytest.raises(ValueError, match="one of its own files"):
+        _job(ms, results_dir=str(out)).run()
+    assert (ms / "table.dat").read_bytes() == before and os.listdir(out) == ["intermediate"]
 
 
 @pytest.mark.parametrize("sub", ["", "sub/results"])

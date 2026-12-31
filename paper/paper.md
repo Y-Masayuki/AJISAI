@@ -120,7 +120,8 @@ median predicted solution signal-to-noise ratio is at least 5 (gate G1, about
 are flagged, so those antennas keep the previous correction. The promising
 candidates are tested by gate G2: gains are solved on the even integrations
 and applied to the odd ones and vice versa (or on the two halves of the band
-when scans are short), and the coherence of the held-out data is measured with
+when scans are short; the halves are then not fully independent after a stage
+solved per polarisation), and the coherence of the held-out data is measured with
 a delete-one-antenna jackknife error. Testing on half of the data costs
 signal-to-noise ratio and run time; `AJISAI` accepts that cost because a step
 judged on the data it was fitted to cannot separate a real improvement from
@@ -142,7 +143,7 @@ and imaged with a primary-beam gridder.
 **The input is never modified.** Each stage works on a copy of the previous
 stage's data, and each accepted stage keeps its own measurement set; the
 product is a data-only measurement set of the selected stage. A run whose
-products would overwrite its input is refused, so the input can be shared
+products would overwrite its input, also through a link, is refused, so the input can be shared
 between tools.
 
 **Imaging rules from the data.** The pixel size is one fifth of the finest
@@ -163,7 +164,8 @@ data.
 **One structured record.** The measured quantities, the candidates with the
 tests made on them, the decisions and their reasons are stored in
 `justification.json`, together with the solution settings, the reasons for
-flagged solutions and the share of the data each stage corrected. If a run
+flagged solutions and the share of the data each stage corrected at both ends
+of the baseline. If a run
 fails after it has started, the error is recorded there too. `AJISAI` adds orchestration, measurement and decision rules on
 top of CASA rather than new imaging algorithms.
 

@@ -3047,8 +3047,8 @@ def _inputs_kept(paths: Sequence[Any]):
 
 def _keeps_inputs(what: str, files: Callable[[str], Sequence[str]], *names: str):
     """Decorator of a function with ``results_dir``: the arguments ``names`` (a path, or a sequence of paths) are its
-    inputs. They must not overlap ``files(results_dir)`` (ValueError before anything is written) and are not removed
-    while it runs."""
+    inputs (None or "": no input). They must not overlap ``files(results_dir)`` (ValueError before anything is
+    written) and are not removed while it runs."""
     def wrap(fn):
         sig = inspect.signature(fn)
 
@@ -3058,7 +3058,8 @@ def _keeps_inputs(what: str, files: Callable[[str], Sequence[str]], *names: str)
             inputs = []
             for n in names:
                 v = given.get(n)
-                inputs += [(n, str(x)) for x in ([] if v is None else [v] if isinstance(v, (str, os.PathLike)) else v)]
+                inputs += [(n, str(x)) for x in ([] if v is None else [v] if isinstance(v, (str, os.PathLike)) else v)
+                           if str(x)]
             _refuse_own_files(inputs, files(str(given["results_dir"])), what)
             with _inputs_kept([x for _, x in inputs]):
                 return fn(*args, **kwargs)
@@ -4248,15 +4249,15 @@ Infrastructure
 
     def _check_inputs_are_not_products(self) -> None:
         """ValueError when the run would delete or overwrite one of its inputs. The MS must not overlap any of
-        ``_RUN_PRODUCTS`` (so not lie in intermediate/ either); the other inputs may lie in intermediate/ under a name
-        that the run does not use."""
+        ``_RUN_PRODUCTS`` (so not lie in intermediate/ either) nor a name of the run in intermediate/ that is a link
+        into it; the other inputs may lie in intermediate/ under a name that the run does not use."""
         _, workdir = self._output_paths()
         _refuse_own_files([("vis", self.cfg.vis)], [workdir / n for n in self._RUN_PRODUCTS], "the run")
         interm = workdir / "intermediate"
         files = [workdir / n for n in self._RUN_PRODUCTS if n != "intermediate"]
         if interm.is_dir():
             files += [interm / n for n in sorted(os.listdir(interm)) if self._RUN_INTERMEDIATE.match(n)]
-        _refuse_own_files(self._other_inputs(), files, "the run")
+        _refuse_own_files([("vis", self.cfg.vis)] + self._other_inputs(), files, "the run")
 
     def _output_paths(self) -> Tuple[str, Path]:
         """The project name and the output directory (nothing is created)."""
@@ -6127,7 +6128,7 @@ Infrastructure
             if same_data:
                 # evaluation-only: the held-out test is measured and recorded, but the
                 # stage is accepted by the same-data image S/N below. With no chosen candidate (G1 failed: nothing
-                # can be solved) the held-out decision stands.
+                # can be solved), or one that cannot be scored, the held-out decision stands.
                 would = {"decision": rec["decision"], "reason": selection.get("reason"),
                          "improvement_corr": ((rec["_"].get("chosen") or {}).get("g2") or {}).get("improvement_corr"),
                          "sigma": ((rec["_"].get("chosen") or {}).get("g2") or {}).get("sigma"),
@@ -6137,7 +6138,8 @@ Infrastructure
                     "note": ("evaluation-only: the stage is accepted when the image S/N on the data the gains were "
                              "solved from rises (auto_selfcal's rule), not by the held-out test; the interval choice "
                              "(G2) and the per-antenna test still use held-out data")}
-                if rec["decision"] != "apply" and rec["_"].get("chosen") is not None:
+                chosen = rec["_"].get("chosen")
+                if rec["decision"] != "apply" and chosen is not None and "not_scored" not in (chosen.get("g2") or {}):
                     selection["decision"] = rec["decision"] = "apply"
                     selection["reason"] = (f"held-out acceptance off: the held-out test would have said "
                                            f"{would['decision']} ({would['reason']}); the chosen interval is solved "

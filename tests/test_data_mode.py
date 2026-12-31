@@ -119,6 +119,9 @@ def _data_run(tmp_path, monkeypatch, state0, gaincal=None, n_gated=2, refant_id=
             P_half=st.P_half))
 
     monkeypatch.setattr(core, "read_vis_summary", read)
+    # no gain table on disk: the two steps that open one
+    aj._single_channel_spw_rows = lambda caltable: sorted({int(s) for s in state0.spw})
+    aj._put_reference_frequencies = lambda caltable, ref: {"labels": {}, "conflicts": {}, "skipped": {}}
     gaincal_calls = []
 
     def run_gaincal(**kw):
@@ -569,6 +572,15 @@ def _same_data_run(tmp_path, monkeypatch, drs, state0, acceptance="same_data_snr
     monkeypatch.setattr(mod, "_fake_imaging", fake)
     monkeypatch.setattr(mod, "_pipeline", pipe)
     return _data_run(tmp_path, monkeypatch, state0, gaincal=DEV7_LATER)[0]
+
+
+def test_same_data_acceptance_does_not_apply_a_candidate_that_cannot_be_scored(tmp_path, monkeypatch):
+    """As without a candidate that passes G1: the held-out decision stands."""
+    from tests.test_heldout_rules import _weak_half
+    aj = _same_data_run(tmp_path, monkeypatch, {"clean_sc1": 900.0, "clean_sc2": 900.0}, _weak_half(1.0 / 2048))
+    st = aj._stage(1)
+    assert st["status"] == "rejected" and "cannot be scored" in st["selection"]["reason"]
+    assert st["selection"]["decision"] == st["selection"]["acceptance"]["heldout_would_be"]["decision"] == "skip"
 
 
 def test_same_data_acceptance_replaces_the_held_out_decision_and_records_it(tmp_path, monkeypatch):

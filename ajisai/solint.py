@@ -2037,6 +2037,19 @@ def log_references(units, refant, actual, method):
                 "method": method, "units": changed})
 
 
+def _solvable(has: np.ndarray, minblperant: int) -> Tuple[np.ndarray, np.ndarray]:
+    """The antennas that get a solution, and their baselines to such antennas. ``has`` (n_units, n_ant, n_ant): the
+    baselines with data. Antennas below ``minblperant`` baselines are removed until the set no longer changes."""
+    nb = has.sum(axis=2)
+    valid = nb >= minblperant
+    while True:                     # each pass that changes the set removes an antenna: it ends
+        nb = (has & valid[:, :, None] & valid[:, None, :]).sum(axis=2)
+        kept = valid & (nb >= minblperant)
+        if np.array_equal(kept, valid):
+            return valid, nb
+        valid = kept
+
+
 def solve_phases(Y: np.ndarray, Q: np.ndarray, refant: Optional[int] = None,
                  minblperant: int = 4, n_iter: int = 200, tol: float = 1e-10,
                  reference_ids: Optional[np.ndarray] = None
@@ -2056,15 +2069,7 @@ def solve_phases(Y: np.ndarray, Q: np.ndarray, refant: Optional[int] = None,
     receives the actual row per unit (-1 for a unit without a solution).
     """
     Y = np.array(Y, dtype=complex)
-    nb = (Q > 0).sum(axis=2)
-    valid = nb >= minblperant
-    while True:                     # each pass that changes the set removes an antenna: it ends
-        mask = valid[:, :, None] & valid[:, None, :]
-        nb = ((Q > 0) & mask).sum(axis=2)
-        kept = valid & (nb >= minblperant)
-        if np.array_equal(kept, valid):
-            break
-        valid = kept
+    valid, nb = _solvable(Q > 0, minblperant)
     mask = valid[:, :, None] & valid[:, None, :]
     Y = np.where(mask, Y, 0.0)
     g = np.where(valid, 1.0 + 0j, 0.0)
@@ -2123,6 +2128,22 @@ def _solve_units(vs: VisSummary, units: Units, y: np.ndarray, P: np.ndarray, row
     if refs is not None:
         log_references(units, refant, refs, "most baselines")
     return ph, valid
+
+
+def solved_ends(vs: VisSummary, units: Units, P: np.ndarray, rows: np.ndarray, minblperant: int,
+                batch: int = 256) -> np.ndarray:
+    """(n_units, n_ant): the antennas that a solve of ``units`` on ``rows`` gives a solution (:func:`_solvable`)."""
+    nu, n_ant = units.time.size, vs.n_ant
+    out = np.zeros((nu, n_ant), bool)
+    sel = np.flatnonzero(rows & (units.of_row >= 0) & (P > 0))
+    u_of = units.of_row[sel]
+    for u0 in range(0, nu, batch):
+        inb = (u_of >= u0) & (u_of < u0 + batch)
+        r, uu = sel[inb], u_of[inb] - u0
+        has = np.zeros((min(batch, nu - u0), n_ant, n_ant), bool)
+        has[uu, vs.a1[r], vs.a2[r]] = has[uu, vs.a2[r], vs.a1[r]] = True
+        out[u0:u0 + batch] = _solvable(has, minblperant)[0]
+    return out
 
 
 def apply_units(vs: VisSummary, units: Units, phases: np.ndarray, good: np.ndarray,
@@ -2608,7 +2629,8 @@ def paired_coherence_difference(sums_a: List[Dict[str, Any]], sums_b: List[Dict[
 
 def loss_correction(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], splits: List[Split],
                     s_rows: np.ndarray, combine_spw: bool,
-                    gate_from: Optional[Tuple[VisSummary, np.ndarray]] = None) -> Dict[str, float]:
+                    gate_from: Optional[Tuple[VisSummary, np.ndarray]] = None,
+                    minblperant: int = 4) -> Dict[str, float]:
     """Rule-A term ``kappa_held L(SNR_half) - kappa_full L(SNR_full)`` of a candidate.
 
     With the CASA loss table, the correction gives
@@ -2618,7 +2640,8 @@ def loss_correction(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], splits
     actual interpolation geometry: the full-data solutions on all rows, and
     the training-half solutions (SNR of the training rows) on the held rows,
     averaged over the splits. Solutions failing G1 (full-data predicted SNR)
-    carry no correction in either. A nearest variant  uses the
+    and antennas without a solution (fewer than ``minblperant`` baselines, :func:`solved_ends`) carry no
+    correction in either: a phase that is not applied adds no solution noise. A nearest variant  uses the
     nearest solution in both (``kappa = 1``).
 
     ``kappa_held`` (recorded, read by no decision) is built from the union of the unit times of all groups; in
@@ -2635,7 +2658,9 @@ def loss_correction(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], splits
     snr_full = _full_snr(vs, geom, units, s_rows)
     gate_snr = snr_full if gate_from is None else _full_snr(gvs, geom, units, gs)
     good_full = gate_snr >= G1_SNR_MIN
-    full = thermal_rows(vs, units, snr_full, good_full, np.ones(vs.n_rows, bool), interp)
+    every = np.ones(vs.n_rows, bool)
+    good = good_full & solved_ends(vs, units, vs.P, every, minblperant)
+    full = thermal_rows(vs, units, snr_full, good, every, interp)
     held_vals = []
     held_w = []
     kap_h = []
@@ -2644,9 +2669,10 @@ def loss_correction(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], splits
         units_tr = solution_units(vs, geom, cand, combine_spw, rows=sp.train)
         P_tr = vs.P if sp.half_train is None else vs.P_half[sp.half_train]
         snr_half = unit_snr(vs, units_tr, s_rows, rows=sp.train, P=P_tr)
-        held_vals.append(thermal_rows(vs, units_tr, snr_half, good_full, sp.held, interp))
-        low = bool(np.any(good_full & (snr_half > 0) & (snr_half < LOSS_SNR_MIN)))
-        beyond.append(thermal_rows(vs, units_tr, snr_half, good_full, sp.held, interp, extrapolated_loss)
+        good = good_full & solved_ends(vs, units_tr, P_tr, sp.train, minblperant)
+        low = bool(np.any(good & (snr_half > 0) & (snr_half < LOSS_SNR_MIN)))
+        held_vals.append(thermal_rows(vs, units_tr, snr_half, good, sp.held, interp))
+        beyond.append(thermal_rows(vs, units_tr, snr_half, good, sp.held, interp, extrapolated_loss)
                       if low else 0.0)
         held_w.append(float(np.sum(np.where(sp.held, vs.P, 0.0))))
         for o in np.unique(vs.obs):
@@ -2723,7 +2749,8 @@ def model_resolve_compare(vs_old: VisSummary, vs_new: VisSummary, cand: Dict[str
     comparison is conditional on the earlier stages: their gains are applied as solved, on all rows (held-out rows
     included), and fixed; unlike the stage evaluation of the run (reference chain re-solved on each training half
     from state 0), nothing of the earlier stages is re-solved. Both solves use the G1 eligibility of the old
-    model (the engine's gates), so the comparison scores the solutions a table with the engine's gates applies. ``cand``: the stage's chosen candidate (:func:`geometry_candidates`); ``combine_spw`` its spw mode.
+    model (the engine's gates), so the comparison scores the solutions a table with the engine's gates applies.
+    ``cand``: the stage's chosen candidate (:func:`geometry_candidates`); ``combine_spw`` its spw mode.
 
     On every G2 split the candidate is solved on the training rows against each model (:func:`_train_solution`)
     and each solution is evaluated on the held-out rows against each model: ``V[(solved, evaluated)] =
@@ -2731,9 +2758,10 @@ def model_resolve_compare(vs_old: VisSummary, vs_new: VisSummary, cand: Dict[str
     V[new, new]`` (positive = the re-solve fits held-out data better), loss-corrected as a stage of the same
     interval against its own reference (:func:`corrected_improvement`, two-sided), with the antenna delete-one
     paired jackknife ``sigma`` (J0) and the rule of a later stage (:func:`acceptance` with stage 2: applied only
-    above 1 sigma). The row phase of the two full-data solutions (:func:`full_solution`) is compared as a record:
-    its P-weighted rms per observation and spw, beside the rms of the difference between the two training-half
-    solutions against the final model (the half-to-half scatter). Pure.
+    above 1 sigma). When either solve cannot be scored (:func:`scorable_loss`) the decision is "keep". The row phase
+    of the two full-data solutions (:func:`full_solution`) is compared as a record: its P-weighted rms per observation
+    and spw, beside the rms of the difference between the two training-half solutions against the final model (the
+    half-to-half scatter). Pure.
     """
     same_rows(vs_old, vs_new)
     geom = geometry(vs_new)
@@ -2764,10 +2792,16 @@ def model_resolve_compare(vs_old: VisSummary, vs_new: VisSummary, cand: Dict[str
     n = dv.size
     sigma = float(math.sqrt((n - 1) / n * np.sum((dv - dv.mean()) ** 2))) if n > 1 else float("nan")
     dV_raw = V[("new", "new")] - V[("old", "new")]
-    loss = {k: loss_correction(v, geom, cand, splits, s_rows[k], combine_spw, gate_from=gate_old)
+    loss = {k: loss_correction(v, geom, cand, splits, s_rows[k], combine_spw, gate_from=gate_old,
+                               minblperant=minblperant)
             for k, v in vss.items()}
     corr = corrected_improvement(dV_raw, loss["new"]["corr"], 1.0, 1.0, loss["old"]["corr"])
+    unscored = [f"the solve against the {k} model {_not_scorable(x)}" for k, x in loss.items() if not scorable_loss(x)]
+    if unscored:
+        corr["improvement_corr"] = float("nan")             # never accepted
     decision = acceptance(2, corr["improvement_corr"], sigma)
+    if unscored:
+        decision["reason"] = "; ".join(unscored)
     # record: how far the gains move, against the half-to-half scatter
     full = {k: full_solution(v, geom, cand, combine_spw, s_rows[k], refant, minblperant, gate_from=gate_old)
             for k, v in vss.items()}
@@ -3908,7 +3942,7 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
         g2 = holdout_coherence(state, geom, c, bases, splits, s_rows, combine_spw, refant,
                                minblperant, keep_sums=True)
         sums_of[k] = (g2.pop("_sums"), g2.pop("_present"))
-        lc = loss_correction(state, geom, c, splits, s_rows, combine_spw)
+        lc = loss_correction(state, geom, c, splits, s_rows, combine_spw, minblperant=minblperant)
         ci = corrected_improvement(g2["dV_raw"], lc["corr"], c["T_s"], T_prev, corr_prev)
         res = {"index": k, **g2, **lc, **ci}
         if not scorable_loss(lc):
@@ -4049,7 +4083,7 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
             g2a = holdout_coherence(state, geom, c, bases, splits, s_rows, alt, refant, minblperant,
                                     keep_sums=True)
             sa, pa = g2a.pop("_sums"), g2a.pop("_present")
-            lca = loss_correction(state, geom, c, splits, s_rows, alt)
+            lca = loss_correction(state, geom, c, splits, s_rows, alt, minblperant=minblperant)
             if not scorable_loss(lca):
                 smode["alternatives"][alt] = {"scored": False, "g1_snr_median": g1a["snr_median"],
                                               "reason": _not_scorable(lca)}

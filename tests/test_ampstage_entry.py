@@ -125,6 +125,15 @@ def test_entry_point_preconditions(tmp_path, monkeypatch):
     assert tasks.named("gaincal") == []
 
 
+@pytest.mark.parametrize("mask", ["", None])
+def test_entry_point_without_a_mask(tmp_path, monkeypatch, mask):
+    monkeypatch.setattr(core, "_require_casa", lambda: None)
+    monkeypatch.chdir(tmp_path)
+    out = core.selfcal_amplitude("x.ms", model_images=["m.model"], results_dir="out", mask=mask,
+                                 depth_rule_met=False)
+    assert out["record"]["decision"] == "not_attempted"
+
+
 def test_entry_point_held_out_rejection_and_the_same_data_ablation(tmp_path, monkeypatch):
     real = am.evaluate_stage
 

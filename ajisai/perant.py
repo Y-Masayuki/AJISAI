@@ -246,20 +246,20 @@ class G2Pair:
         refant, minblperant: as for the solver.
         loss: the loss table (default :func:`ajisai.mlphase.ml_loss`).
         zstar: the training-side z_cv floor.
-        full_gate: the mask of the full-data loss term, one of :data:`LOSS_MASKS`: "g1" (G1 only, the default and
-            the rule) or "applied" (the gate of the applied ML table; for measurement, see :meth:`loss`).
+        full_gate: the mask of the full-data loss term, one of :data:`LOSS_MASKS`: "g1" (solutions that pass G1, the
+            default and the rule) or "applied" (the gate of the applied ML table; for measurement, see :meth:`loss`).
 
     Raises:
         ValueError: if ``full_gate`` is not in :data:`LOSS_MASKS`.
 
     Solutions are cached per (candidate, split).
 
-    The loss terms (held and full) are gated by G1 only, while the applied phases are gated by G1, ``valid`` and
-    (variant Bt) the training z_cv: a solution removed by the z_cv gate, or without a solution (``valid`` false),
-    still carries its loss term. This is the same convention as ``solint.loss_correction`` (G1 only). Across 80 simulations
-    (:meth:`loss` with ``mask="applied"``, ``full_gate="applied"``): the applied mask changes the
-    corrected difference by -0.010 sigma on average (95 % within 0.036 sigma), so the rule leans very slightly
-    towards the per-antenna table; negligible, the rule stays.
+    The loss terms (held and full) are gated by ``valid`` and G1, as in ``solint.loss_correction``: an antenna without
+    a solution is not corrected and has no loss term. The applied phases are gated by the training z_cv too (variant
+    Bt): a solution that only the z_cv gate removes still carries its loss term. Across 80 simulations (:meth:`loss`
+    with ``mask="applied"``, ``full_gate="applied"``): the applied mask changes the corrected difference by -0.010 sigma on
+    average (95 % within 0.036 sigma), so the rule leans very slightly towards the per-antenna table; negligible, the
+    rule stays.
     """
 
     def __init__(self, vs: "_so.VisSummary", geom: "_so.Geometry", splits: List["_so.Split"],
@@ -313,7 +313,7 @@ class G2Pair:
 
     def _train(self, k: int, i: int, variant: str = "Bt") -> Dict[str, np.ndarray]:
         """Candidate k's gated training solution on split i, interpolated to both ends of every row (phases and
-        loss terms). Variant "B" gates by G1 only, "Bt" also by the training-side z_cv. Cached."""
+        loss terms). Variant "B" gates by ``valid`` and G1, "Bt" also by the training-side z_cv. Cached."""
         key = (int(k), int(i), variant)
         if key in self._tr:
             return self._tr[key]
@@ -344,9 +344,9 @@ class G2Pair:
         lo, hi, fr = _so._row_weights(vs, units_tr, interp)
         p1, ok1 = _so._row_values(ph, good, lo, hi, fr, vs.a1, phase=True)
         p2, ok2 = _so._row_values(ph, good, lo, hi, fr, vs.a2, phase=True)
-        # the held-side loss terms as loss_correction: training-half SNR, gate on the full-data SNR (G1)
+        # the held-side loss terms as loss_correction: training-half SNR, ends with a solution and G1 on the full data
         L = self._L(snr_half)
-        g1 = snr_full >= _so.G1_SNR_MIN
+        g1 = valid & (snr_full >= _so.G1_SNR_MIN)
         v1, okv1 = _so._row_values(L, g1, lo, hi, fr, vs.a1, phase=False)
         v2, okv2 = _so._row_values(L, g1, lo, hi, fr, vs.a2, phase=False)
         # the loss masked as the applied phases (valid; G1 and the training z_cv; measured)
@@ -362,14 +362,14 @@ class G2Pair:
         return out
 
     def _full_loss(self, k: int) -> Dict[str, np.ndarray]:
-        """Candidate k's full-data loss terms at both ends of every row (G1-gated). Cached."""
+        """Candidate k's full-data loss terms at both ends of every row (gated by a solution and G1). Cached."""
         if k in self._full:
             return self._full[k]
         vs = self.vs
         c = self.cands[k]
         units = _so.solution_units(vs, self.geom, c, "all")
         snr_full = _so.unit_snr(vs, units, self.s_rows)
-        good = snr_full >= _so.G1_SNR_MIN
+        good = (snr_full >= _so.G1_SNR_MIN) & _so.solved_ends(vs, units, vs.P, np.ones(vs.n_rows, bool), self.mbl)
         L = self._L(snr_full)
         lo, hi, fr = _so._row_weights(vs, units, c.get("interp", "linear"))
         v1, ok1 = _so._row_values(L, good, lo, hi, fr, vs.a1, phase=False)
@@ -428,7 +428,7 @@ class G2Pair:
         candidate). Rule "antenna" with one candidate for every antenna is ``solint.loss_correction``. Returns
         ``thermal_full``, ``thermal_held``, ``corr`` and, when training solutions fall below the range of the loss
         table, ``held_extrapolated`` (as there).
-        ``mask`` (``LOSS_MASKS``): "g1" (the rule: the loss terms are gated by G1 alone), or "applied" (the
+        ``mask`` (``LOSS_MASKS``): "g1" (the rule: the terms of the solutions that pass G1), or "applied" (the
         terms only where the phases are applied: valid, G1 and the training z_cv on the held side; on the full side
         the ML table's gate when the pair was made with ``full_gate="applied"``, else G1). The decision uses
         "g1"; "applied" serves only to measure the effect of the convention.

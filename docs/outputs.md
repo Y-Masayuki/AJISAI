@@ -390,7 +390,8 @@ The main keys are listed below.
       of baselines before and after calibration. This is diagnostic for
       phase. For amplitude, a relative change whose magnitude exceeds
       `max(3 × relative σ, 1%)` in any EB rejects the correction. σ uses
-      the noise scale of the data of that EB. A ratio that cannot be
+      the noise scale of the rows of that EB, measured per spectral window
+      (EBs that share a window number are measured together). A ratio that cannot be
       evaluated (`evaluable` false) also rejects the correction of that EB.
 
 `checks`
@@ -415,7 +416,8 @@ The main keys are listed below.
     `metric_key` is `dynamic_range` or `snr`. The corresponding `value`
     can be missing or nonfinite. With `mode="fixed"` and no stage with a
     finite metric, `iteration` is `null` and `reason` says why; the run
-    then makes no final MS and no final image, and
+    then makes no final MS and no final image (a schedule without steps
+    delivers its only image), and
     `products_of_an_earlier_run` lists those already in the directory.
 
 `final_ms`

@@ -2,11 +2,14 @@
 the limits of the phase solver, the spw alternatives of a stage, and the short-baseline flux test (G3)."""
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pytest
 
 from ajisai import ampstage as am
 from ajisai import mlphase as ml
+from ajisai import perant as pa
 from ajisai import solint as so
 from tests import solint_sim as sim
 
@@ -91,6 +94,89 @@ def test_a_candidate_whose_loss_is_extrapolated_is_not_chosen(fraction):
     assert r2["chosen_combine_spw"] != "spw"
     alt = (r2.get("spw_mode") or {}).get("alternatives", {}).get("spw")
     assert alt is None or not alt["scored"]
+
+
+def _one_unsolved_antenna(first_half):
+    """12 antennas, one solution per EB at SNR 5.1. The last antenna has three baselines, fewer than ``minblperant``:
+    it is never solved. ``first_half`` of its information lies in the first band half."""
+    vs, _ = sim.simulate(n_ant=12, n_scans=2, n_spw=1, n_int=1, tau0=None, halves=True, interval=True)
+    phase = np.linspace(-0.8, 0.8, 12)
+    last = vs.a2 == 11
+    vs.P = np.where(last, np.where(vs.a1 < 3, 5.1 ** 2 / 6, 0.0), 5.1 ** 2 / 20)
+    share = np.where(last, first_half, 0.5)
+    vs.P_half = np.array([vs.P * share, vs.P * (1 - share)])
+    turn = np.exp(1j * (phase[vs.a1] - phase[vs.a2]))
+    vs.y, vs.y_half = vs.P * turn, vs.P_half * turn
+    vs.S = vs.y.copy()
+    return vs
+
+
+def test_an_antenna_without_a_solution_has_no_part_in_the_loss_correction():
+    vs = _one_unsolved_antenna(1.0 / 2048)
+    geom, one = so.geometry(vs), np.ones(vs.n_rows)
+    r = so.evaluate_stage(1, vs, [], geom, refant=0)
+    g2 = r["_"]["chosen"]["g2"]
+    assert r["decision"] == "apply" and "held_extrapolated" not in g2
+    # the per-antenna test of the same solutions agrees
+    splits = so.make_splits(vs, geom, "band")
+    pair = pa.G2Pair(vs, geom, splits, [np.zeros(vs.n_rows)] * 2, one, [r["_"]["chosen"]], 0, 4, loss=so.phase_loss)
+    loss = pair.loss(np.zeros(vs.n_ant, int), "antenna", "B")
+    assert "held_extrapolated" not in loss
+    # the loss is that of the solved ends alone, on the full data and on the training halves
+    unit = so.solution_units(vs, geom, r["_"]["chosen"], "spw")
+    full = np.where(np.arange(12) < 11, so.phase_loss(so.unit_snr(vs, unit, one)[0]), 0.0)
+    half = [np.where(np.arange(12) < 11, so.phase_loss(so.unit_snr(vs, unit, one, P=p)[0]), 0.0) for p in vs.P_half]
+    ends = [np.average((v[vs.a1] + v[vs.a2]) / 2, weights=vs.P) for v in [full] + half]
+    for x in (g2, loss):
+        assert x["thermal_full"] == pytest.approx(ends[0], abs=1e-12)
+        assert x["thermal_held"] == pytest.approx(np.mean(ends[1:]), abs=1e-12)
+    # with minblperant=3 the last antenna is solved, and its extrapolated loss counts
+    assert not so.scorable_loss(so.loss_correction(vs, geom, r["_"]["chosen"], splits, one, "spw", None, 3))
+
+
+@pytest.mark.parametrize("first_half", [1.0 / 2048, 1.0 / 8])
+def test_an_unsolved_antenna_does_not_hide_a_harmful_stage(first_half):
+    """A stage 2 whose two band halves have opposite antenna phases lowers the held-out coherence."""
+    vs = _one_unsolved_antenna(first_half)
+    vs.P, vs.P_half = 2 * vs.P, 2 * vs.P_half
+    phase = 0.5 * np.random.default_rng(1).normal(size=12)
+    turn = np.exp(1j * (phase[vs.a1] - phase[vs.a2]))
+    vs.y_half = vs.P_half * np.array([turn, 1 / turn])
+    vs.y = vs.y_half.sum(0)
+    vs.S = vs.y.copy()
+    r = so.evaluate_stage(2, vs, [], so.geometry(vs), refant=0)
+    assert r["_"]["chosen"]["g2"]["dV_raw"] > 0 and r["decision"] != "apply"
+
+
+def test_solved_ends_are_those_of_the_solver():
+    vs, _ = sim.simulate(n_ant=9, n_scans=3, n_spw=1, n_int=4, tau0=None)
+    rng = np.random.default_rng(3)
+    geom, every = so.geometry(vs), np.ones(vs.n_rows, bool)
+    P = np.where(rng.random(vs.n_rows) < 0.45, 0.0, vs.P)
+    n = 0
+    for cand in so.geometry_candidates(geom):
+        units = so.solution_units(vs, geom, cand, "all")
+        for rows in (every, geom.k_in_scan % 2 == 0):
+            ends = so.solved_ends(vs, units, P, rows, 4, batch=3)
+            assert np.array_equal(ends, so._solve_units(vs, units, P * np.exp(1j * vs.a1), P, rows, 0, 4)[1])
+            n += (~ends).sum()
+    assert n > 0
+
+
+def test_a_resolve_that_cannot_be_scored_is_not_applied():
+    vs, _ = sim.simulate(n_ant=12, n_spw=1, n_int=1, n_scans=2, it=6.0, halves=True, interval=True, r=3.5, tau0=None,
+                         seed=8)
+    cand = next(c for c in so.geometry_candidates(so.geometry(vs)) if c["kind"] == "eb")
+    turn = np.exp(-0.05j * (vs.a1 - vs.a2))
+    for scale, scored in ((1.0, True), (1.0 / 32, False)):
+        f = np.array([scale, 1.0])[:, None]
+        yh, Ph = vs.y_half * f * turn, vs.P_half * f ** 2
+        new = dataclasses.replace(vs, y_half=yh, P_half=Ph, y=yh.sum(0), P=Ph.sum(0))
+        for old, later in ((vs, new), (new, vs)):
+            r = so.model_resolve_compare(old, later, cand, "spw", refant=0)
+            assert ("cannot be scored" in r["acceptance"]["reason"]) == (not scored)
+            if not scored:
+                assert r["decision"] == "keep" and not r["acceptance"]["accept"]
 
 
 def test_the_extrapolated_part_of_the_loss():
