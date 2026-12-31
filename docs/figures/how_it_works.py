@@ -150,16 +150,15 @@ def figure_phase_errors():
 # ---------------------------------------------------------------------------------------------------------------------
 # 2. The loop
 # ---------------------------------------------------------------------------------------------------------------------
-def box(ax, x, y, w, h, title, text, color=BLUE, fill="#eef4fc"):
-    ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0,rounding_size=0.12", fc=fill, ec=color, lw=1.4))
+def box(ax, x, y, w, h, title, text):
+    ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0,rounding_size=0.12", fc="white", ec="black", lw=1.4))
     ax.text(x + w / 2, y + h - 0.27, title, ha="center", va="center", weight="bold", fontsize=10)
-    ax.text(x + w / 2, y + (h - 0.42) / 2 + 0.02, text, ha="center", va="center", fontsize=8.6, color=SOFT,
+    ax.text(x + w / 2, y + (h - 0.42) / 2 + 0.02, text, ha="center", va="center", fontsize=8.6, color="black",
             linespacing=1.35)
 
 
-def arrow(ax, a, b, style="-", rad=0.0, color=SOFT):
-    ax.add_patch(FancyArrowPatch(a, b, arrowstyle="-|>", mutation_scale=13, lw=1.5, color=color, linestyle=style,
-                                 connectionstyle=f"arc3,rad={rad}", shrinkA=0, shrinkB=0))
+def arrow(ax, a, b, color="black"):
+    ax.add_patch(FancyArrowPatch(a, b, arrowstyle="-|>", mutation_scale=13, lw=1.5, color=color, shrinkA=0, shrinkB=0))
 
 
 def figure_loop():
@@ -173,10 +172,10 @@ def figure_loop():
     box(ax, xs[1], top, w, h, "2  Measure", "noise, SNR rate,\nphase changes")
     box(ax, xs[2], top, w, h, "3  List intervals", "one integration ...\none scan, one EB")
     box(ax, xs[3], top, w, h, "4  SNR gate", "predicted SNR\nof a solution $\\geq$ 5")
-    box(ax, xs[4], top, w, h, "5  Held-out test", "solve on one half,\nscore on the other", ORANGE, "#fdf1ec")
-    box(ax, xs[4], low, w, h, "6  Decide", "does the score\nreally improve?", ORANGE, "#fdf1ec")
+    box(ax, xs[4], top, w, h, "5  Held-out test", "solve on one half,\nscore on the other")
+    box(ax, xs[4], low, w, h, "6  Decide", "does the score\nreally improve?")
     box(ax, xs[2] + 0.55, low, w + 1.4, h, "7  Apply, and image again", "solve on all data, correct a copy;\nundo if the dynamic range falls")
-    box(ax, xs[0] + 0.55, low, w + 1.4, h, "8  Final image", "data of the last accepted stage,\nCLEANed deeper", GREEN, "#ebf8f3")
+    box(ax, xs[0] + 0.55, low, w + 1.4, h, "8  Final image", "data of the last accepted stage,\nCLEANed deeper")
     y = top + h / 2
     for a, b in zip(xs[:-1], xs[1:]):
         arrow(ax, (a + w + 0.05, y), (b - 0.05, y))
@@ -186,13 +185,13 @@ def figure_loop():
     arrow(ax, (xs[4] - 0.05, low + h / 2), (x7 + w7 + 0.05, low + h / 2))
     ax.text((xs[4] + x7 + w7) / 2, low + h / 2 + 0.2, "yes", ha="center", fontsize=9.5, weight="bold")
     # next stage
-    ax.plot([x7 + w7 / 2, x7 + w7 / 2, xs[0] + w / 2], [low + h + 0.05, 2.62, 2.62], color=SOFT, lw=1.5)
+    ax.plot([x7 + w7 / 2, x7 + w7 / 2, xs[0] + w / 2], [low + h + 0.05, 2.62, 2.62], color="black", lw=1.5)
     arrow(ax, (xs[0] + w / 2, 2.62), (xs[0] + w / 2, top - 0.05))
     ax.text((xs[0] + x7 + w7 / 2 + w / 2) / 2, 2.78, "next stage: the better image gives a better model",
             ha="center", fontsize=9.5)
     # stop
     x8, w8 = xs[0] + 0.55, w + 1.4
-    ax.plot([mid, mid, x8 + w8 / 2], [low - 0.05, 0.05, 0.05], color=SOFT, lw=1.5)
+    ax.plot([mid, mid, x8 + w8 / 2], [low - 0.05, 0.05, 0.05], color="black", lw=1.5)
     arrow(ax, (x8 + w8 / 2, 0.05), (x8 + w8 / 2, low - 0.05))
     ax.text((mid + x8 + w8 / 2) / 2, -0.17, "no: stop, and keep the last accepted stage", ha="center", fontsize=9.5)
     ax.set_ylim(-0.4, 4.9)
@@ -303,7 +302,7 @@ def figure_held_out():
             for e in (g * 6 + 0.1, g * 6 + 5.96):
                 q.plot([e, e], [y0 + 0.9, y0 + 1.02], color=SOFT, lw=1.2)
             q.text(g * 6 + 3.03, y0 + 1.12, "one solution interval", ha="center", fontsize=8, color=SOFT)
-    arrow(q, (0.1, 0.62), (12.0, 0.62))
+    arrow(q, (0.1, 0.62), (12.0, 0.62), color=SOFT)
     q.text(6.0, 0.12, "time: one box is one integration", ha="center", fontsize=8.6, color=SOFT)
 
     curves = held_out_curves()

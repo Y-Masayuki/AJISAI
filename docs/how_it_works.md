@@ -21,7 +21,7 @@ to stop. AJISAI answers them with measurements:
 :width: 100%
 
 One pass through steps 1–7 is a *stage*. AJISAI runs up to three main
-stages. The orange steps decide whether a correction is used.
+stages. Steps 5 and 6 decide whether a correction is used.
 ```
 
 ## What self-calibration corrects
