@@ -23,6 +23,14 @@ Only a fixed schedule needs `SelfcalStep` (see
 [`SelfcalSchedule`](#selfcalschedule)).
 See the [API reference](api/index.rst) for entry points and helpers.
 
+For a first run, check `field` and `results_dir`. The default phase
+schedule uses two tests. **G1** predicts the signal-to-noise ratio (SNR)
+of antenna solutions from the model and visibility weights. CASA's
+`minsnr` applies to its own solve. **G2** tests trial gains on data left
+out of the fit. Its σ measures uncertainty in the change in log loss.
+CLEAN uses a separate image noise estimate in Jy/beam.
+See [how AJISAI chooses an interval](design.md#how-long-should-a-phase-solution-last).
+
 ## Full configuration template
 
 Set `vis` in `examples/full_config_template.py` to run with the defaults.
@@ -808,9 +816,10 @@ accepted, as described under `mask_growth`.
     requires a linear interpolation: its predictions and held-out
     evaluation model applycal's linear interpolation between solutions. A
     stage switches to the nearest form of this string (`nearestPDperobs`)
-    only when adjacent solutions differ by more than 1 rad rms
-    (`2 D_eff > 1 rad^2`) and nearest interpolation beats linear at the
-    chosen interval on held-out data by more than 2 sigma.
+    only if the noise-corrected mean square change of adjacent baseline
+    phases at the predicted interval exceeds 1 rad². At the chosen
+    interval nearest must then beat linear in held-out coherence by
+    more than the larger of two paired standard errors and 10⁻⁹.
 
     A value without `PD` applies the phase of a combined table unscaled to
     every window, while the held-out test assumes the scaling. AJISAI
@@ -855,11 +864,13 @@ accepted, as described under `mask_growth`.
         mixed integration times.
 
         AJISAI predicts residual phase variance and screens candidates
-        by median predicted solution SNR (G1 ≥ 5, also in each mosaic
-        field). G2 tests promising candidates on held-out integrations
+        by the median of positive predicted antenna SNRs across
+        solution units (G1 ≥ 5). Each mosaic field must also pass.
+        G2 tests promising candidates on held-out integrations
         or available frequency halves for median scans shorter than four
-        integrations. Stage 1 requires a corrected change ≥ −2σ with
-        finite σ. A G2 skip allows the loop to continue. A stop ends
+        integrations. Both score and σ must be finite.
+        Stage 1 requires a corrected change ≥ −2σ. A G2 skip allows
+        the loop to continue. A stop ends
         the main loop. Later stages require a corrected improvement
         strictly greater than 1σ, finite σ ≥ 10⁻¹⁰ and no decline in
         dynamic range when both images have finite measurements.

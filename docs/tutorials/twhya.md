@@ -6,11 +6,11 @@ public ALMA dataset of the protoplanetary disk TW Hya, observed at Band 7
 [Project 2011.0.00340.S](https://almascience.eso.org/aq/?result_view=observation).
 
 ```{note}
-The run log, figures and numbers on this page were made with AJISAI 0.3.1
-and CASA 6.7.4.8 with the default science settings. AJISAI 0.3.2 and later use
-the [data-driven phase schedule](../design.md) by default. Logs can
-differ between versions. The alternative `SelfcalSchedule(mode="fixed")`
-defaults to three phase attempts and one amplitude attempt.
+The reference run uses the `main` branch (the next release, 0.3.5),
+CASA 6.7.6.14 and the default
+[data-driven phase schedule](../design.md). See
+[Compare your run with the reference](#compare-your-run-with-the-reference)
+for other CASA versions.
 ```
 
 By the end of this tutorial you will have:
@@ -23,9 +23,15 @@ By the end of this tutorial you will have:
 ## Prerequisites
 
 - AJISAI installed (see [Installation](../installation.md)).
-- Free disk space for the raw MS tarball (about 420 MB), the extracted MS
-  and the intermediate AJISAI products. Accepted stages retain their MSs.
+- About 1.2 GB of free disk space: the raw MS tarball and the extracted MS
+  (about 420 MB each), the continuum MS and the AJISAI products (about
+  330 MB). Accepted stages retain their MSs.
+- About 1 GB of free memory. The reference run used 0.8 GB at its peak.
 - A working CASA environment.
+
+After the download, the demo took 40 seconds on a Linux server and two to
+four minutes on an Apple-silicon Mac mini, with four OpenMP threads on
+both.
 
 ## The one-command demo
 
@@ -130,11 +136,12 @@ print(f"Working directory: {aj.workdir}")
 ```
 
 While AJISAI runs, you will see a banner, then progress messages. The
-reference run (AJISAI 0.3.1, CASA 6.7.4.8) printed the following (abridged:
+reference run (AJISAI 0.3.5, CASA 6.7.6.14) printed the following (abridged:
 `...` stands for omitted lines, among them the lines of the other candidate
 intervals of stages 2 and 3). This run used a cell of 1/(5 u_max) and
-a self-calibration CLEAN threshold of 3 sigma_th. The phase stages
-passed the held-out tests. The final CLEAN reached 2 sigma_th.
+a self-calibration CLEAN threshold of 3 sigma_th. All three phase
+stages passed the held-out tests (see [Design](../design.md)). The
+final CLEAN reached 2 sigma_th.
 
 ```
 [AJISAI] refant = DA42 (hybrid: nearest to the geometric center (3-D distance) among 19 antennas with flag_fraction < 0.25)
@@ -157,22 +164,44 @@ passed the held-out tests. The final CLEAN reached 2 sigma_th.
 [AJISAI]   -> stage 1 applied (EB). DR=148.7 (diagnostic), RMS=2252.79 uJy/bm
 [AJISAI] --- stage 2 (mode='data') ---
 ...
-[AJISAI]     42.34s: G1 pass (SNR 17.4), V_pred 0.0049, dV_held -0.0075 +- 0.0020, corrected improvement +0.0090
+[AJISAI]     72.58s: G1 pass (SNR 25.7), V_pred 0.0043, dV_held -0.0077 +- 0.0019, corrected improvement +0.0087
 ...
-[AJISAI]   rule A 42.34s, rule B 42.34s -> 42.34s: apply (corrected held-out improvement +0.00897 > 1 sigma = 0.00202; accepted)
-[AJISAI]   -> stage 2 applied (42.34s). DR=197.7 (diagnostic), RMS=1746.43 uJy/bm
+[AJISAI]   rule A 72.58s, rule B 42.34s -> 72.58s: apply (corrected held-out improvement +0.00871 > 1 sigma = 0.00192; accepted)
+[AJISAI]   -> stage 2 applied (72.58s). DR=198.8 (diagnostic), RMS=1736.27 uJy/bm
 [AJISAI] --- stage 3 (mode='data') ---
 ...
-[AJISAI]     187.5s: G1 pass (SNR 40.4), V_pred 0.0013, dV_held -0.0003 +- 0.0002, corrected improvement +0.0008
+[AJISAI]     187.5s: G1 pass (SNR 40.4), V_pred 0.0021, dV_held -0.0003 +- 0.0003, corrected improvement +0.0008
 ...
-[AJISAI]   rule A 187.5s, rule B 187.5s -> 187.5s: apply (corrected held-out improvement +0.000773 > 1 sigma = 0.00022; accepted)
-[AJISAI]   -> stage 3 applied (187.5s). DR=209.1 (diagnostic), RMS=1665.62 uJy/bm
+[AJISAI]   rule A 187.5s, rule B 187.5s -> 187.5s: apply (corrected held-out improvement +0.000779 > 1 sigma = 0.000254; accepted)
+[AJISAI]   -> stage 3 applied (187.5s). DR=209.7 (diagnostic), RMS=1658.93 uJy/bm
 [AJISAI] self-cal (mode='data'): accepted stages [1, 2, 3]; the limit of 3 phase stages was reached
-[AJISAI] best iteration: #3, dynamic_range = 209.1067156277804
+[AJISAI] best iteration: #3, dynamic_range = 209.71602163869014
 ...
-[AJISAI] final image 3 sigma : F_model=2088.432, F_unc=not measurable, F_corr=2088.432 mJy -> continue (no part of the CLEAN mask has a measurable F_unc: F_corr = F_model (no previous stage to compare with))
-[AJISAI] final image 2 sigma : F_model=2109.237, F_unc=not measurable, F_corr=2109.237 mJy -> stop (F_corr changed by 20.8 mJy since the previous stage <= max(3 sigma_F, 1% F_corr) = 21.1 mJy)
+[AJISAI] final image 3 sigma : F_model=2086.879, F_unc=not measurable, F_corr=2086.879 mJy -> continue (no part of the CLEAN mask has a measurable F_unc: F_corr = F_model (no previous stage to compare with))
+[AJISAI] final image 2 sigma : F_model=2106.619, F_unc=not measurable, F_corr=2106.619 mJy -> stop (F_corr changed by 19.7 mJy since the previous stage <= max(3 sigma_F, 1% F_corr) = 21.1 mJy)
 ```
+
+Match the stage log to the equations in [How AJISAI works](../how_it_works.md).
+
+- `G1 pass (SNR 25.7)` means the median of positive predicted solution
+  SNRs reached the threshold of 5.
+- `V_pred` estimates the remaining phase variance per antenna in rad².
+  Smaller is better.
+- `dV_held` is the change in held-out log loss (`g2.dV_raw`), with
+  jackknife uncertainty σ. A negative value favours the new gains.
+- `corrected improvement` reverses the sign and accounts for the extra
+  noise of half-data solves. A positive value favours the new gains.
+- `rule A` takes the interval with the largest corrected improvement.
+  `rule B` moves one passing interval shorter than the raw loss minimum
+  if possible. AJISAI takes the longer usable answer. The printed rules
+  refer to the initial search. Check `selection.h3` if the search expands.
+- The arrow gives the chosen interval and the trial decision. Check the
+  following lines for the outcome after imaging.
+
+Stage 3 tested the updated model. One scan gave the smallest raw loss,
+so rule B proposed the next shorter interval, 187.5 s. This also gave the
+largest corrected improvement, even after the search extended to 114.9 s.
+Thus stage 3 used a longer interval than stage 2 (72.58 s).
 
 The `sigma_th` line shows a property of this dataset. sigma_th is measured
 on the Stokes Q dirty image, `(XX-YY)/2`, taken as free of signal, but in
@@ -246,28 +275,29 @@ Full per-stage metrics:
 | ----- | ------------ | ------- | ------- | ------------- | ------------ | -------- | -------------- |
 | 0     | no_selfcal   | -       | -       | 322.41        | 3381.38      |  95.35   | -              |
 | 1     | phase_EB     | p       | EB      | 335.00        | 2252.79      | 148.71   | 19             |
-| 2     | phase_42.34s | p       | 42.34 s | 345.31        | 1746.43      | 197.72   | 878            |
-| 3     | phase_187.5s | p       | 187.5 s | 348.29        | 1665.62      | 209.11   | 207            |
+| 2     | phase_72.58s | p       | 72.58 s | 345.18        | 1736.27      | 198.81   | 508            |
+| 3     | phase_187.5s | p       | 187.5 s | 347.90        | 1658.93      | 209.72   | 207            |
 
 Overall improvement (no self-cal -> stage 3):
 
 | metric                  | change                          |
 | ----------------------- | ------------------------------- |
-| Dynamic range           | 95.35 -> 209.11 (**2.19x up**)  |
-| Peak [mJy/beam]         | 322.41 -> 348.29 (+25.89, +8.0%) |
-| RMS  [uJy/beam]         | 3381.38 -> 1665.62 (**2.03x down**) |
+| Dynamic range           | 95.35 -> 209.72 (**2.20x up**)  |
+| Peak [mJy/beam]         | 322.41 -> 347.90 (+25.50, +7.9%) |
+| RMS  [uJy/beam]         | 3381.38 -> 1658.93 (**2.04x down**) |
 | Beam [mas, geom. mean]  | 481.4 -> 481.4 (unchanged)      |
 
-All three stages have `status="ok"`. Stage 1 (one solution per execution
-block) was applied, and stages 2 (42.34 s) and 3 (187.5 s) were accepted on
+All three stages have `status="ok"`. Stage 1 (one interval per execution
+block) was applied, and stages 2 (72.58 s) and 3 (187.5 s) were accepted on
 the held-out integrations. The main loop reached its three-attempt limit.
 This MS has one window, so no constants stage followed. From stage 2,
 a decrease in dynamic range can veto a stage. No veto occurred here.
 Stage 3 was the last accepted stage. With `amplitude="never"`, the
 default, no amplitude stage ran. The final image continued the CLEAN of
-stage 3 and stopped at 2 sigma_th (3.17 mJy), where its flux had
-converged (F_corr 2088.4 -> 2109.2 mJy, a change within 1 %): dynamic range
-217.79, peak 347.86 mJy/beam, RMS 1597.24 uJy/beam.
+stage 3 and stopped at 2 sigma_th (3.17 mJy), where the model flux changed
+by less than 1% (2086.9 to 2106.6 mJy). No mask component had measurable
+residual flux. The final dynamic range was 218.03, with peak 347.41 mJy/beam
+and RMS 1593.44 uJy/beam.
 
 The reference-antenna selection picked `DA42`, the antenna nearest to the
 geometric center of the array (3-D distance) among the 19 antennas (out of
@@ -280,12 +310,6 @@ antennas are crossed out in grey:
 :align: center
 ```
 
-Compare your results with these reference outputs. The files use example
-paths and the run timestamps are redacted.
-
-- `docs/_static/metrics.csv` -- per-stage metrics in CSV form
-- `docs/_static/justification.json` — settings, measurements and key decisions
-
 Read `justification.json` to trace decisions. The excerpt uses ellipses
 for omitted fields. Python's JSON encoder can also write nonfinite values
 such as `NaN` in a real run. Normalise them before using a strict JSON
@@ -293,8 +317,8 @@ reader.
 
 ```text
 {
-  "ajisai_version": "0.3.1",
-  "casa_version": "6.7.4.8",
+  "ajisai_version": "0.3.5",
+  "casa_version": "6.7.6.14",
   ...
   "derived": {
     "refant": {
@@ -345,14 +369,14 @@ reader.
     ...
   },
   "iterations": [
-    {"iteration": 0, "label": "no_selfcal",   ..., "dynamic_range": 95.34737954052216, ...},
+    {"iteration": 0, "label": "no_selfcal",   ..., "dynamic_range": 95.34738168785141, ...},
     {"iteration": 1, "label": "phase_EB",     ..., "dynamic_range": 148.70603728377415, ..., "status": "ok", ...},
-    {"iteration": 2, "label": "phase_42.34s", ..., "dynamic_range": 197.72265389653418, ..., "status": "ok", ...},
-    {"iteration": 3, "label": "phase_187.5s", ..., "dynamic_range": 209.1067156277804, ..., "status": "ok", ...}
+    {"iteration": 2, "label": "phase_72.58s", ..., "dynamic_range": 198.8079581981088, ..., "status": "ok", ...},
+    {"iteration": 3, "label": "phase_187.5s", ..., "dynamic_range": 209.71602163869014, ..., "status": "ok", ...}
   ],
   ...
   "best": {"iteration": 3, "rule": "last accepted stage (schedule.mode='data'); ...",
-           "metric_key": "dynamic_range", "value": 209.1067156277804, ...},
+           "metric_key": "dynamic_range", "value": 209.71602163869014, ...},
   ...
   "selfcal": {"mode": "data", ..., "accepted_stages": [1, 2, 3], "best_stage": 3,
               "stop_reason": "the limit of 3 phase stages was reached", ...},
@@ -372,7 +396,32 @@ field of view and brightness scale to compare the images.
 - For the delivered image, open `ajisai_TWHya_demo/final.fits`.
 
 For TW Hya the final image of the reference run has a dynamic range of
-217.79, against 95.35 without self-calibration.
+218.03, against 95.35 without self-calibration. The 209.72 of the tables
+above belongs to the image of stage 3, which is CLEANed to 3 sigma_th. The
+final image uses the same calibrated data and is CLEANed to 2 sigma_th.
+
+## Compare your run with the reference
+
+Compare these two files with your output.
+
+- `docs/_static/metrics.csv`: per-stage metrics in CSV form
+- `docs/_static/justification.json`: settings, measurements and key decisions
+
+Check these in order:
+
+1. The accepted stages are 1, 2 and 3, with the solution intervals EB,
+   72.58 s and 187.5 s, and the reference antenna is `DA42`.
+2. The peak, RMS and dynamic range of each stage agree with the table of
+   Step 4.
+3. The final CLEAN stops at 2 sigma_th.
+
+The reference run used CASA 6.7.6.14 on macOS (Apple silicon). The same code
+with CASA 6.7.4.8 on Linux gave the same stages and intervals, and the same
+peak, RMS and dynamic range in every digit printed in the tables. Only later
+digits of the full-precision values in `metrics.csv` differed. If your run
+accepts other stages or intervals, please
+[report it](https://github.com/Y-Masayuki/AJISAI/issues) with your
+`justification.json`.
 
 ## What to do if things look wrong
 

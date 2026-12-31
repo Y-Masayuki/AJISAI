@@ -48,11 +48,41 @@ copy of the user CRTF to initialise science CLEANs. Restarts can use an
 existing CASA mask. Undoing growth can replace a retained stage's CLEAN
 products and model while keeping its calibrated data.
 
+## Trace a decision in `justification.json`
+
+For the default schedule, use the stage numbers in the
+[summary plot](#selfcal_summarypng) to find the corresponding entries.
+
+1. Start with `selfcal.accepted_stages` and `selfcal.best_stage`.
+   Compare `loop_stop_reason` and `stop_reason` under `selfcal`.
+   A main-loop stop can still be followed by a test of constant offsets.
+2. In the top-level `stages` list find the entry with the matching
+   `stage` number. Stage 0 is the initial CLEAN. For a later attempt
+   read `selection.decision` and `selection.reason`. The separate list
+   under `selfcal.stages` summarises the decisions.
+3. Match `selection.chosen`, if present, to a `label` in
+   `selection.candidates`. Check `g1.pass` for predicted signal and
+   `g2.improvement_corr` against `g2.sigma` for the held-out score
+   and its uncertainty. An unevaluated candidate has no such score.
+   The log calls the predicted variance `V_pred` and the raw change
+   `dV_held` (`g2.dV_raw` in the record). A negative raw change favours
+   the new gains. For corrected improvement, positive favours them.
+   When present, `selection.h3.pick` gives the interval after the
+   search of neighbouring candidates, before any switch to nearest
+   interpolation.
+4. Check `selection.dr_veto` for an imaged trial. A dynamic-range veto
+   keeps the image and drops the trial MS. Rejection before imaging
+   leaves a grey panel. [Design](design.md) explains the tests.
+5. Follow `final_ms.path` for the delivered data. Check `final_image.made`
+   for delivery of a separate final CLEAN and `final_image.converged`
+   for convergence. When there are depth steps, inspect the last entry
+   in `final_image.steps` for `reason` and compare it with any `stall`.
+
 ## `final.image` / `final.fits`
 
 These files contain the delivered image. In data mode the selected phase
-stage is the last accepted one, or stage 0 if none passed. Fixed mode
-maximises `quality_metric`. The final CLEAN follows `ImagingConfig.final_depth`
+stage is the last accepted one, or stage 0 if none passed.
+The final CLEAN follows `ImagingConfig.final_depth`
 (default 3, 2, 1 and 0.5 times `sigma_th`). It can converge at the first
 threshold, reach a stopping condition or exhaust the schedule.
 
@@ -119,34 +149,34 @@ sets.
 
 ## `selfcal_summary.png`
 
-Four-panel plot showing how the image quality evolved across iterations:
+Read the four panels together to see how image quality changed.
 
 1. **Dynamic range** is peak divided by off-source RMS. From stage 2 in
    the default schedule, a decline from the previous applied stage vetoes
    acceptance when both values are finite.
-2. **Peak** (mJy/beam) — climbs as self-cal sharpens the source.
-3. **RMS** (μJy/beam) — should decrease as calibration improves.
-4. **Beam** (geometric mean, milliarcsec) — typically nearly constant. The
-   panel keeps a minimum y range of 2% of the beam, so a sub-percent change
+2. **Peak** shows the image maximum in mJy/beam.
+3. **RMS** shows the noise estimate in μJy/beam. Check both panels to
+   see which quantity drove a change in dynamic range.
+4. **Beam** shows the geometric mean in milliarcseconds. The panel
+   keeps a minimum y range of 2% of the beam, so a sub-percent change
    is not drawn as a large jump.
 
-The x axis has one tick per round, labelled with what the round did, e.g.
-`no self-cal`, `1st: phase / EB`, `2nd: phase / 12 s`, `3rd: phase / scan`
-(`mode="data"`) or `1st: phase / inf`, `2nd: phase / 36 s`, ...,
-`4th: amp / inf` (`mode="fixed"`). Seconds round to the nearest whole
-second. Intervals that would round to zero keep three significant digits.
+The x axis labels each round with its type and interval when available.
+Seconds round to the nearest whole second. Intervals that would round
+to zero keep three significant digits.
 
-Points are color-coded by `status`:
+Point colours show `status`.
 
-- **Purple** (`#280a69`) : `ok`
-- **Orange**             : `anomaly` (catastrophic DR drop; logged but not rolled back)
-- **Red**                : `skipped` (gaincal returned no solutions)
-- **Gray** marks a rejected attempt. A dynamic-range veto leaves an image.
-  Rejection before imaging leaves no image.
+- **Purple** (`#280a69`) marks `ok`.
+- **Orange** marks an `anomaly`. The warning alone does not undo a stage.
+- **Red** marks a `skipped` round with no usable solutions.
+- **Grey** marks a rejected attempt. A dynamic-range veto leaves an image
+  and a point outside the connected series. Rejection before imaging
+  leaves no image.
 
-A purple dashed vertical line in every panel marks the stage selected as
-`best` (the last accepted stage, or by the quality metric with
-`mode="fixed"`); the legend names that round.
+A purple dashed vertical line in every panel marks the selected stage
+(`best`). The legend names that round. The separate final CLEAN has
+its own [flux and convergence record](#justificationjson).
 
 ## `selfcal_images.png`
 

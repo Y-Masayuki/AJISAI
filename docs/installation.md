@@ -55,6 +55,10 @@ For monolithic CASA, replace `python` with the Python interpreter from
 that distribution. To install modular CASA along with AJISAI, use
 `python -m pip install "ajisai[casa]"`.
 
+For modular CASA, prepare the [runtime data](#runtime-data-of-modular-casa)
+before importing CASA. Then [verify the installation](#verifying-the-installation)
+in the Python environment you will use for analysis.
+
 To work from the source, for example to run the tests, clone the tagged
 release and install it in editable mode:
 
@@ -127,6 +131,12 @@ The math check returns a Boolean. Neither command requires CASA.
 ```bash
 python -c "import ajisai; print(ajisai.__version__, ajisai.__file__)"
 python -c "from ajisai.ms_utils import _self_check_math; assert _self_check_math()"
+```
+
+Check that the same interpreter can also load the CASA tools and tasks.
+
+```bash
+python -c "import casatools, casatasks"
 ```
 
 For an end-to-end check, run the demo from the repository root with CASA
