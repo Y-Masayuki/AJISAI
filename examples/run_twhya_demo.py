@@ -46,6 +46,7 @@ from __future__ import annotations
 import os
 import sys
 import tarfile
+import tempfile
 import urllib.request
 import ssl
 try:
@@ -140,6 +141,8 @@ def _download_with_progress(url: str, dst: str) -> None:
                     msg = f"\r  [{bar}] {pct:5.1f}%  ({mb_done:7.1f} / {mb_total:.1f} MB)"
                     sys.stdout.write(msg)
                     sys.stdout.flush()
+    if total_size and downloaded != total_size:
+        raise RuntimeError(f"Incomplete download: received {downloaded} of {total_size} bytes")
     print()  # newline after the progress bar
 
 
@@ -153,21 +156,25 @@ def prepare_data() -> str:
         print(f"[twhya_demo] Found existing {ms_path} - skipping download/extract.")
         return ms_path
 
-    if not os.path.exists(tar_path):
-        print(f"[twhya_demo] Downloading {TAR_URL}")
-        print(f"[twhya_demo]   into {tar_path}")
-        _download_with_progress(TAR_URL, tar_path)
-    else:
-        print(f"[twhya_demo] Found cached tarball {tar_path}.")
+    # A second invocation must never pick up a partial download or MS.
+    with tempfile.TemporaryDirectory(dir=DATA_DIR) as tmp:
+        archive = tar_path
+        if not os.path.exists(tar_path):
+            print(f"[twhya_demo] Downloading {TAR_URL}")
+            archive = os.path.join(tmp, TAR_NAME)
+            _download_with_progress(TAR_URL, archive)
+        else:
+            print(f"[twhya_demo] Found cached tarball {tar_path}.")
 
-    print(f"[twhya_demo] Extracting {tar_path}")
-    with tarfile.open(tar_path, "r") as tf:
-        tf.extractall(DATA_DIR)
-    if not os.path.isdir(ms_path):
-        raise RuntimeError(
-            f"After extraction, expected MS at {ms_path}, but it was not found. "
-            f"The tarball may have a different internal layout than expected."
-        )
+        print(f"[twhya_demo] Extracting {archive}")
+        with tarfile.open(archive, "r") as tf:
+            tf.extractall(tmp)
+        extracted = os.path.join(tmp, RAW_MS_NAME)
+        if not os.path.isdir(extracted):
+            raise RuntimeError(f"Expected {RAW_MS_NAME} in the downloaded archive")
+        if archive != tar_path:
+            os.rename(archive, tar_path)
+        os.rename(extracted, ms_path)
     print(f"[twhya_demo] MS available at {ms_path}")
     return ms_path
 
@@ -176,7 +183,7 @@ def prepare_data() -> str:
 # ============================================================================
 def split_continuum(raw_ms: str) -> str:
     """Split out the TW Hya field and channel-average; return the new MS path."""
-    from casatasks import split, rmtables  # type: ignore
+    from casatasks import split  # type: ignore
 
     cont_ms = os.path.join(DATA_DIR, CONT_MS_NAME)
     if os.path.isdir(cont_ms):
@@ -185,16 +192,18 @@ def split_continuum(raw_ms: str) -> str:
 
     print(f"[twhya_demo] Splitting field={TARGET_FIELD} from {raw_ms}")
     print(f"[twhya_demo]   width={CHANNEL_AVG_WIDTH}, output={cont_ms}")
-    rmtables(cont_ms)
-    split(
-        vis=raw_ms,
-        field=TARGET_FIELD,
-        width=CHANNEL_AVG_WIDTH,
-        outputvis=cont_ms,
-        datacolumn="data",
-    )
-    if not os.path.isdir(cont_ms):
-        raise RuntimeError(f"split() did not produce {cont_ms}")
+    with tempfile.TemporaryDirectory(dir=DATA_DIR) as tmp:
+        output = os.path.join(tmp, CONT_MS_NAME)
+        result = split(
+            vis=raw_ms,
+            field=TARGET_FIELD,
+            width=CHANNEL_AVG_WIDTH,
+            outputvis=output,
+            datacolumn="data",
+        )
+        if result is False or not os.path.isdir(output):
+            raise RuntimeError(f"split() did not produce {cont_ms}")
+        os.rename(output, cont_ms)
     return cont_ms
 
 

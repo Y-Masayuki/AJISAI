@@ -36,7 +36,9 @@ and the AJISAI run in a single command. From the repository root:
 ```bash
 # Inside CASA's Python or with modular CASA installed:
 python examples/run_twhya_demo.py
+```
 
+```python
 # Or from CASA's interactive prompt:
 exec(open("examples/run_twhya_demo.py").read())
 ```
@@ -53,8 +55,11 @@ The script will:
 5. Print the paths to the best image and the output files, and the dynamic
    range of the best stage.
 
-The script reuses an existing calibrated MS or a cached archive.
-It skips the split if `twhya_continuum.ms` already exists.
+The script stores its archive and both input MSs in `./twhya_demo_data/`.
+It reuses an existing calibrated MS or cached archive and skips the split
+if `twhya_continuum.ms` already exists there. The result directory is
+`./ajisai_TWHya_demo/`. Use a fresh working directory for the manual
+workflow below so that it has its own inputs and results.
 
 ## Step-by-step explanation
 
@@ -87,16 +92,20 @@ process all populated fields as a [joint mosaic](../quickstart.md#multi-field-me
 For this example, run the following in Python with CASA.
 
 ```python
-from casatasks import split, rmtables
+from pathlib import Path
+from casatasks import split
 
-rmtables("twhya_continuum.ms")
-split(
+if Path("twhya_continuum.ms").exists():
+    raise FileExistsError("Choose a fresh directory for this example")
+ok = split(
     vis        = "twhya_calibrated.ms",
     field      = "5",                  # TW Hya
     width      = 8,                    # average every 8 channels
     outputvis  = "twhya_continuum.ms",
     datacolumn = "data",
 )
+if ok is False or not Path("twhya_continuum.ms").is_dir():
+    raise RuntimeError("The continuum split failed")
 ```
 
 The resulting `twhya_continuum.ms` is a single-field, channel-averaged

@@ -38,7 +38,9 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
 ### Required
 
 `vis: str`
-:   Path to the input measurement set. Must be a CASA MS directory.
+:   Path to a flagged, continuum-ready CASA MS directory with calibrated
+    visibilities in `DATA`. See [Quickstart](quickstart.md) if they are
+    in `CORRECTED_DATA`.
 
 ### Recommended (auto-derived if None)
 
@@ -167,8 +169,8 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
 :   Fixed mode maximises `"dynamic_range"` (peak divided by off-source
     RMS) or `"peak_snr"` (also `"snr"`), the peak over the same RMS. When no
     stage has a finite value, AJISAI selects none, records the reason in
-    `best` and writes no final products; a schedule without steps
-    (`steps=()`) delivers its only image. Data mode uses the last accepted stage, or
+    `best` and writes no final products. A fixed schedule without steps
+    selects stage 0 even if its metric is unavailable. Data mode uses the last accepted stage, or
     stage 0 if none pass. From stage 2, a strictly lower image dynamic
     range than the previous applied stage vetoes acceptance when both
     measurements are finite.
@@ -659,11 +661,14 @@ accepted, as described under `mask_growth`.
 
     One call solves all EBs. gaincal can flag every solution of an EB
     that shares its window numbers but no antenna with the previous EB
-    (12 m and 7 m arrays at the same frequencies). AJISAI then repeats
-    the call for each observation and uses that table.
-    It does not do so when only part of an EB is lost: if the only
-    antenna shared with the previous EB has data in some scans only, the
-    solutions of the scans without it can stay flagged.
+    (12 m and 7 m arrays at the same frequencies). For a multi-observation
+    solve, AJISAI retries only observations with a window label that has
+    measured SNR and no unflagged solution. It replaces that observation's
+    rows only if it recovers solutions without losing any in the counts
+    per observation and window (per observation for combined windows).
+    See `calls` and `recovered` under `casa_references` in the
+    [stage records](outputs.md). A loss confined to some scans of a
+    window with other usable solutions can still go unrecovered.
 
     In data mode, AJISAI derives the application map from the window
     labels in each observation's gain table, including flagged rows.
@@ -706,7 +711,10 @@ accepted, as described under `mask_growth`.
     `gaintype="G"` (one phase per polarisation: the instrumental offsets
     differ between polarisations) when the per-polarisation predicted SNR
     (the combined SNR divided by sqrt 2) still passes G1; `"T"` otherwise.
-    The short stages always use `"T"`.
+    This approximation assumes two equally sensitive parallel hands.
+    Even if only one hand is recorded, a G table is gated at the
+    combined prediction divided by sqrt 2, which can reject usable solutions.
+    AJISAI warns in this case. The short stages use `"T"`.
 
 `phase_solver: str = "ml"`
 :   In data mode, eligible later short stages use ML phase solutions.
@@ -866,8 +874,9 @@ accepted, as described under `mask_growth`.
 
 `steps: Tuple[SelfcalStep, ...]`
 :   The steps of `mode="fixed"`. With `mode="data"` any other value than
-    the default raises `ValueError`. An empty tuple makes the initial image
-    only. Default, the v0.2 ladder `ajisai.FIXED_SCHEDULE_STEPS`:
+    the default raises `ValueError`. With `mode="fixed"`, an empty tuple
+    skips the gain solves. The final CLEAN still runs by default.
+    The default is the v0.2 ladder `ajisai.FIXED_SCHEDULE_STEPS`:
 
     ```python
     from ajisai import SelfcalSchedule, SelfcalStep
@@ -883,6 +892,18 @@ accepted, as described under `mask_growth`.
     `"N*IT"` multiplies the mean integration time from the observation
     metadata by N. If missing, AJISAI uses the median `INTERVAL` of the
     selected field when available, otherwise the overall median.
+
+    For the initial CLEAN alone, disable both the gain solves and final CLEAN:
+
+    ```python
+    from ajisai import AJISAIConfig, ImagingConfig, SelfcalSchedule
+
+    cfg = AJISAIConfig(
+        vis="/path/to/data.ms",
+        schedule=SelfcalSchedule(mode="fixed", steps=()),
+        imaging=ImagingConfig(final_depth=()),
+    )
+    ```
 
 `amplitude: str = "never"`
 :   `"never"` disables amplitude calibration in data mode. With

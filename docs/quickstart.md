@@ -6,7 +6,18 @@ For a worked example with public ALMA data, see the
 
 ## Minimal usage
 
-The smallest possible AJISAI invocation:
+Start with a flagged, continuum-ready MS. AJISAI reads `DATA`. If the
+calibrated visibilities are in `CORRECTED_DATA`, use CASA to copy them
+to the DATA column of a new MS before starting:
+
+```python
+from casatasks import split
+
+split(vis="/path/to/calibrated.ms", outputvis="/path/to/data.ms",
+      datacolumn="corrected")
+```
+
+The smallest possible AJISAI invocation for a single target:
 
 ```python
 from ajisai import AJISAI, AJISAIConfig
@@ -113,12 +124,15 @@ for f in list_target_fields(vis):
     cfg = AJISAIConfig(
         vis      = vis,
         field    = f["id"],                # the FIELD_ID as a string
-        projname = f"run_{f['id']}_{f['name']}",
+        projname = f"run_{f['id']}",
     )
     AJISAI(cfg).run()
 ```
 
-The ID keeps directories distinct even when names repeat.
+The ID keeps directories distinct even when names repeat. Without a
+phase shift, the output MS retains other fields with their original DATA.
+Use only the selected field from each run. Check the list before running
+if the observation lacks target intents.
 
 To process **all populated fields** together, use the following settings.
 Multiple pointings need a gridder that applies the primary beam.

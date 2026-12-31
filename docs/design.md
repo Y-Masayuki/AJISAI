@@ -289,6 +289,10 @@ the loss table of the selected solver.
    weighted visibility–model cross sum and `D_h` the weighted model
    power on the held-out rows. Coherence is `sum_h abs(N_h) / sum_h D_h`.
    A paired antenna jackknife estimates the uncertainty.
+   The split tests trial gains conditional on the sky model and G1
+   prediction, which use both halves. Trial phase solves use the sum
+   of the parallel hands even for a production solve per polarisation.
+   Production gains are solved on the full data.
    Every stage is tested on the data before any correction, against its
    current model. AJISAI finds the phase the earlier stages applied to a
    row from the sum of its visibilities in both states and removes it.
@@ -308,7 +312,10 @@ the loss table of the selected solver.
    require a corrected improvement strictly greater than 1σ. There is no
    absolute improvement floor. Nonfinite σ or σ below 10⁻¹⁰ stops the
    attempt. The loss correction includes the previous stage's term when
-   the new interval is no longer than the previous one. An antenna
+   the new interval is no longer than the previous one. In the record,
+   `improvement_corr = -dV_raw + correction_cand - correction_ref`.
+   A candidate can therefore pass even when its raw held-out coherence
+   falls. An antenna
    without a solution is not corrected, gets no solution noise and has
    no part in the loss correction.
 7. **Apply and check.** NumPy scores candidates from the stage visibility
@@ -564,8 +571,8 @@ after re-imaging. See [Configuration](configuration.md#selfcalschedule).
 
 **Fixed mode** attempts each configured step. A step without usable
 solutions can be skipped. AJISAI selects the highest available
-`quality_metric`, and no stage when none has a finite value (a schedule
-without steps delivers its only image). In either mode
+`quality_metric`, and no stage when none has a finite value (a fixed
+schedule without steps always selects stage 0). In either mode
 an iteration anomaly is recorded and warned about (`on_iter_anomaly`).
 The data-driven stop and veto rules operate separately. For benchmarks,
 `acceptance="same_data_snr"` uses an increase in same-data image SNR for

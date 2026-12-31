@@ -11,11 +11,12 @@ for a first run.
    defaults with settings derived from the data.
 2. Review the configuration, measurements and reasons for key decisions
    in ``justification.json``.
-3. Each phase stage is tested on data its gains were not solved from
-   (the other half of the integrations, or of the band when scans are
-   short). The first stage is applied unless it degrades those data by
-   more than 2σ; each later stage must improve them by more than 1σ and
-   must not lower the image dynamic range.
+3. By default, trial phase gains are tested on the other half of the
+   integrations, or of the band when available for short scans. The sky
+   model uses both halves. The loss-corrected score must reach −2σ in
+   stage 1 and exceed 1σ in later stages, with finite uncertainty.
+   From stage 2, a drop in dynamic range vetoes the correction when both
+   images have a finite measurement.
 
 For reproducible decisions, keep the data, configuration, software
 environment and masks fixed. See :doc:`design` for the selection rules
