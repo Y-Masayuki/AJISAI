@@ -6,9 +6,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Less memory, a fix in how the rows of a gain table are matched to the solutions of the data, and fixes in the held-out
-test. Where every antenna has a solution, the rows were matched to their own solution before and the choice of the
-spectral-window grouping stays the same, the same data and configuration give the same phase solutions.
+Less memory, a better phase correction on the baselines of antennas without a solution, a fix in how the rows of a gain
+table are matched to the solutions of the data, and fixes in the held-out test. Per-antenna solution intervals can
+also change the correction of baselines with two corrected ends (see Changed).
 `ajisai.ASEBI_API` stays 17.
 
 ### Changed
@@ -16,6 +16,17 @@ spectral-window grouping stays the same, the same data and configuration give th
 - Reading the visibility summary of a large measurement set needs less memory: the per-row reduction works in place,
   the summary columns are assembled one at a time, and the states of later stages share the row arrays of the first
   state. Every value, solution and image is unchanged.
+- The phase tables are referred to the mean phase of the corrected antennas instead of the reference antenna. An
+  antenna without a usable solution is left uncorrected, and on its baselines the phase error of the reference antenna
+  lowered the coherent amplitude. In simulations with 20 to 50 % of the antennas without a solution the mean amplitude
+  on these baselines rises from 0.80 to 0.90 in mild and from 0.42 to 0.59 in strong phase noise. Phase differences
+  within one solution stay the same. Wrapping at ±180 degrees can affect interpolation and frequency scaling.
+  On a baseline joining two tables each end follows its own averaging time. The correction can change even when
+  both ends are corrected. Measurements found smaller errors on average than with the reference antenna at zero,
+  though individual baselines can get worse. The held-out tests use the same rule, so the
+  interval of a stage and its acceptance can change. The stage record gives the phase that was removed
+  (`common_phase`). The mean is the worse choice where the antennas without a solution stand around the reference
+  antenna; the design notes give the size and how rarely this occurs.
 - An automatic project name drops only a trailing `.ms` of the input, so that `a.ms.b.ms` and `a.b.ms` no longer share a
   results directory.
 
@@ -23,12 +34,18 @@ spectral-window grouping stays the same, the same data and configuration give th
 
 - `ajisai.gaincal_every_observation`: the gaincal call of every stage as a public function, for a calling pipeline that
   solves its own tables by the same rule.
+- `ajisai.remove_common_phase`: the same step for phase tables that a calling pipeline solved itself.
 - `ajisai.core.StorageError` and its subclasses `ajisai.core.MSCopyError` and `ajisai.core.TableReplaceError`: failures
   of the disk that stop the run, for a calling pipeline to tell apart from other errors. `ajisai.core.compare_ms_copy` compares the values of a copied
   measurement set with those of its source.
 
 ### Fixed
 
+- Different interval tables could shift a baseline even for constant antenna phases when different antennas
+  contributed to the means. The stage now fits constant antenna offsets across all tables and scans of each
+  observation and spectral-window group before taking each solution's residual mean. A single table and
+  tables with matching times and contributors retain their previous phase corrections. The record gives the
+  passes of the fit and whether it converged (`common_phase.fit`).
 - An execution block that shares its spw numbers but no antenna with the previous one keeps its gain solutions (12 m and
   7 m arrays at the same fixed frequencies, or two 12 m configurations with other antennas). gaincal refers the solutions
   of a spw number to one antenna and flagged all solutions of such a block without a warning. Such a block is now
@@ -37,8 +54,8 @@ spectral-window grouping stays the same, the same data and configuration give th
   is lost there is one gaincal call and the table is unchanged. The record (`casa_references[].solves`) says what was
   solved again, and a warning names every observation without a solution.
 - A failed write that CASA reports only by its error number (`[Errno 28]`, `errno=28`) stops the run, as one reported
-  by its message does. It was taken for a gaincal without solutions. An input/output error (errno 5) counts as such a
-  failure.
+  by its message does. It was taken for a gaincal without solutions. An input/output error, by its
+  number (errno 5) or its message, counts as such a failure, also while the two halves of the band are read.
 - A failed or full disk also stops the run while the Stokes I noise image, the user mask on the image grid, the frame
   labels of the working copy or a grown mask are written, and while a start model is read. The run went on with a
   warning and another noise estimate, no mask bound for the scales, the old labels, the mask as it was, or no start model.
@@ -53,8 +70,9 @@ spectral-window grouping stays the same, the same data and configuration give th
   new solve.
 - A phase stage that gets no solution, or none for one observation, although the data predict them is made once more
   from a new copy of the measurement set. The record (`empty_solve`) holds a comparison of the copy with its source.
-  The run stops when the second copy differs from its source; with equal copies the stage is rejected, or applied to
-  the other observations. A copy that had been damaged ended the self-calibration as if the data had decided it.
+  The run stops when the second copy differs from its source, before that copy is evaluated or solved; with equal
+  copies the stage is rejected, or applied to the other observations. A copy that had been damaged ended the
+  self-calibration as if the data had decided it.
 - The names and file sizes of a copied measurement set are compared with those of the source, and a difference stops
   the run. casacore reads a truncated file as zeros without an error.
 - A solve per baseband is used when any baseband has solutions. It was rejected when the last one had none, and gaincal
@@ -77,7 +95,8 @@ spectral-window grouping stays the same, the same data and configuration give th
 - After a stage solved per polarisation (stage 1 by default, and the constants stage) the held-out test uses the data
   before any correction again. It brought the data of a row back with one phase for both parallel hands although their
   corrections differed. For rows of S/N 3 whose hands differ by 0.1 rad that changed the held-out sums by 1 % in the
-  median and by more than 5 % in one row of twenty. Each hand is now brought back by its own phase. The interval of a
+  median and by more than 5 % in one row of twenty. Each hand is now brought back by its own phase. The repeated solve
+  of such a stage also leaves out the antennas that the S/N of one hand left out of its table. The interval of a
   later stage and its acceptance can change; the stages up to the first per-polarisation one, and runs without one, are
   unchanged. The record of such a stage says `phase_tracking: "per_hand"`.
 - The loss correction no longer counts an antenna without a solution. Such an antenna is not corrected, so it gets no

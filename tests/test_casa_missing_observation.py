@@ -198,6 +198,36 @@ def test_usable_data_decide_what_is_missing(data, tmp_path):
     assert missing() == {(1, 2): True, (1, 3): True}
 
 
+def test_the_channel_weights_go_before_the_row_weights(data, tmp_path):
+    import casatasks
+    from ajisai import core
+    ms, table = str(tmp_path / "x.ms"), str(tmp_path / "x.cal")
+    shutil.copytree(data.ms, ms)
+    _set(ms, "SIGMA", 0.0, [(1, w) for w in range(4)])
+    _solve(ms, table, "spw")
+    casatasks.initweights(vis=ms, wtmode="weight", dowtsp=True)
+    _set(ms, "WEIGHT", 0.0, [(1, 0), (1, 1)])
+    _set(ms, "WEIGHT_SPECTRUM", 0.0, [(1, 1), (1, 2)])
+    assert core._missing_solutions(ms, [table], _serves("spw"), _group("spw"), "", 4) == {(1, 0): True, (1, 3): True}
+
+
+def test_the_cross_hands_do_not_make_an_observation_solvable(data, tmp_path):
+    from ajisai import core
+    ms, table = str(tmp_path / "x.ms"), str(tmp_path / "x.cal")
+    shutil.copytree(data.ms, ms)
+    _set(ms, "SIGMA", 0.0, [(1, w) for w in range(4)])
+    _solve(ms, table, "spw")
+    types = _table(os.path.join(ms, "POLARIZATION"), nomodify=False)
+    try:
+        for i in range(types.nrows()):
+            n = types.getcell("CORR_TYPE", i).size
+            types.putcell("CORR_TYPE", i, np.array([10, 11][:n]))            # XY, YX
+    finally:
+        types.close()
+    assert core._missing_solutions(ms, [table], _serves("spw"), _group("spw"), "", 4) == {
+        (1, w): False for w in range(4)}
+
+
 # ---------------------------------------------------------------------------
 # The run
 # ---------------------------------------------------------------------------

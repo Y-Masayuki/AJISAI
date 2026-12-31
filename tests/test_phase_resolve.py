@@ -123,7 +123,7 @@ def test_both_solves_keep_the_eligibility_of_the_first():
     rows4 = (new.a1 == 4) | (new.a2 == 4)
     assert np.any(d_own[rows4] != 0)
     other = ~rows4
-    assert np.allclose(d_gated[other], d_own[other])
+    assert np.allclose(np.exp(1j * d_gated[other]), np.exp(1j * d_own[other]))
     del s_old
 
 

@@ -109,3 +109,42 @@ def test_a_copy_that_fails_keeps_the_number_of_its_error(ms, tmp_path, monkeypat
         core._copy_ms(ms, tmp_path / "copy.ms")
     assert failure.value.errno == number and core.is_io_failure(failure.value)
     assert isinstance(failure.value, OSError) and failure.value.__cause__ is not None
+
+
+class _Shapes:
+    """An array column of ``n`` rows whose cells have the shape ``shape(row)`` ("" undefined)."""
+
+    def __init__(self, n, shape):
+        self.n, self.shape, self.asked = n, shape, 0
+
+    def nrows(self):
+        return self.n
+
+    def isscalarcol(self, c):
+        return False
+
+    def getcolshapestring(self, c, start=0, n=-1):
+        n = self.n - start if n < 0 else n
+        assert n <= 1_000_000
+        self.asked = max(self.asked, n)
+        return [self.shape(i) for i in range(start, start + n)]
+
+
+def test_the_shapes_are_read_in_parts():
+    blocks = iter(core._row_blocks([_Shapes(100_000_000, lambda i: "[2, 16]" if i % 2 else "[2, 32]")], ["DATA"]))
+    assert [next(blocks) for _ in range(3)] == [(0, 1), (1, 1), (2, 1)]
+    n = 200_000
+    blocks = list(core._row_blocks([_Shapes(n, lambda i: "[2, 16]")], ["DATA"]))
+    assert blocks[0][0] == 0 and sum(m for _, m in blocks) == n
+    assert all(a + m == b for (a, m), (b, _) in zip(blocks, blocks[1:]))
+
+
+def test_a_column_of_one_fixed_shape_has_one_entry():
+    fixed = _Shapes(6, lambda i: "[2, 16]")
+    fixed.getcolshapestring = lambda c, start=0, n=-1: ["[2, 16]"]
+    assert list(core._row_blocks([fixed, fixed], ["DATA"])) == [(0, 6)]
+
+
+def test_a_shape_that_changes_only_in_the_copy_ends_a_block():
+    src, copy = _Shapes(6, lambda i: ""), _Shapes(6, lambda i: "[2, 16]" if i in (1, 2) else "")
+    assert list(core._row_blocks([src, copy], ["WEIGHT_SPECTRUM"])) == [(0, 1), (1, 2), (3, 3)]

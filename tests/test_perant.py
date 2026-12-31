@@ -287,7 +287,11 @@ def test_per_antenna_reference_resolve():
     asg[5] = None
     d5 = so._train_solution_per_antenna(vs, geom, asg, "all", split, base, s_rows, 0, 4)
     other = (vs.a1 != 5) & (vs.a2 != 5)
-    np.testing.assert_allclose(d5[other], d_pa[other], atol=1e-12)
+    # between two corrected antennas; the weak ones have no solution, and on their baselines the common phase stays,
+    # which is that of the antennas with an interval
+    both = other & (vs.a1 < 8) & (vs.a2 < 8)
+    np.testing.assert_allclose(np.exp(1j * d5[both]), np.exp(1j * d_pa[both]), atol=1e-12)
+    assert np.all(d5[(vs.a1 >= 8) & (vs.a2 >= 8)] == 0)
     with5 = ~other & ok
     assert np.max(np.abs(d5[with5] - d_pa[with5])) > 1e-3
     # the chain uses it for a per-antenna stage

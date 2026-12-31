@@ -243,6 +243,7 @@ def test_a_combined_table_is_never_applied_without_frequency_scaling(tmp_path, m
     state.spw_freq_hz = {0: 90e9, 1: 110e9}
     monkeypatch.setattr(AJISAI, "_single_channel_spw_rows", staticmethod(lambda *a: [0, 1]))
     monkeypatch.setattr(AJISAI, "_write_reference_frequencies", lambda *a, **k: {})
+    monkeypatch.setattr(core, "remove_common_phase", lambda *a, **kw: {})
     applied = []
     monkeypatch.setattr(AJISAI, "_applycal", lambda self, *a, **k: applied.append(k.get("interp")))
     gc = GainCalConfig(phase_solver="casa", spw_mode="all", applycal_interp=interp)

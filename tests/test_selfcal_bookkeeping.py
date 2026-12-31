@@ -175,6 +175,7 @@ def _pipeline(tmp_path, monkeypatch, imaging=None, gaincal=None, caller="user"):
     monkeypatch.setattr(core, "_safe_rmtree_path", lambda p, reason=None: events.append(("rm", str(p))))
     monkeypatch.setattr(core, "_safe_rmtree_glob", lambda parent, pat: None)
     monkeypatch.setattr(core, "_missing_solutions", lambda *args: {})        # no tables on disk
+    monkeypatch.setattr(core, "remove_common_phase", lambda *a, **kw: {})
     return aj, tasks, events, str(vis)
 
 

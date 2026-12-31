@@ -16,6 +16,7 @@ Marked ``casa``. On a simulated MS whose MODEL_DATA is the noise-free, phase-fre
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import os
 import shutil
 import types
@@ -211,9 +212,10 @@ def test_ml_table_write_and_apply(sim):
 
 def test_applycal_and_the_held_out_test_use_the_same_phase_on_a_baseline_with_one_solved_end(sim):
     """Flagged solutions of some antennas: calonly applies the solution of the other end alone, and
-    ``solint.apply_units`` (the held-out test) gives the same phase on every row."""
+    ``solint.apply_units`` (the held-out test) gives the same phase on every row, both without the common phase."""
     import casatasks
     from ajisai import core
+    from ajisai.commonphase import centered, remove_common_phase
     from ajisai import mlphase as ml
     from ajisai import solint as so
 
@@ -231,7 +233,8 @@ def test_applycal_and_the_held_out_test_use_the_same_phase_on_a_baseline_with_on
     tab = _gaincal(sim["ms"], str(sim["work"] / "one_end.T"), cand, vs.antenna_names[0], vs)
     chk = core.write_ml_caltable(tab, vs, sol, "all", geom.int_time, 0)
     assert chk["roundtrip_max_rad"] <= 1e-6
-    d, ok = so.apply_units(vs, units, sol["ph"], sol["good"])
+    remove_common_phase([tab], sim["ms"])
+    d, ok = so.apply_units(vs, units, centered(sol["ph"], sol["good"]), sol["good"])
     e1, e2 = (so.apply_units(dataclasses.replace(vs, a1=a, a2=np.full(vs.n_rows, 3)), units, sol["ph"], sol["good"])[1]
               for a in (vs.a1, vs.a2))
     assert (e1 ^ e2).sum() > 100 and np.array_equal(ok, e1 | e2)
@@ -337,13 +340,51 @@ def test_casa_solver_is_reachable(runs):
             assert sel["per_antenna"]["applicable"] is False
 
 
+def _check_the_common_phase(tables, combined):
+    """The condition the applied tables must meet, without the fit. Per window group and polarisation, take the antennas
+    that a table corrects in half or more of its solutions. With their own means over all solutions of all tables taken
+    off, their mean phase is 0 in every solution, and the mean of these means is 0."""
+    import casatools
+    tb, read = casatools.table(), []
+    for path in tables:
+        tb.open(str(path))
+        try:
+            read.append({k: tb.getcol(k) for k in ("CPARAM", "FLAG", "SNR", "ANTENNA1", "TIME", "SPECTRAL_WINDOW_ID")})
+        finally:
+            tb.close()
+    n_ant = max(c["ANTENNA1"].max() for c in read) + 1
+    groups = [None] if combined else np.unique(np.concatenate([c["SPECTRAL_WINDOW_ID"] for c in read]))
+    for p, group in itertools.product(range(read[0]["CPARAM"].shape[0]), groups):
+        phasor, share = [], []
+        for c in read:
+            r = np.flatnonzero(np.ones(c["TIME"].size, bool) if group is None else c["SPECTRAL_WINDOW_ID"] == group)
+            # two solutions of combined windows can share a time and differ in their label
+            ids, u = np.unique(np.stack([c["TIME"][r], c["SPECTRAL_WINDOW_ID"][r]]), axis=1, return_inverse=True)
+            u = np.ravel(u)
+            z, good = np.zeros((ids.shape[1], n_ant), complex), np.zeros((ids.shape[1], n_ant), bool)
+            # a flagged entry holds a solution when its SNR is finite and not 0
+            snr = np.nan_to_num(c["SNR"][p, 0, r], nan=0.0, posinf=0.0)
+            z[u, c["ANTENNA1"][r]] = np.where(~c["FLAG"][p, 0, r] | (snr != 0), c["CPARAM"][p, 0, r], 0)
+            good[u, c["ANTENNA1"][r]] = ~c["FLAG"][p, 0, r]
+            phasor.append(z)
+            share.append(good.mean(axis=0))
+        keep = np.max(share, axis=0) >= 0.5
+        assert keep.sum() > 2
+        m = np.concatenate(phasor)[:, keep].sum(axis=0)
+        m /= np.abs(m)
+        for z in phasor:
+            mean = z[:, keep] @ m.conj()
+            np.testing.assert_allclose(np.angle(mean[np.abs(mean) > 0]), 0.0, atol=2e-5)
+        assert abs(np.angle(m.sum())) < 2e-5
+
+
 def test_pipeline_applies_per_antenna_tables(tmp_path, monkeypatch):
     """Per-antenna tables in data mode with the decision forced (the assignment: the second half of the antennas
     one candidate longer; the held-out test accepts): one ML table per interval group, each unflagged only for its
     antennas, applied in one applycal; the chain re-solves the stage per antenna for the next stage's G2."""
     import casatools
     from tests.casa_sim import simulate_ms
-    from ajisai import ImagingConfig, perant, selfcal_measurement
+    from ajisai import ImagingConfig, core, perant, selfcal_measurement
 
     def assign(values, cand_order, thr, refant, n_ant):
         a = [cand_order[0]] * n_ant
@@ -356,6 +397,31 @@ def test_pipeline_applies_per_antenna_tables(tmp_path, monkeypatch):
         return {"accept": True, "undecidable": False, "threshold": 0.0, "reason": "forced (test)"}
     monkeypatch.setattr(perant, "assign_first_pass", assign)
     monkeypatch.setattr(perant, "accept", accept)
+    # A fit with an iteration limit need not be idempotent. Check the recorded
+    # rotation against the actual ML gains before the window labels change.
+    remove, checked = core.remove_common_phase, []
+
+    def gains(path):
+        tb = casatools.table()
+        tb.open(str(path))
+        try:
+            return tb.getcol("CPARAM")
+        finally:
+            tb.close()
+
+    def check_rotation(tables, vis=None, **kw):
+        before = [gains(t) for t in tables]
+        rec = remove(tables, vis, **kw)
+        for t, g, row in zip(tables, before, rec["tables"]):
+            if row["n_intervals"]:
+                actual = np.abs(np.angle(g * gains(t).conj())).max()
+                assert row["moved_max_rad"] == pytest.approx(actual, abs=2e-6)
+        if len(tables) > 1:
+            assert rec["fit"]["converged"] and rec["cross_hands"] is False
+            _check_the_common_phase(tables, bool(kw.get("combined_spw")))
+        checked.append(len(tables))
+        return rec
+    monkeypatch.setattr(core, "remove_common_phase", check_rotation)
     ms = simulate_ms(str(tmp_path / "input.ms"), nchan=(2, 2), chan_mhz=(500.0, 500.0), scans=3,
                      scan_s=120.0, int_s=6.0, noise="60mJy", phase_rms_deg=40.0, seed=3)
     crtf = tmp_path / "region.crtf"
@@ -392,6 +458,11 @@ def test_pipeline_applies_per_antenna_tables(tmp_path, monkeypatch):
     assert tabs[1]["solint"] != tabs[0]["solint"] and tabs[0]["solint"] == st["solve"]["solint"]
     assert all(c.get("snr_casa") for c in st["selection"]["per_antenna"]["write_checks"])
     assert [t.get("snr_casa") for t in st["selection"]["per_antenna"]["tables"]] == [t["snr_casa"] for t in tabs]
+    # The set for the fit depends on the share of accepted solutions in each table.
+    rec = st["selection"]["common_phase"]
+    assert [t["table"] for t in rec["tables"]] == [t["table"] for t in tabs]
+    assert all(t["moved_rms_rad"] > 1e-3 and 0 < t["n_antennas_median"] <= len(names) for t in rec["tables"])
+    assert 2 in checked
     chain = [c for c in aj._sc["chain"] if c.stage == st["stage"]][0]
     assert chain.per_antenna is not None and len(chain.per_antenna) == len(names)
     # the next stage was evaluated on top of the per-antenna stage (its G2 reference re-solves it per antenna)
