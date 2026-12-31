@@ -32,6 +32,8 @@ also change the correction of baselines with two corrected ends (see Changed).
 
 ### Added
 
+- Warnings for a results directory with products of an earlier run (`preexisting_products` in the record) and for a solve
+  per polarisation on data with one parallel hand, where G1 assumes two.
 - `ajisai.gaincal_every_observation`: the gaincal call of every stage as a public function, for a calling pipeline that
   solves its own tables by the same rule.
 - `ajisai.remove_common_phase`: the same step for phase tables that a calling pipeline solved itself.
@@ -41,6 +43,29 @@ also change the correction of baselines with two corrected ends (see Changed).
 
 ### Fixed
 
+- A run on one field of a measurement set with several leaves the DATA of the other fields as they were in
+  `final_selfcal.ms`. `applycal` had no field selection and gave them the gains of the chosen field. Observations without
+  a solution also keep their DATA when the input has an old `CORRECTED_DATA` column. They got the values of that column.
+- A measurement set whose tables are links to files outside it is copied with these tables. The working copy shared them
+  with the input, so relabelling its frame could change the input.
+- A stage for which only the candidates of one integration pass G1 stops with that reason. The even/odd test cannot
+  score them, and the run ended with an error.
+- `g1_per_field` uses the `threshold` it is given. The reason of a stage without a candidate names the field that failed.
+- `phase_resolve` compares the two models with the G1 rule of the table it replaces (S/N divided by sqrt 2 for a solve
+  per polarisation). A run does not use this function.
+- The reference antenna is chosen among the antennas with data of the selected field, at the centre of these antennas.
+- The checks of the data skip fully flagged rows with undefined weights, rows flagged by `FLAG_ROW` and the cross hands.
+  Such rows made the noise estimate undefined or stopped a run whose model was complete.
+- The check of the maximum-likelihood phase table fails on zero or undefined gains. It took them for the phases written.
+- The baseline-length test of the amplitude stage finds the rank of an array with missing baselines. A sparse array could
+  show a trend that antenna gains explain.
+- A file that cannot be removed gives a warning and is not listed in `deleted_files`. The run stops where the new product
+  would have been written over it.
+- `justification.json` is replaced only by a complete record. A second `run()` of the same object starts a new record.
+- The spectral copies of the start models get new names, and temporary images no longer remove files of the same prefix.
+- `correction_reach` counts the data left without a solution as not corrected.
+- The TW Hya tutorial no longer removes an existing `twhya_continuum.ms`, and the demo script no longer reuses an
+  incomplete download, extraction or split.
 - Different interval tables could shift a baseline even for constant antenna phases when different antennas
   contributed to the means. The stage now fits constant antenna offsets across all tables and scans of each
   observation and spectral-window group before taking each solution's residual mean. A single table and
@@ -137,6 +162,24 @@ also change the correction of baselines with two corrected ends (see Changed).
 - Settings that had no effect or failed later are refused with a `ValueError`: an `on_iter_anomaly` other than
   `"log_only"`, a `SelfcalStep.calmode` other than `"p"`, `"a"` and `"ap"`, and a `stall_chunk_niter` below 1.
 - An unknown `quality_metric` is refused with a `ValueError` instead of being read as `"peak_snr"`.
+- The check that no input lies inside a file of the run follows the links inside the input. An input whose tables are
+  links into a results directory lost them when that directory was cleared for a new run.
+- `justification.json` keeps its file mode when it is replaced. Another file with the name of the temporary record is no
+  longer overwritten.
+- The solution-noise loss of a band split is weighted by the model power of the half it is evaluated on, as the
+  coherence is. The two halves differ for an odd number of channels, so the interval of a stage can change.
+- Two integrations of short scans can no longer share a cell of the time grid when both start half an integration off it.
+- The antennas of the jackknife are those with weight on the evaluated rows. Fully flagged antennas were counted.
+- Per-antenna intervals: antennas without a baseline path to the reference antenna get no S/N and no part in the mean
+  phase. Rounding could give them a finite S/N.
+- The check of the model column looks at cross-correlations only.
+- A failed `split` stops the run instead of recording the incomplete MS as a result, and an MS of an earlier attempt that
+  cannot be removed is no longer used in its place.
+- Links left by an earlier run at the names of the final image and FITS file are found and replaced, also when their
+  target is gone.
+- The on-source time counts the field that is used when the field is chosen automatically or its name is shared.
+- The amplitude stage run on its own finds a reference antenna given by name among the antennas of the selected field.
+- When only one field fails with the spectral windows combined, the reason names that field.
 
 ### Documentation
 
