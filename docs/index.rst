@@ -4,23 +4,45 @@ AJISAI
 **Automated Justification-based Imaging and Self-calibration for ALMA Infrastructure**
 
 AJISAI 0.3.4 automates imaging and self-calibration of ALMA continuum
-data with CASA. See :doc:`installation` for setup and :doc:`quickstart`
-for a first run.
+data with CASA. By default it chooses the solution intervals from your
+data, tests every phase correction on data that the solution has not seen,
+and stops when a round no longer helps.
 
-1. Supply the measurement set path in ``vis``. AJISAI combines fixed
-   defaults with settings derived from the data.
-2. Review the configuration, measurements and reasons for key decisions
-   in ``justification.json``.
-3. By default, trial phase gains are tested on the other half of the
-   integrations, or of the band when available for short scans. The sky
-   model uses both halves. The loss-corrected score must reach −2σ in
-   stage 1 and exceed 1σ in later stages, with finite uncertainty.
-   From stage 2, a drop in dynamic range vetoes the correction when both
-   images have a finite measurement.
+.. figure:: _static/how_loop.png
+   :alt: Interval choice and image checks in phase stages 2 and 3
+   :target: how_it_works.html
+   :width: 100%
 
-For reproducible decisions, keep the data, configuration, software
-environment and masks fixed. See :doc:`design` for the selection rules
-and the alternative ``SelfcalSchedule(mode="fixed")``.
+   Main phase stages 2 and 3. :doc:`how_it_works` explains each step with
+   figures and equations.
+
+New here? Read :doc:`installation` for setup, :doc:`quickstart` for a
+first run and :doc:`how_it_works` for the method.
+:doc:`tutorials/index` has a complete reduction of public data.
+
+Before the first run, check that ``DATA`` contains calibrated
+visibilities, flag bad data and exclude unwanted line channels. Check the
+field ID as well. By default AJISAI uses the lowest populated ID.
+
+How AJISAI tests a phase correction
+-----------------------------------
+
+1. AJISAI makes an initial CLEAN model. It uses the model and the
+   visibility weights to predict which solution intervals have enough
+   signal.
+2. It solves on one half of the integrations and measures how well the
+   gains align the other half with the model. Then it swaps the halves.
+   Short scans can use frequency halves. The model uses both halves.
+3. The loss-corrected score estimates the gain in coherent signal. It
+   allows for the extra noise of solving on half the data.
+   Stage 1 allows a small loss. Later phase stages require an improvement
+   exceeding its uncertainty. From stage 2 a fall in peak/RMS vetoes
+   the correction when both measurements are finite.
+
+See :doc:`design` for the decision rules. Use :doc:`outputs` to match a
+stage in ``selfcal_summary.png`` to its reason in ``justification.json``.
+Keep the data, configuration, software environment and masks together
+to repeat a reduction.
 
 
 Minimal example
@@ -33,7 +55,7 @@ Minimal example
    cfg = AJISAIConfig(vis="/path/to/data.ms")
    aj = AJISAI(cfg).run()
 
-   print(aj.best_image)              # CLEAN image of the last accepted stage
+   print(aj.best_image)              # selected stage, including stage 0
    print(aj.best_metric_value)       # dynamic range with the default settings
    print(aj.justification)           # run record
 
@@ -44,6 +66,7 @@ Minimal example
 
    installation
    quickstart
+   how_it_works
 
 .. toctree::
    :maxdepth: 2
@@ -58,6 +81,7 @@ Minimal example
    :caption: Reference
 
    api/index
+   implementation_notes
    versioning
 
 .. toctree::

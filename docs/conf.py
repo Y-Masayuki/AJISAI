@@ -93,6 +93,7 @@ napoleon_use_rtype = True
 myst_enable_extensions = [
     "colon_fence",      # ::: code blocks (alternative to triple-backtick)
     "deflist",          # definition lists
+    "dollarmath",       # $...$ and $$...$$ equations
     "fieldlist",        # field lists
     "substitution",     # variable substitution
     "tasklist",         # GitHub-style task lists
@@ -125,6 +126,7 @@ intersphinx_mapping = {
 # ---------------------------------------------------------------------------
 html_theme = "sphinx_rtd_theme"
 html_static_path = ["_static"]
+html_css_files = ["custom.css"]
 html_title = f"AJISAI {release}"
 html_short_title = "AJISAI"
 html_show_sourcelink = True

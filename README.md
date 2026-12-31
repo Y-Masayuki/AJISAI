@@ -16,21 +16,30 @@ data in CASA. Its name comes from the Japanese word for hydrangea (紫陽花).
 2. **Trace the decisions.** `justification.json` contains the configuration,
    measurements and reasons for key choices such as the reference antenna,
    image geometry and solution intervals.
-3. **Check phase candidates on held-out data.** With the default schedule,
-   trial gains are fitted on even integrations and tested on odd ones,
-   and vice versa (on band halves when available for short scans).
-   The sky model uses both halves. The loss-corrected score must reach
-   −2σ in stage 1 and exceed 1σ in later stages, with finite uncertainty.
-   From stage 2 a fall in image dynamic range vetoes a stage when both
-   values are finite.
+3. **Check phase corrections on held-out data.** AJISAI solves trial gains
+   on every other integration and measures how well they align the
+   integrations in between with the sky model. Then it swaps the halves.
+   Short scans can use halves of the band. The sky model uses both halves.
+   The loss-corrected score estimates the gain in coherent signal, allowing
+   for the extra noise of solving on half the data. Its uncertainty σ comes
+   from leaving out one antenna at a time. It is not the noise of the image.
+   The first stage lines up the execution blocks and may lose up to 2σ.
+   Later stages must gain more than 1σ. From stage 2 a fall in image
+   dynamic range also rejects a stage.
 
 Automatic grouping prefers separate spectral windows in stage 1. If the
 predicted signal-to-noise test (G1) fails, AJISAI combines the windows
 and tries G1 again. Shorter intervals start with combined windows.
 Held-out tests can favour separate windows or basebands.
 The automated rules are deterministic for fixed data, configuration,
-software versions and mask inputs. The [design guide](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/design.md)
-explains the rules.
+software versions and mask inputs.
+
+![Main phase stages 2 and 3](https://raw.githubusercontent.com/Y-Masayuki/AJISAI/main/docs/_static/how_loop.png)
+
+[How AJISAI works](https://ajisai.readthedocs.io/en/latest/how_it_works.html)
+explains the method with figures and equations. The
+[design guide](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/design.md)
+explains the decision rules.
 
 AJISAI reads the input MS and works on copies. Accepted stages keep
 their MSs. The default phase product is `final_selfcal.ms` (DATA only).
@@ -66,11 +75,11 @@ and [output records](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/outputs
 
 ## Example results: TW Hya Band 7 demo
 
-To verify the pipeline end-to-end, AJISAI was run on the public
+The demo uses the public
 [ALMA TW Hya Band 7 dataset](https://casaguides.nrao.edu/index.php?title=First_Look_at_Imaging_CASA_6)
-(Project 2011.0.00340.S) via `examples/run_twhya_demo.py`. The figures and
-numbers below come from AJISAI 0.3.1 with the default settings
-(`SelfcalSchedule(mode="data")`) and CASA 6.7.4.8.
+(Project 2011.0.00340.S) and the default data schedule.
+Run `examples/run_twhya_demo.py` with the `main` branch (the next
+release, 0.3.5) and CASA 6.7.6.14 to reproduce the example.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Y-Masayuki/AJISAI/main/docs/_static/selfcal_summary.png" alt="TW Hya self-cal summary" width="500"/>
@@ -78,23 +87,25 @@ numbers below come from AJISAI 0.3.1 with the default settings
 
 | metric           | no self-cal   | stage 3 (best) | change                    |
 | ---------------- | ------------- | -------------- | ------------------------- |
-| Dynamic range    | 95.35         | 209.11         | **2.19x up**              |
-| Peak [mJy/beam]  | 322.41        | 348.29         | +25.89 mJy (+8.0%)        |
-| RMS  [uJy/beam]  | 3381.38       | 1665.62        | **2.03x down**            |
+| Dynamic range    | 95.35         | 209.72         | **2.20x up**              |
+| Peak [mJy/beam]  | 322.41        | 347.90         | +25.50 mJy (+7.9%)        |
+| RMS  [uJy/beam]  | 3381.38       | 1658.93        | **2.04x down**            |
 | Beam [arcsec]    | 0.559 x 0.415 | 0.559 x 0.415  | unchanged                 |
 
-Three phase stages were applied: one solution per execution block
-(stage 1), then solution intervals of 42.34 s (stage 2) and 187.5 s
+Three phase stages were applied: one interval per execution block
+(stage 1), then solution intervals of 72.58 s (stage 2) and 187.5 s
 (stage 3), both chosen from the data and accepted on the held-out
 integrations. This single-window dataset reached the main loop limit.
 There was no constants stage. Stage 3 was the last accepted stage.
 Amplitude calibration was off (`amplitude="never"`). The final CLEAN
-stopped at 2 sigma_th (3.17 mJy) with dynamic range 217.79,
-peak 347.86 mJy/beam, RMS 1597.24 uJy/beam. The thermal noise sigma_th
+stopped at 2 sigma_th (3.17 mJy) with dynamic range 218.03,
+peak 347.41 mJy/beam, RMS 1593.44 uJy/beam. The thermal noise sigma_th
 (1.585 mJy/beam) is measured on the `(XX-YY)/2` dirty image with its copy of
 the Stokes I image removed: in this dataset that image holds 0.107 times
 Stokes I (see the
 [tutorial](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/tutorials/twhya.md)).
+The [tutorial](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/tutorials/twhya.md#compare-your-run-with-the-reference)
+says how to compare your run with these numbers and what the run costs.
 
 In this run, `selfcal_images.png` shows the initial CLEAN and three
 phase images on a shared colour scale. The top row is linear. The bottom
@@ -113,8 +124,7 @@ antennas (out of 26) that passed the flag-fraction threshold (<25%):
 </p>
 
 The TW Hya examples include [per-stage metrics](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/_static/metrics.csv)
-and [the run record](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/_static/justification.json). The record uses
-example paths and omits the original timestamps. See the
+and [the run record](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/_static/justification.json). See the
 [TW Hya tutorial](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/tutorials/twhya.md) for the full walk-through.
 
 ## Quick start

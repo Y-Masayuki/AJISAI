@@ -182,7 +182,7 @@ protostellar and protoplanetary disks from the eDisk [@ohashi2023] and DSHARP
 [@andrews2018] programmes. The public TW Hya demonstration
 (`examples/run_twhya_demo.py`, project 2011.0.00340.S) runs in under a minute
 on one server: three phase stages are accepted on held-out data and the
-dynamic range rises from 95 to 209, as in the committed reference outputs.
+dynamic range rises from 95 to 210, as in the committed reference outputs.
 The software is MIT-licensed, archived on Zenodo, documented on Read the
 Docs and tested in continuous integration; CASA tests on simulated data
 check, among other things, that the input is left unchanged.
