@@ -76,6 +76,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
+from . import commonphase as _cp
+
 # ============================================================================
 # Rules (every number is pinned by tests/test_solint.py)
 # ============================================================================
@@ -508,8 +510,9 @@ class VisSummary:
         One phase per row (``phi0``) is exact for phase corrections that both parallel hands share. After a table per
         polarisation the hands differ, and one phase leaves an error that grows with their difference and with the
         noise of a row. With the sums per hand in both states (``S_hand``, ``y_hand``) each hand is brought back by its
-        own phase before the hands are added, which is exact again. The correction is taken as constant over
-        the channels of a spw; the slope that 'linearPD' gives it is the bandwidth over the frequency times the phase.
+        own phase before the hands are added, which is exact again. A hand whose channels sum to exactly zero has no
+        phase of its own and takes that of the row. The correction is taken as constant over the channels of a spw; the
+        slope that 'linearPD' gives it is the bandwidth over the frequency times the phase.
         """
         if self.S is None or state0.S is None:
             raise ValueError("phase tracking needs the S sums of both states")
@@ -523,7 +526,7 @@ class VisSummary:
             raise ValueError("phase tracking per hand needs the S sums per hand of both states")
         back = state0.S_hand * np.conj(self.S_hand)
         size = np.abs(back)
-        back = np.where(size > 0, back / np.where(size > 0, size, 1.0), 1.0)
+        back = np.where(size > 0, back / np.where(size > 0, size, 1.0), np.exp(1j * self.phi0))
         self._y0 = (self.y_hand * back).sum(axis=0)
         if self.y_half_hand is not None:
             self._y0_half = (self.y_half_hand * back[None]).sum(axis=1)
@@ -2295,6 +2298,8 @@ class StageSolve:
     per_antenna: Optional[List[Optional[Dict[str, Any]]]] = None
     # Pairs (observation, spw) without a row in the stage's table: they kept the previous stage's correction
     left: Tuple[Tuple[int, int], ...] = ()
+    # The table holds a solution per polarisation (gaintype 'G'), gated with the S/N of one hand
+    per_polarisation: bool = False
 
 
 def _solve_units_scaled(vs: VisSummary, units: Units, y: np.ndarray, P: np.ndarray, rows: np.ndarray,
@@ -2344,8 +2349,8 @@ def _scaled_apply(vs: VisSummary, combine_spw) -> Optional[np.ndarray]:
 def _train_solution(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], combine_spw,
                     split: Split, base_phase: np.ndarray, s_rows: np.ndarray,
                     refant: Optional[int], minblperant: int, gate: bool = True,
-                    gate_from: Optional[Tuple[VisSummary, np.ndarray]] = None
-                    ) -> Tuple[np.ndarray, np.ndarray]:
+                    gate_from: Optional[Tuple[VisSummary, np.ndarray]] = None,
+                    per_polarisation: bool = False) -> Tuple[np.ndarray, np.ndarray]:
     """Solve ``cand`` on the training rows of ``split`` on top of ``base_phase``.
 
     Returns the per-row phase ``psi_1 - psi_2`` (all rows) and its mask.
@@ -2357,6 +2362,8 @@ def _train_solution(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], combin
     'linearPD' scales it.
     ``gate_from=(vs_g, s_rows_g)``: G1 from another summary of the same rows (another model), as when a stage is
     solved again with the eligibility of its first solve (``model_resolve_compare``).
+    ``per_polarisation``: the stage was solved per polarisation, so G1 is that of one hand, the predicted SNR / sqrt 2;
+    the solutions stay those of the summed hands.
     """
     units_tr = solution_units(vs, geom, cand, combine_spw, rows=split.train)
     stage = _stage_calculations(geom, vs)
@@ -2370,9 +2377,9 @@ def _train_solution(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], combin
     good = valid
     if gate:
         gvs, gs = (vs, s_rows) if gate_from is None else gate_from
-        snr_full = _full_snr(gvs, geom, units_tr, gs)
+        snr_full = _full_snr(gvs, geom, units_tr, gs) / (math.sqrt(2.0) if per_polarisation else 1.0)
         good = good & (snr_full >= G1_SNR_MIN)
-    d, ok = apply_units(vs, units_tr, ph, good, cand.get("interp", "linear"))
+    d, ok = apply_units(vs, units_tr, _cp.centered(ph, good), good, cand.get("interp", "linear"))
     return (d if f is None else f * d), ok
 
 
@@ -2392,7 +2399,7 @@ def full_solution(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], combine_
         ph, valid = _solve_units_scaled(vs, units, vs.y, vs.P, rows, refant, minblperant, f)
     gvs, gs = (vs, s_rows) if gate_from is None else gate_from
     good = valid & (unit_snr(gvs, units, gs) >= G1_SNR_MIN)
-    d, ok = apply_units(vs, units, ph, good, cand.get("interp", "linear"))
+    d, ok = apply_units(vs, units, _cp.centered(ph, good), good, cand.get("interp", "linear"))
     return (d if f is None else f * d), ok
 
 
@@ -2410,7 +2417,7 @@ def _reference_phase(chain: List[StageSolve], geom: Geometry, combine_spw: bool,
                                                refant, minblperant)
         else:
             dphi, ok = _train_solution(st.state, geom, st.cand, mode, split, base, st.s_rows,
-                                       refant, minblperant)
+                                       refant, minblperant, per_polarisation=st.per_polarisation)
         for o, w in st.left:
             dphi = np.where((st.state.obs == o) & (st.state.spw == w), 0.0, dphi)
         base = base + dphi
@@ -2437,6 +2444,7 @@ def _train_solution_per_antenna(vs: VisSummary, geom: Geometry, assign: Sequence
         key = (c["kind"], c.get("n_int"), c.get("gaincal_solint"), c.get("interp", "linear"))
         groups.setdefault(key, []).append(a)
         cand_of[key] = c
+    solves = []
     for key, ants in groups.items():
         c = cand_of[key]
         units_tr = solution_units(vs, geom, c, combine_spw, rows=split.train)
@@ -2445,11 +2453,16 @@ def _train_solution_per_antenna(vs: VisSummary, geom: Geometry, assign: Sequence
         else:
             ph, valid = _solve_units_scaled(vs, units_tr, y_tr, P, split.train, refant, minblperant, f)
         good = valid & (unit_snr(vs, units_tr, s_rows) >= G1_SNR_MIN)
+        member = np.zeros(vs.n_ant, bool)
+        member[ants] = True
+        solves.append((c, units_tr, ph, valid, good, member))
+    centered = _cp.centered_stage([_cp.unit_keys(vs, u) for _, u, _, _, _, _ in solves],
+                                  [u.time for _, u, _, _, _, _ in solves], [x[2] for x in solves],
+                                  [x[3] for x in solves], [x[4] & x[5] for x in solves])
+    for (c, units_tr, _, _, good, member), ph in zip(solves, centered):
         lo, hi, fr = _row_weights(vs, units_tr, c.get("interp", "linear"))
         p1, ok1 = _row_values(ph, good, lo, hi, fr, vs.a1, phase=True)
         p2, ok2 = _row_values(ph, good, lo, hi, fr, vs.a2, phase=True)
-        member = np.zeros(vs.n_ant, bool)
-        member[ants] = True
         th1 = np.where(member[vs.a1], np.where(ok1, p1, 0.0), th1)
         th2 = np.where(member[vs.a2], np.where(ok2, p2, 0.0), th2)
     d = th1 - th2

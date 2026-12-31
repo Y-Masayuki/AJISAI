@@ -13,6 +13,7 @@ settings and :doc:`../outputs` for the run records.
    ajisai
    solint
    mlphase
+   commonphase
    perant
    ampstage
    convergence
@@ -27,6 +28,7 @@ Module index
 * :mod:`ajisai.core`
 * :mod:`ajisai.solint`
 * :mod:`ajisai.mlphase`
+* :mod:`ajisai.commonphase`
 * :mod:`ajisai.perant`
 * :mod:`ajisai.ampstage`
 * :mod:`ajisai.convergence`

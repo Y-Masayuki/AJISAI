@@ -8,6 +8,7 @@ acceptance floor, and the stage logic on simulated phase screens. No CASA.
 """
 from __future__ import annotations
 
+import itertools
 import math
 
 import numpy as np
@@ -1278,3 +1279,35 @@ def test_snr_rate_spws_at_disjoint_times_add_their_times():
     # same total information; twice the time with data: the rate falls by sqrt(2)
     assert r_dis == pytest.approx(np.sqrt(2 * 10 * 3 * 4.0 / (20 * 6.0)))
     assert r_dis == pytest.approx(r_sim / math.sqrt(2.0))
+
+
+def test_the_replay_of_a_stage_per_polarisation_gates_each_hand():
+    """A table per polarisation is gated with the S/N of one hand. An antenna between the two gates is in no table, so
+    its phase must not enter the mean phase of the replayed stage either."""
+    t, a, b = np.array([(t, a, b) for t in range(4) for a, b in itertools.combinations(range(6), 2)]).T
+    power = np.where(b == 5, 0.8, np.where(b == 4, 2.05, 16.0))
+    phase = np.deg2rad([0.0, 0.0, 0.0, 0.0, 90.0, 0.0])
+    vs = so.VisSummary(6.0 * t, 0 * t, 0 * t + 1, 0 * t, a, b, power * np.exp(1j * (phase[a] - phase[b])), power,
+                       list("ABCDEF"), interval=np.full(t.size, 6.0))
+    geom = so.geometry(vs)
+    split = so.make_splits(vs, geom, "time")[0]
+    cand = dict(kind="eb", gaincal_solint="inf", label="eb")
+    snr = so.gate_table(vs, geom, cand, np.ones(t.size), "spw").snr[0]
+    assert snr[4] > so.G1_SNR_MIN > snr[4] / np.sqrt(2) and snr[5] < so.G1_SNR_MIN < snr[0] / np.sqrt(2)
+    end = (a == 0) & (b == 5)                                    # antenna 5 has no solution: antenna 0's own correction
+    out = {}
+    for hands in (False, True):
+        st = so.StageSolve(1, cand, vs, np.ones(t.size), 0.0, combine_spw="spw", per_polarisation=hands)
+        out[hands] = so._reference_phase([st], geom, "spw", split, 0, 4)[end]
+    np.testing.assert_allclose(out[True], 0.0, atol=1e-9)
+    assert np.all(np.abs(out[False]) > 0.1)
+
+
+def test_a_hand_whose_channels_sum_to_zero_follows_the_row():
+    """The sum of a hand can vanish while its product with the model does not. The phase of the row is then used."""
+    data = np.array([[1.0, -1.0], [1.0, 1.0]], complex)[..., None]
+    model = np.array([[1.0, 2.0], [1.0, 2.0]], complex)[..., None]
+    before, now = _two_hand_state(data, model), _two_hand_state(1j * data, model)
+    want = [before.y0(h) for h in (None, 0, 1)]
+    now.track_phase(before)
+    np.testing.assert_allclose([now.y0(h) for h in (None, 0, 1)], want, atol=1e-12)

@@ -135,6 +135,7 @@ def _data_run(tmp_path, monkeypatch, state0, gaincal=None, n_gated=2, refant_id=
         return {"table": caltable, "n_rows": 40, "n_flagged": n_gated, "unmatched": 0,
                 "per_antenna": {"A00": n_gated}}
     aj._gate_caltable = gate
+    monkeypatch.setattr(core, "remove_common_phase", lambda *a, **kw: {})        # no tables on disk
     # stage 0 (made by _make_initial_clean in a real run)
     aj.metrics.append({"iteration": 0, "status": "ok", "dynamic_range": 50.0,
                        "image_path": "clean_iter0.image", "fits_path": "clean_iter0.fits"})
@@ -270,6 +271,7 @@ def test_spwmap_comes_from_the_labels_gaincal_wrote(tmp_path, monkeypatch):
         return {"n_rows": 40, "n_flagged": 0}
 
     aj._gate_caltable = gate
+    monkeypatch.setattr(core, "remove_common_phase", lambda *a, **kw: {})        # no tables on disk
     aj.metrics.append({"iteration": 0, "status": "ok", "dynamic_range": 50.0,
                        "image_path": "clean_iter0.image", "fits_path": "clean_iter0.fits"})
     aj._add_stage({"stage": 0, "label": "no_selfcal", "status": "ok", "data_ms": vis,

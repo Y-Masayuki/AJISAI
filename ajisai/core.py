@@ -57,7 +57,7 @@ import warnings
 from dataclasses import asdict, dataclass, field as _dc_field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -105,6 +105,7 @@ from .ms_utils import (
     get_antenna_ids_with_rows,
     get_antenna_flag_counts,
     visibility_weight_blocks,
+    weight_column_queries,
     flag_fractions_by_id,
     get_dish_diameter_m,
     pick_cell_imsize,
@@ -133,6 +134,7 @@ from .ms_utils import (
 )
 _HAS_MS_UTILS = True
 # Data-driven solution intervals (pure numpy).
+from .commonphase import remove_common_phase
 from . import solint as _solint
 from . import mlphase as _mlphase
 from . import perant as _perant
@@ -2235,7 +2237,7 @@ class MSCopyError(StorageError):
 #: EIO, ENOSPC, EDQUOT, EROFS
 IO_FAILURE_ERRNOS = (5, 28, 122, 30)
 #: message parts of the same failures as CASA words them (it often raises a bare RuntimeError)
-IO_FAILURE_MESSAGES = ("No space left on device", "Directory::create", "Disk quota exceeded",
+IO_FAILURE_MESSAGES = ("Input/output error", "No space left on device", "Directory::create", "Disk quota exceeded",
                        "Read-only file system")
 #: "[Errno 28]" (Python), "errno=28" (casacore), "errno: 28"; not a name such as errno28.ms
 _ERRNO_IN_TEXT = re.compile(r"\[errno\s+(\d+)\]|\berrno\s*[=:]\s*(\d+)", re.IGNORECASE)
@@ -5458,6 +5460,8 @@ Infrastructure
                 )
                 return
 
+            common_phase = remove_common_phase([caltable], tmp_vis) if step.calmode != "a" else None
+
             # === plot the gain table (justification artifact) ===
             self._plot_gain_table(str(caltable), idx, step)
 
@@ -5468,6 +5472,8 @@ Infrastructure
 
             # === applycal on the copy, then split corrected -> stage MS ===
             selection = {"refant_id": self._derived.get("refant_id"), "casa_references": self._casa_references}
+            if common_phase is not None:
+                selection["common_phase"] = common_phase
             _stage_diagnostics(selection, tmp_vis, field_id, [(str(caltable), {"global": cfg.gaincal.spwmap})],
                                cfg.gaincal.applycal_interp, {})
             spwmap = [int(x) for x in cfg.gaincal.spwmap]
@@ -5758,7 +5764,7 @@ Infrastructure
         try:
             st = read_vis_summary(str(vis), fid, band_halves=want, per_hand=per_hand)
         except RuntimeError as e:   # a spw with one channel: no band halves, so no z_cv for the ML gate
-            if sc["halves"] or not sc.get("ml"):
+            if is_io_failure(e) or sc["halves"] or not sc.get("ml"):
                 raise
             sc["ml"] = False
             sc["ml_unavailable"] = (f"the band cannot be halved ({e}): no cross-validated z_cv for the ML gate; "
@@ -5775,6 +5781,8 @@ Infrastructure
                     sc["halves"] = True
                     geom = _solint.geometry(st)
                 except RuntimeError as e:   # a spw with one channel: no band halves
+                    if is_io_failure(e):
+                        raise
                     sc["split_note"] = (f"scans have fewer than {_solint.BAND_SPLIT_BELOW_NINT} "
                                         f"integrations but the band cannot be halved ({e}); "
                                         f"G2 uses the even/odd split")
@@ -6143,7 +6151,7 @@ Infrastructure
                               "nterms": prev_nterms,
                               "reffreq_hz": self._derived.get("good_vis_model_reffreq_hz")}
             else:
-                _copy_ms(prev_vis, tmp_vis)
+                self._stage_copy(k, prev_vis, tmp_vis, lost)
                 copied = True
                 model_info = self._predict_model(tmp_vis, prev_base, prev_nterms)
                 read_vis = tmp_vis
@@ -6238,7 +6246,7 @@ Infrastructure
             label = f"phase_{cand['label']}"
             step = SelfcalStep("p", cand["gaincal_solint"], label=label)
             if not copied:
-                _copy_ms(prev_vis, tmp_vis)
+                self._stage_copy(k, prev_vis, tmp_vis, lost)
                 copied = True
 
             def solve_casa_table(table, c, minsnr=None):
@@ -6343,6 +6351,8 @@ Infrastructure
                     warnings.warn(f"[AJISAI] stage {k}: {selection['reason']}. The stage is not applied")
                 self._record_unapplied_stage(k, selection)
                 return "stop", selection["reason"]
+            selection["common_phase"] = remove_common_phase(tables, tmp_vis,
+                                                            combined_spw=_solint.spw_mode(mode) == "all")
             self._plot_gain_table(str(caltable), k, step)
             # Build the spwmap from the labels gaincal wrote, per baseband when applicable.
             maps = self._data_spwmap(state, str(caltable), mode, histories.get(str(caltable)))
@@ -6547,7 +6557,8 @@ Infrastructure
             sc["per_polarisation_applied"] = True
         sc["chain"].append(_solint.StageSolve(k, cand, state, rec["_"]["s_rows"],
                                               float(rec["_"]["chosen_corr"]), combine_spw=mode,
-                                              per_antenna=per_antenna_assign, left=tuple(sorted(missing))))
+                                              per_antenna=per_antenna_assign, left=tuple(sorted(missing)),
+                                              per_polarisation=gaintype == "G"))
         sc["pending_g3"] = {"stage": k,
                             "before": _solint.g3_short_baseline_ratio(state, s_rows=rec["_"]["s_rows"]),
                             "s": {int(w): v for w, v in rec["measured"]["s"].items()},
@@ -6771,6 +6782,14 @@ Infrastructure
         return {"n_solutions": n_solutions, "tables": tables, "per_antenna_assign": assign_out,
                 "gate_info": gate_info, "snr_casa": snr_casa, "histories": histories}
 
+    @staticmethod
+    def _stage_copy(k: int, source, copy, lost: Optional[Dict[str, Any]]) -> None:
+        """Copy the MS a stage works on. The copy of a second attempt (``lost``) is compared with its source before
+        anything reads it: the evaluation of a damaged copy can end the stage without a solve."""
+        _copy_ms(source, copy)
+        if lost is not None:
+            _require_equal_copy(k, source, compare_ms_copy(source, copy))
+
     def _check_solutions(self, k: int, selection: Dict[str, Any], cand: Dict[str, Any], gaintype: str, mode,
                          bb_groups, tables: Sequence[str], n_returned: int, ml_stage: bool, source, copy,
                          model_in_copy: bool, field_id, lost: Optional[Dict[str, Any]]) -> Dict[Tuple[int, int], bool]:
@@ -6780,10 +6799,10 @@ Infrastructure
         Two losses count: no solution at all although the predicted median SNR reaches ``minsnr``, and no row for an
         observation (or some of its spws) whose usable data have baselines enough. At the first loss the values of the
         copy are compared with those of its source and :class:`_SolveAgain` starts the stage once more from a new copy.
-        At the second loss a copy that differs stops the run (:class:`MSCopyError`). With an equal copy the loss is
-        gaincal's answer: ``selection["empty_solve"]`` ("rejected", the caller rejects the stage) or
-        ``selection["missing_observations"]`` (the stage is applied to the other data). Rows whose solutions were
-        returned and then flagged by the gates are no loss.
+        That second copy was compared when it was made (:meth:`_stage_copy`) and is compared again after its solve, also
+        when it gave all solutions; one that differs stops the run (:class:`MSCopyError`). With an equal copy a second loss is gaincal's answer: ``selection["empty_solve"]``
+        ("rejected", the caller rejects the stage) or ``selection["missing_observations"]`` (the stage is applied to
+        the other data). Rows whose solutions were returned and then flagged by the gates are no loss.
         """
         g = self.cfg.gaincal
         predicted = float(cand["g1"]["snr_median"]) / (math.sqrt(2.0) if gaintype == "G" else 1.0)
@@ -6805,27 +6824,25 @@ Infrastructure
                 return basebands.get(w, (w,))[0] if bb_groups else "all" if _solint.spw_mode(mode) == "all" else w
             missing = _missing_solutions(source, tables, serves, group, field_id, g.minblperant)
         again = empty or any(missing.values())
+        if again or lost is not None:
+            comparison = compare_ms_copy(source, copy, skip=("MODEL_DATA", "CORRECTED_DATA") if model_in_copy else ())
         if again:
-            skip = ("MODEL_DATA", "CORRECTED_DATA") if model_in_copy else ()
             def values(ms):
                 try:
                     return _usable_values(ms, field_id)
                 except RuntimeError as e:             # a copy that cannot be read; the comparison names the columns
+                    if is_io_failure(e):
+                        raise
                     return {"error": f"{type(e).__name__}: {e}"}
 
             attempt = {"solutions": int(n_returned),
                        "missing": [{"observation": o, "spw": w} for (o, w), x in missing.items() if x],
-                       "comparison": compare_ms_copy(source, copy, skip=skip),
+                       "comparison": comparison,
                        "copy": values(copy), "source": values(source)}
             if lost is None:
                 raise _SolveAgain(attempt)
-            comparison = attempt["comparison"]
-            if not comparison["same"]:
-                raise MSCopyError(errno.EIO, (
-                    f"[AJISAI] stage {k}: gaincal lost solutions that the data predict, twice, and the copy it read "
-                    f"differs from its source {source} in " + ", ".join(comparison["columns"]
-                                                                        + comparison["subtables"])))
         if lost is not None:
+            _require_equal_copy(k, source, comparison)
             outcome = "rejected" if empty else "partial" if again else "solved_again"
             selection["empty_solve"] = {"outcome": outcome, "attempts": [lost] + ([attempt] if again else [])}
             self.justification.setdefault("selfcal", {}).setdefault("empty_solves", []).append(
@@ -6942,9 +6959,12 @@ Infrastructure
             out.update(applied=False, reason="the common EB solve kept no solution: the parts are solved on their own")
             return out
         g_c = self._gate_caltable(str(common), state, cand, s_rows, "all")
+        # pre-applied in the solve of the parts, so before it
+        g_c["common_phase"] = remove_common_phase([common], tmp_vis)
         m_c = self._data_spwmap(state, str(common), "all")
         out["common"] = {"table": str(common), "solint": cand["gaincal_solint"], "combine": comb,
-                         "n_solutions": int(n_c - g_c.get("n_flagged", 0)), "spwmap": m_c}
+                         "n_solutions": int(n_c - g_c.get("n_flagged", 0)), "spwmap": m_c,
+                         "common_phase": g_c["common_phase"]}
         tables: List[Tuple[str, Optional[Dict[str, Any]]]] = [(str(common), m_c)]
         c2 = None
         try:
@@ -6967,10 +6987,12 @@ Infrastructure
                                           step=step, field_id=field_id, refant=refant, combine=comb2, gaintype="T")
             if ok_p:
                 g_p = self._gate_caltable(str(pre), state, c2, s_rows, "all")
+                g_p["common_phase"] = remove_common_phase([pre], tmp_vis)
                 m_p = self._data_spwmap(state, str(pre), "all")
                 tables.append((str(pre), m_p))
                 out["prefix"] = {"table": str(pre), "candidate": c2["label"], "solint": c2["gaincal_solint"],
                                  "combine": comb2, "n_solutions": int(n_p - g_p.get("n_flagged", 0)), "spwmap": m_p,
+                                 "common_phase": g_p["common_phase"],
                                  "reason": why}
             else:
                 out["prefix"] = {"candidate": c2["label"], "table": None, "reason": "the T_pre solve kept no solution"}
@@ -9558,34 +9580,47 @@ def _data_pairs(vis, field_id=None) -> set:
     return out
 
 
-def _baseline_sets(vis, field_id, pairs) -> Dict[Tuple[int, int], set]:
+def _baseline_sets(vis, field_id, pairs) -> Tuple[Dict[Tuple[int, int], set], Dict[Tuple[int, int], set]]:
     """Per pair (observation, spw) the baselines (antenna 1 < antenna 2) with an unflagged sample of positive
-    weight."""
+    weight: that of WEIGHT_SPECTRUM where its cell is defined, else of WEIGHT, as in the visibility summary. First
+    those with such a sample in any correlation, then those with one in a parallel hand, from which gaincal solves."""
     out: Dict[Tuple[int, int], set] = {p: set() for p in pairs}
+    parallel: Dict[Tuple[int, int], set] = {p: set() for p in pairs}
     tb = casatools.table()
     tb.open(os.path.join(str(vis), "DATA_DESCRIPTION"))
     try:
         spw_of = np.asarray(tb.getcol("SPECTRAL_WINDOW_ID"), int)
+        pol_of = np.asarray(tb.getcol("POLARIZATION_ID"), int)
+    finally:
+        tb.close()
+    tb.open(os.path.join(str(vis), "POLARIZATION"))
+    try:
+        hands = {int(p): np.isin(np.asarray(tb.getcell("CORR_TYPE", int(p))).ravel(), _solint.PARALLEL_HANDS)
+                 for p in np.unique(pol_of)}
     finally:
         tb.close()
     tb.open(str(vis))
     try:
-        for o, w in sorted(out):
-            ids = ",".join(str(int(i)) for i in np.flatnonzero(spw_of == w))
-            where = f"OBSERVATION_ID=={o} && DATA_DESC_ID IN [{ids}] && ANTENNA1!=ANTENNA2 && !FLAG_ROW"
-            sel = tb.query(where + ("" if field_id in (None, "") else f" && FIELD_ID=={int(field_id)}"))
-            try:
-                for start, n in _row_blocks(sel, ["FLAG"]):
-                    use = ~np.asarray(sel.getcol("FLAG", start, n), bool).all(axis=1)          # (polarization, row)
-                    weight = np.asarray(sel.getcol("WEIGHT", start, n), float)
-                    use = (use & np.isfinite(weight) & (weight > 0)).any(axis=0)
-                    a1, a2 = (np.asarray(sel.getcol(c, start, n))[use] for c in ("ANTENNA1", "ANTENNA2"))
-                    out[o, w].update(zip(np.minimum(a1, a2).tolist(), np.maximum(a1, a2).tolist()))
-            finally:
-                sel.close()
+        for o, w, d in sorted((o, w, int(d)) for o, w in out for d in np.flatnonzero(spw_of == w)):
+            where = f"OBSERVATION_ID=={o} && DATA_DESC_ID=={d} && ANTENNA1!=ANTENNA2 && !FLAG_ROW"
+            where += "" if field_id in (None, "") else f" && FIELD_ID=={int(field_id)}"
+            for query, column in weight_column_queries(tb.colnames(), where):
+                sel = tb.query(query)
+                try:
+                    for start, n in _row_blocks([sel], ["FLAG", column]):
+                        weight = np.asarray(sel.getcol(column, start, n), float)
+                        if weight.ndim == 2:                                             # (polarization, row)
+                            weight = weight[:, None, :]
+                        use = ~np.asarray(sel.getcol("FLAG", start, n), bool)
+                        use = (use & np.isfinite(weight) & (weight > 0)).any(axis=1)     # (polarization, row)
+                        a1, a2 = (np.asarray(sel.getcol(c, start, n)) for c in ("ANTENNA1", "ANTENNA2"))
+                        for sets, rows in ((out, use.any(axis=0)), (parallel, use[hands[int(pol_of[d])]].any(axis=0))):
+                            sets[o, w].update(zip(np.minimum(a1, a2)[rows].tolist(), np.maximum(a1, a2)[rows].tolist()))
+                finally:
+                    sel.close()
     finally:
         tb.close()
-    return out
+    return out, parallel
 
 
 def _solvable(baselines, minblperant: int) -> bool:
@@ -9623,7 +9658,7 @@ def _missing_solutions(vis, tables: Sequence[str], serves: Callable[[int, int], 
     Returns
     -------
     dict
-        Pair -> whether its data have baselines enough for a solution (``minblperant``). A row that is flagged counts
+        Pair -> whether the parallel hands of its data have baselines enough for a solution (``minblperant``). A row that is flagged counts
         as a row, and data that are all flagged or have no weight are not listed. Only ID columns are read when every
         pair has rows.
     """
@@ -9637,9 +9672,9 @@ def _missing_solutions(vis, tables: Sequence[str], serves: Callable[[int, int], 
                 without.add((o, w))
     if not without:
         return {}
-    baselines = _baseline_sets(vis, field_id, without)
+    baselines, parallel = _baseline_sets(vis, field_id, without)
     together: Dict[Tuple[int, Any], set] = {}
-    for (o, w), b in baselines.items():
+    for (o, w), b in parallel.items():
         together.setdefault((o, group(w)), set()).update(b)
     return {(o, w): _solvable(together[o, group(w)], minblperant)
             for (o, w), b in sorted(baselines.items()) if b}
@@ -10004,7 +10039,9 @@ def selfcal_amplitude(
             raise RuntimeError("[AJISAI] amplitude stage: model prediction check failed: " + "; ".join(problems))
         try:
             vs = read_vis_summary(recv, fid, band_halves=True)
-        except RuntimeError:            # a spw with one channel: no band halves (the even/odd split is used)
+        except RuntimeError as ex:      # a spw with one channel: no band halves (the even/odd split is used)
+            if is_io_failure(ex):
+                raise
             vs = read_vis_summary(recv, fid, band_halves=False)
         geom = _solint.geometry(vs)
         s_map = _solint.noise_scale(vs, geom)
@@ -10503,7 +10540,9 @@ def phase_resolve(vis: str, *, stage: int, solve: Dict[str, Any], selection: Dic
                                    + "; ".join(problems))
             try:
                 summaries[key] = read_vis_summary(recv, fid, band_halves=True)
-            except RuntimeError:        # a spw with one channel: no band halves (the even/odd split is used)
+            except RuntimeError as ex:  # a spw with one channel: no band halves (the even/odd split is used)
+                if is_io_failure(ex):
+                    raise
                 summaries[key] = read_vis_summary(recv, fid, band_halves=False)
         vs_old, vs_new = summaries["old"], summaries["new"]
         geom = _solint.geometry(vs_new)
@@ -10552,6 +10591,7 @@ def phase_resolve(vis: str, *, stage: int, solve: Dict[str, Any], selection: Dic
                     rec["reason"] = cmp_rec["acceptance"]["reason"] + f"; {why}: the engine's table is kept"
                     _safe_rmtree_path(table)
                 else:
+                    rec["common_phase"] = remove_common_phase([table], vis)
                     out["table"] = table
                     out["applycal"] = dict(solve.get("applycal") or {})
         if unsupported is not None:
@@ -10741,25 +10781,36 @@ def _file_sizes(folder) -> Dict[str, str]:
 _CHECKED_COLUMNS = ("DATA", "MODEL_DATA", "WEIGHT", "WEIGHT_SPECTRUM", "SIGMA", "SIGMA_SPECTRUM")
 #: Array elements read at once by the comparison of a copy with its source.
 _COMPARE_BLOCK = 4_000_000
+#: Rows whose cell shapes are read at once.
+_SHAPE_BLOCK = 100_000
 
 
-def _row_blocks(tb, columns) -> List[Tuple[int, int]]:
-    """(first row, number of rows) of blocks whose rows have one shape in every array column of ``columns``."""
-    n = tb.nrows()
-    edges, size = {0, n}, 1
-    for c in columns:
-        if tb.isscalarcol(c) or not n:
-            continue
-        try:
-            shapes = tb.getcolshapestring(c)
-        except RuntimeError:               # cells without a value
-            shapes = [tb.getcolshapestring(c, i, 1)[0] if tb.iscelldefined(c, i) else "" for i in range(n)]
-        edges.update(i for i in range(1, len(shapes)) if shapes[i] != shapes[i - 1])
-        for x in set(shapes):
-            size = max(size, int(np.prod([int(v) for v in re.findall(r"\d+", x)] or [1])))
-    step = max(1, _COMPARE_BLOCK // size)
-    edges = sorted(edges)
-    return [(i, min(step, b - i)) for a, b in zip(edges, edges[1:]) for i in range(a, b, step)]
+def _row_blocks(tables, columns) -> Iterator[Tuple[int, int]]:
+    """(first row, number of rows) of blocks whose rows have one shape, or no value, in every array column of
+    ``columns`` in each of the ``tables`` (of equal length)."""
+    n = tables[0].nrows()
+    arrays = [(t, c) for t in tables for c in columns if not t.isscalarcol(c)]
+    part = _SHAPE_BLOCK if arrays else _COMPARE_BLOCK
+    for start in range(0, n, part):
+        m = min(part, n - start)
+        edges, size = {0, m}, 1
+        for t, c in arrays:
+            try:
+                shapes = t.getcolshapestring(c, start, m)
+            except RuntimeError as e:               # cells without a value
+                if is_io_failure(e):
+                    raise
+                shapes = [t.getcolshapestring(c, i, 1)[0] if t.iscelldefined(c, i) else ""
+                          for i in range(start, start + m)]
+            # one entry for all rows when the column has a fixed shape
+            edges.update(i for i in range(1, len(shapes)) if shapes[i] != shapes[i - 1])
+            for x in set(shapes):
+                size = max(size, int(np.prod([int(v) for v in re.findall(r"\d+", x)] or [1])))
+        step = max(1, _COMPARE_BLOCK // size)
+        ends = sorted(edges)
+        for a, b in zip(ends, ends[1:]):
+            for i in range(a, b, step):
+                yield start + i, min(step, b - i)
 
 
 def _cells(tb, column: str, start: int, n: int):
@@ -10779,14 +10830,17 @@ def _same_values(x: np.ndarray, y: np.ndarray) -> bool:
 
 
 def _differing_columns(src, dst, skip=()) -> List[str]:
-    """Columns of two tables that do not hold the same values. NaN equals NaN; a column that cannot be read differs."""
+    """Columns of two tables that do not hold the same values. NaN equals NaN; a column that cannot be read differs,
+    but a failure of the disk (:func:`is_io_failure`) is raised."""
     a, b = casatools.table(), casatools.table()
     a.open(str(src))
     try:
         b.open(str(dst))
-    except RuntimeError:
+    except RuntimeError as e:
         columns = [c for c in a.colnames() if c not in skip]
         a.close()
+        if is_io_failure(e):
+            raise
         return sorted(columns)
     try:
         ca, cb = set(a.colnames()) - set(skip), set(b.colnames()) - set(skip)
@@ -10795,17 +10849,27 @@ def _differing_columns(src, dst, skip=()) -> List[str]:
         out = ca ^ cb
         for c in sorted(ca & cb):
             try:
-                for start, n in _row_blocks(a, [c]):
+                for start, n in _row_blocks([a, b], [c]):
                     x, y = _cells(a, c, start, n), _cells(b, c, start, n)
                     if not (y is None if x is None else y is not None and _same_values(x, y)):
                         out.add(c)
                         break
-            except RuntimeError:
+            except RuntimeError as e:
+                if is_io_failure(e):
+                    raise
                 out.add(c)
         return sorted(out)
     finally:
         a.close()
         b.close()
+
+
+def _require_equal_copy(k: int, source, comparison: Dict[str, Any]) -> None:
+    """:class:`MSCopyError` when the copy made for the second attempt of stage ``k`` differs from its source."""
+    if not comparison["same"]:
+        raise MSCopyError(errno.EIO, (
+            f"[AJISAI] stage {k}: gaincal lost solutions that the data predict, and the copy made for the second "
+            f"solve differs from its source {source} in " + ", ".join(comparison["columns"] + comparison["subtables"])))
 
 
 def compare_ms_copy(src, dst, skip: Sequence[str] = ()) -> Dict[str, Any]:
@@ -10854,7 +10918,7 @@ def _usable_values(vis, field_id=None) -> Dict[str, Any]:
         present = [c for c in _CHECKED_COLUMNS if c in t.colnames()]
         rows, sums = 0, {c: [0, 0, 0] for c in present}
         unreadable = set()
-        for start, n in _row_blocks(t, ["FLAG"]):
+        for start, n in _row_blocks([t], ["FLAG"] + present):
             use = ~np.asarray(t.getcol("FLAG", start, n), bool).reshape(-1, n).all(axis=0)
             use &= ~np.asarray(t.getcol("FLAG_ROW", start, n), bool)
             use &= np.asarray(t.getcol("ANTENNA1", start, n)) != np.asarray(t.getcol("ANTENNA2", start, n))
@@ -10862,7 +10926,9 @@ def _usable_values(vis, field_id=None) -> Dict[str, Any]:
             for c in present:
                 try:
                     x = _cells(t, c, start, n)
-                except RuntimeError:
+                except RuntimeError as e:
+                    if is_io_failure(e):
+                        raise
                     x = None
                 if x is None:
                     unreadable.add(c)

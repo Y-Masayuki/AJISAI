@@ -115,6 +115,14 @@ For an ML table the full solution comes first, followed by the two band
 halves. The record gives the candidate, observation, spectral group,
 interval index, time and actual `refant_id` (null without a solution).
 The `gaincal_refant` string records the request sent to CASA.
+Before a phase table is applied or pre-applied, remove its common phase
+with `remove_common_phase`, in one call with all tables of the stage that
+correct different antennas. It is the last edit of the solutions: the
+checks of a written table, the common-first merge and the restriction to
+some antennas compare or combine phases as solved. Copies made from the
+table, such as the expanded one, come after it. The held-out tests call
+the same functions (`commonphase.centered`, `commonphase.centered_stage`)
+on their training solutions, so change the rule there and nowhere else.
 Read ANTENNA2 before editing each gaincal table. Treat a table as
 amplitude only if its solve record gives `calmode='a'` or identifies an
 `ap` skeleton with `applied='amplitude only'` whose gains are replaced
@@ -163,10 +171,12 @@ Take a loss of solutions for a failure of the disk before taking it for
 an answer of the data. Make the stage once more, from the copy on, when
 gaincal returns nothing although the predicted median SNR reaches
 `minsnr`, or no row for data with baselines enough. Read nothing again
-from the first copy. If the second solve loses them too, compare the
-values of the copy with those of its source (without HISTORY, which
-every task writes to): stop the run when they differ, and otherwise go
-on without the lost solutions. gaincal takes its weights from
+from the first copy. If the second solve loses them too, go on without
+the lost solutions. Compare the values of the second copy with those of
+its source (without HISTORY, which every task writes to) before anything
+reads it, because the evaluation of a damaged copy can end the stage
+without a solve, and again after the solve. Stop the run when they
+differ. gaincal takes its weights from
 `SIGMA_SPECTRUM` or `SIGMA`, the predictions come from `WEIGHT_SPECTRUM`
 or `WEIGHT`, so damage of the noise column alone does not show in the
 prediction.
@@ -308,6 +318,8 @@ the loss table of the selected solver.
    fall in image dynamic range relative to the previous applied stage
    vetoes the correction if both values are finite. This check uses
    the same data as the solve.
+   Before `applycal` the stage uses the same rule for the phase reference
+   as the held-out test, using each solve's own phases and flags (see below).
 8. **Stop or re-solve.** Up to three main attempts run unless a decision
    is `stop`. After the loop, automatic grouping with multiple windows
    and an accepted short stage triggers a per-EB, per-window constants
@@ -319,6 +331,121 @@ the loss table of the selected solver.
 Each numbered data-driven attempt has a `selection` record in
 `justification.json`, including the reason for a skip or stop.
 
+
+**The common phase of the solutions.** Self-calibration determines phases
+only up to one phase common to all antennas of an interval. The solver
+and `gaincal` remove it by setting the reference antenna to 0. Between
+two antennas in the same solution the choice cancels. An antenna without a usable
+solution stays uncorrected, and the other end of its baselines is
+corrected alone. On all these baselines the phase error of the one
+reference antenna then remains with the same sign and lowers their
+coherent amplitude, most on the long baselines whose antennas fail G1.
+For a stage with one table AJISAI therefore subtracts from every interval
+
+    c = arg sum_a exp(i phi_a)
+
+over the antennas it corrects, each with weight 1. The errors of many
+antennas average out in `c`. This preserves the model flux and phase
+differences within the solution.
+
+A solution is a phase between −π and π, and a table solved with combined
+windows is scaled by `nu / nu_ref` when it is applied. A solution beyond
+±π is then off by `2π (nu / nu_ref − 1)`. This happens less often around
+the mean than around one antenna. So in strong phase noise a few
+baselines between two corrected antennas change too, and on average
+their phase errors become smaller.
+
+Between two solutions the phase of an antenna is interpolated along the
+shorter arc. When it moves by more than π between them, relative to the
+phase that is set to 0, the interpolated phase of its baselines goes the
+wrong way round. The choice of that phase decides which antennas are
+concerned, so single baselines can become worse with the mean, but fewer
+do: one antenna adds its own motion to every baseline, the mean of many
+hardly moves. With 40 antennas whose phases move independently by 40, 60
+and 80 degrees rms from one solution to the next, 0.3%, 5.5% and 16% of
+the baselines took the wrong arc around one antenna, and 0.001%, 0.8% and
+10% around the mean.
+
+For combined windows the held-out test interpolates first and scales by
+`nu / nu_ref` afterwards. `phase_apply="expanded"` scales the solutions
+first. Between two solutions on either side of ±π the two can differ.
+When only one of the two antennas of a baseline crosses ±π, once, and its
+shorter arc has the same direction before and after the scaling, the
+difference is at most `2π |nu / nu_ref − 1|`. It is larger when the
+scaling reverses the direction: solutions of 95 and −95 degrees at
+100 GHz, applied at 94 GHz, give 169 degrees half way between them when
+they are interpolated first and 0 when they are scaled first. The differences add up when the two antennas cross ±π in opposite
+directions. Such differences exist for every choice of the common phase,
+and a table cannot hold the number of turns that would remove them.
+
+The mean is not always the better choice. When the atmosphere is
+correlated over the array and the antennas without a solution stand
+around the reference antenna, that antenna sees their phase and serves
+them better than the mean. In a simulation with two groups of antennas
+1200 m apart, phase noise of 0.6 and 1.2 rad and every antenna without a
+solution in the group of the reference antenna, the amplitude on the
+one-ended baselines falls from 0.90 to 0.81 and from 0.75 to 0.51. With
+the same antennas spread over both groups it rises from 0.80 to 0.87 and
+from 0.56 to 0.68. The layouts and flags of real phase tables were
+examined with phase differences that follow a 5/3 power law up to an
+outer scale of 300 m, of 1 km or without a limit. The reference antenna
+would leave the antennas without a solution at least 20% less phase
+variance than the mean in fewer than 1% of the solution intervals, and
+at least 25% more in 99%, 31% and 9% of them. Layouts without such groups
+are not free of the cost: in 2880 simulated data sets with random antenna
+positions and 20 to 80% of the antennas solved, the peak of the image
+came closer to the true one by 3.8% on average, but moved away from it in
+9% of the sets, by 0.6% in the median and by 10% at most. The held-out
+test judges the stage as it is applied in either case. It does not guard
+against this cost: with either choice it accepted all stages of the
+simulation with two groups.
+
+When per-antenna intervals give a stage several tables, each table's
+mean follows its own averaging time. **A baseline joining two tables
+can change even when both ends are corrected.** On six real stages
+solved on one half of the band and tested on the other, and in simulations
+with known phases, taking each mean from its own solve gave smaller errors
+on average than keeping the reference antenna at zero. Individual baselines
+can get worse. The benefit persisted when the available antennas differed.
+
+If all tables have the same solution times and the same antennas contribute
+in each table at every time, keep the ordinary mean above. At each time
+the contributors are the antennas corrected by any table whose phases
+are known in the solve being averaged. Otherwise a change of contributors
+can move the mean of one table even for constant antenna phases. To prevent
+this, fit a constant offset per antenna across all scans and tables of
+each observation and spectral-window group.
+
+1. For each antenna take the largest fraction of solutions that correct
+   it in any one table with rows in the group. Keep all antennas reaching
+   half. If none do, keep those tied for the largest positive fraction.
+   In each solution use every known phase of this set, even a phase
+   excluded from application. A flagged entry with finite nonzero SNR
+   still holds a phase. The held-out tests use the solver's validity mask.
+2. Start with `c_u = 0`. Take the circular mean `m_a` of `phi_ua - c_u`
+   for each antenna over all its contributing solutions in all tables.
+   Then take the circular mean `c_u` of `phi_ua - m_a` over the contributing
+   antennas of each solution. All weights are one. Empty sums and sums of
+   magnitude at most 10⁻¹² have phase zero. Repeat until every change in
+   `c_u` is at most 10⁻¹⁰ rad or 200 passes have run. The stage record
+   gives the passes and the last change (`common_phase.fit`), and a fit
+   that stopped at the limit gives a warning. Its last pass is applied.
+3. Subtract `c_u + c0` from the known phases in solution `u`, where `c0`
+   is the circular mean of the offsets `m_a`, each contributing antenna
+   counted once. A solution without contributors still loses `c0`.
+
+Do this separately per polarisation. With XY and YX (or RL and LR),
+each (polarisation, antenna) pair counts as one element of a joint fit.
+Both hands then lose the same phase, preserving their relative phase.
+When all windows are combined, their gaincal labels can differ between
+tables and do not separate the solutions into different groups.
+
+Two other choices were tested on simulated data with a known truth.
+Weights from the S/N of the solutions gave no gain over equal weights.
+A common phase fitted to the baselines with one corrected end recovered
+more amplitude in most cases but lowered the flux where two sources lie
+within the beam and few antennas lack a solution, and it cannot serve
+several tables at once.
 
 **Additional measurements on the same rows and images**
 

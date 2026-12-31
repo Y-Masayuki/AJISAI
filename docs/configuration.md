@@ -972,6 +972,14 @@ pipeline run stores its amplitude record at `selfcal.amplitude_stage`.
 the gaincal call of every stage: `kwargs` are the arguments of gaincal,
 `run` replaces `casatasks.gaincal` for a caller with its own task
 wrapper, and the dict `record` is filled in place and returned.
+`ajisai.remove_common_phase(tables, vis)` removes the common phase from
+tables a caller solved itself. For differing intervals or contributors
+it first fits constant antenna offsets across tables. Pass all
+tables that one `applycal` applies to different antennas in one call, after
+the last change of their flags. With several tables solved with all
+windows combined, add `combined_spw=True`: gaincal can give the solutions
+of one time different window labels in two tables. The result gives the
+rms of the removed phase per table and observation.
 These entry points belong to the interface numbered by `ajisai.ASEBI_API`
 (17 in this version; see [Versioning](versioning.md)). The
 [API reference](api/ajisai.rst) lists their arguments, return values and

@@ -31,6 +31,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from . import commonphase as _cp
 from . import mlphase as _ml
 from . import solint as _so
 
@@ -277,6 +278,7 @@ class G2Pair:
         self.present = np.flatnonzero((np.bincount(vs.a1, minlength=vs.n_ant)
                                        + np.bincount(vs.a2, minlength=vs.n_ant)) > 0)
         self._tr: Dict[Any, Dict[str, np.ndarray]] = {}
+        self._table: Dict[Any, Any] = {}
         self._full: Dict[Any, Dict[str, np.ndarray]] = {}
         self._solve: Dict[Any, Any] = {}
         self._ztr: Dict[Any, Optional[np.ndarray]] = {}
@@ -344,6 +346,7 @@ class G2Pair:
         lo, hi, fr = _so._row_weights(vs, units_tr, interp)
         p1, ok1 = _so._row_values(ph, good, lo, hi, fr, vs.a1, phase=True)
         p2, ok2 = _so._row_values(ph, good, lo, hi, fr, vs.a2, phase=True)
+        self._table[key] = (_cp.unit_keys(vs, units_tr), units_tr.time, ph, valid, good, (lo, hi, fr))
         # the held-side loss terms as loss_correction: training-half SNR, ends with a solution and G1 on the full data
         L = self._L(snr_half)
         g1 = valid & (snr_full >= _so.G1_SNR_MIN)
@@ -406,12 +409,21 @@ class G2Pair:
         """The per-row phase correction (rad) of an assignment on split i, from the training solutions.
 
         Rule "antenna": each end takes its own candidate's solution; rule "both": a row is corrected only when
-        both ends have the same candidate. Frequency-scaled when the solve is.
+        both ends have the same candidate. Frequency-scaled when the solve is. The common phase of every interval is
+        removed as in the applied tables (:mod:`ajisai.commonphase`).
         """
-        def get(k):
-            return self._train(k, i, variant)
-        p1, ok1 = self._rows(assign, "1", get, ("p", "ok"))
-        p2, ok2 = self._rows(assign, "2", get, ("p", "ok"))
+        ca = np.asarray(assign, np.int64)
+        ks = [int(k) for k in np.unique(ca) if k >= 0]
+        ends = {k: self._train(k, i, variant) for k in ks}
+        if rule != "both":      # corrected on both ends, a row does not see the common phase
+            tabs = [self._table[(k, int(i), variant)] for k in ks]
+            ph = _cp.centered_stage(*([t[j] for t in tabs] for j in range(4)),
+                                    [t[4] & (ca == k) for t, k in zip(tabs, ks)])
+            ends = {k: dict(ends[k], **{f"p{e}": _so._row_values(p, t[4], *t[5], a, phase=True)[0]
+                                        for e, a in ((1, self.vs.a1), (2, self.vs.a2))})
+                    for k, t, p in zip(ks, tabs, ph)}
+        p1, ok1 = self._rows(assign, "1", ends.__getitem__, ("p", "ok"))
+        p2, ok2 = self._rows(assign, "2", ends.__getitem__, ("p", "ok"))
         if rule == "both":
             ca = np.asarray(assign)
             same = (ca[self.vs.a1] == ca[self.vs.a2]) & (ca[self.vs.a1] >= 0)
@@ -562,6 +574,24 @@ def _bank_terms(vs: "_so.VisSummary", units: "_so.Units", ph: np.ndarray, good: 
     return (fac * np.where(ok1, p1, 0.0))[held], ok1[held], (fac * np.where(ok2, p2, 0.0))[held], ok2[held]
 
 
+def _bank_phase(vs: "_so.VisSummary", sols: List[Dict[str, Any]], goods: List[np.ndarray], f: Optional[np.ndarray],
+                held: np.ndarray, cands: List[Dict[str, Any]]) -> Callable[[np.ndarray], np.ndarray]:
+    """The phase correction of the held rows as a function of the state of every antenna (0: none, t: candidate t - 1),
+    with the common phase of every interval removed as in the applied tables (:mod:`ajisai.commonphase`)."""
+    def phase(s: np.ndarray) -> np.ndarray:
+        s = np.asarray(s, np.int64)
+        ts = [int(t) - 1 for t in np.unique(s) if t > 0]
+        ph = _cp.centered_stage([_cp.unit_keys(vs, sols[t]["units"]) for t in ts], [sols[t]["units"].time for t in ts],
+                                [sols[t]["ph"] for t in ts], [sols[t]["valid"] for t in ts],
+                                [goods[t] & (s == t + 1) for t in ts])
+        out = np.zeros(held.size)
+        for t, p in zip(ts, ph):
+            t1, _, t2, _ = _bank_terms(vs, sols[t]["units"], p, goods[t], f, held, cands[t].get("interp", "linear"))
+            out += np.where(s[vs.a1[held]] == t + 1, t1, 0.0) - np.where(s[vs.a2[held]] == t + 1, t2, 0.0)
+        return out
+    return phase
+
+
 def pair_residuals(d: np.ndarray, w: np.ndarray) -> np.ndarray:
     """The phase difference ``d`` (n_units, n_ant) of two half solutions about its information-weighted circular mean
     over the antennas (weights ``w``), scaled to the variance of ``d`` itself.
@@ -654,7 +684,9 @@ def global_delta(banks: List[Dict[str, np.ndarray]], corr: List[np.ndarray], s_n
 
     Args:
         banks: per split the held rows' data, weights and phase terms per state (:func:`spw_heldout`), with the
-            flags ``ok1``/``ok2`` of each state's solution at the two ends of every held row when available.
+            flags ``ok1``/``ok2`` of each state's solution at the two ends of every held row when available. With
+            ``terms``, a function of the states, the phases of the rows come from it: the common phase that is
+            removed depends on the assignment.
         corr: per split the correction factors (n_ant, n_states), as :func:`spw_heldout` returns them.
         s_new, s_base: state per antenna (0: no correction, t: candidate t - 1).
         nant: number of antennas.
@@ -690,6 +722,8 @@ def global_delta(banks: List[Dict[str, np.ndarray]], corr: List[np.ndarray], s_n
         a1, a2 = b["a1"], b["a2"]
 
         def rp(s):
+            if b.get("terms") is not None:
+                return b["terms"](s)
             return b["th1"][s[a1], ar] - b["th2"][s[a2], ar]
         tn = rp(s_new)
         tb = rp(s_base)
@@ -782,6 +816,7 @@ def spw_heldout(vs: "_so.VisSummary", geom: "_so.Geometry", cands: List[Dict[str
         b["th2"] = np.stack(th2)
         b["ok1"] = np.stack(ok1)
         b["ok2"] = np.stack(ok2)
+        b["terms"] = _bank_phase(vs, per, gk, f, sp.held, cands)
         sols.append(per)
         goods.append(gk)
         banks.append(b)

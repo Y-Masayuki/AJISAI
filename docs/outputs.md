@@ -379,7 +379,9 @@ The main keys are listed below.
       has one record per solve that lost solutions, with the number of
       `solutions`, the `missing` pairs, the `comparison` of the copy with
       its source and the fractions of zero and non-finite values in the
-      columns of `copy` and `source`. `justification["selfcal"]["empty_solves"]`
+      columns of `copy` and `source`. The copy made for the second solve is
+      compared in every case, as soon as it is made, and one that differs
+      from its source stops the run. `justification["selfcal"]["empty_solves"]`
       lists the stages.
     - `measured`: `s` per spw (noise scale from adjacent integrations, with
       its sigma and number of pairs), `r` (solution-SNR rate per antenna,
@@ -415,6 +417,28 @@ The main keys are listed below.
       `unmatched_per_observation` gives them per observation.
       `same_data_diagnostics` contains peak, RMS and dynamic range. A finite decline in dynamic
       range can veto the stage from stage 2 onward. See `dr_veto`.
+    - `common_phase` records the phase removed before application. `rule`
+      describes the reference and `cross_hands` says whether the two
+      polarisations share it. For one table or matching solution times and
+      contributors, the removed phase is the ordinary circular mean in each
+      solution. For differing tables it is the mean of the fitted antenna
+      offsets for the observation and window group plus that solution's
+      mean residual. Each table follows its own averaging time, so the
+      correction can change on baselines joining tables.
+      Each entry of `tables` names the `table`. `n_intervals` counts intervals
+      with a reference in either hand, including those where only the
+      fitted constant was subtracted. `moved_rms_rad` and `moved_max_rad`
+      give the rms and maximum absolute value of the net rotation in
+      radians, wrapped to ±π, over intervals and hands with a reference.
+      `moved_rms_rad_per_observation` gives the same rms per observation.
+      `n_antennas_median` is the median nonzero count of contributors per
+      interval and hand, including known phases excluded from application
+      when fitting offsets. Empty statistics are null. `fit` is present when
+      offsets were fitted: `passes` (the most of any group),
+      `largest_change_rad` of the last pass and `converged`. A fit that
+      stops at 200 passes also gives a warning. Also written for
+      fixed stages that solve for phase, in `stage1_rule.common` and
+      `stage1_rule.prefix`, and by `phase_resolve`.
     - Phase `g3` compares the data/model flux ratio on the shortest 20%
       of baselines before and after calibration. This is diagnostic for
       phase. For amplitude, a relative change whose magnitude exceeds

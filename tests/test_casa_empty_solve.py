@@ -279,9 +279,29 @@ def test_a_copy_that_differs_twice_stops_the_run(data, monkeypatch, stage):
         _run(data.work, data.ms, f"always{stage}", monkeypatch, calls=calls,
              damage=lambda ms, k, n: _no_sigma(ms) if k == stage else None)
     assert core.is_io_failure(failure.value)
-    assert calls["copies"].count(stage) == 2                      # not stopped before the second copy was solved
-    minsnr = _minsnr(calls["solves"], stage)
-    assert minsnr and len(minsnr) % 2 == 0 and minsnr[:len(minsnr) // 2] == minsnr[len(minsnr) // 2:]
+    assert calls["copies"].count(stage) == 2
+
+
+@pytest.mark.parametrize("stage", [1, 2])
+@pytest.mark.parametrize("value, share", [(0.0, 0.01), (100.0, 0.5)])
+def test_a_damaged_second_copy_stops_the_run_before_it_is_used(data, monkeypatch, stage, value, share):
+    """The first copy gives no solution. A few zero rows in the second would leave all solutions, but wrong ones; many
+    strong ones would end the stage in its evaluation, without a solve."""
+    from ajisai import core
+    calls, before = {}, []
+
+    def damage(ms, k, n):
+        if (k, n) == (stage, 1):
+            _no_sigma(ms)
+        elif (k, n) == (stage, 2):
+            tb = _table(ms)
+            rows = tb.nrows()
+            tb.close()
+            _set_column(ms, "DATA", value, rows=slice(0, int(share * rows)))
+            before.append(len(calls["solves"]))
+    with pytest.raises(core.MSCopyError, match="DATA"):
+        _run(data.work, data.ms, f"second{stage}_{value:g}", monkeypatch, calls=calls, damage=damage)
+    assert calls["copies"].count(stage) == 2 and before == [len(calls["solves"])]
 
 
 @pytest.mark.parametrize("solver, first, second", [
@@ -307,7 +327,7 @@ def test_two_empty_solves_are_decided_by_the_second_copy(data, monkeypatch, solv
         with pytest.raises(core.MSCopyError, match=second) as failure:
             _run(data.work, data.ms, name, monkeypatch, **kw)
         assert core.is_io_failure(failure.value)
-        assert calls["copies"].count(2) == 2 and _minsnr(calls["solves"], 2) == 2 * each
+        assert calls["copies"].count(2) == 2 and _minsnr(calls["solves"], 2) == each       # the second is not solved
         return
     run = _run(data.work, data.ms, name, monkeypatch, **kw)
     assert run.copies.count(2) == 2 and _minsnr(run.solves, 2) == 2 * each

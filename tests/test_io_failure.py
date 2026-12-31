@@ -18,6 +18,7 @@ from ajisai.core import is_io_failure
     (OSError(errno.EROFS, "x"), True),
     (OSError(errno.EIO, "x"), True),
     (RuntimeError("[Errno 5] Input/output error"), True),
+    (RuntimeError("FilebufIO::write - Input/output error"), True),      # casacore without a number
     (RuntimeError("[Errno 51] Network is unreachable"), False),
     (RuntimeError("SEVERE ... No space left on device"), True),
     (RuntimeError("Directory::create error"), True),
@@ -176,3 +177,23 @@ def test_frame_labels_that_cannot_be_written_stop_the_run(tmp_path, monkeypatch,
     monkeypatch.setattr(core, "_relabel_column", _fail(exc))
     with pytest.raises(type(exc)):
         core.relabel_J2000_to_ICRS(str(tmp_path / "x.ms"))
+
+
+@pytest.mark.parametrize("halves_known", [True, False])
+def test_a_failed_read_is_not_a_band_that_cannot_be_halved(monkeypatch, halves_known):
+    """The first read asks for the band halves (the ML gate), or a second one does (scans of few integrations)."""
+    aj = object.__new__(AJISAI)
+    aj._derived = {"resolved_field_id": ""}
+    aj.cfg = AJISAIConfig(vis="a.ms")
+    aj._sc = {"halves": False, "ml": halves_known, "state0": None}
+    monkeypatch.setattr(aj, "_check_antenna_rows", lambda vis: None, raising=False)
+    monkeypatch.setattr(core._solint, "geometry", lambda st: None)
+    monkeypatch.setattr(core._solint, "split_mode", lambda geom, half: "band")
+
+    def read(path, fid, band_halves=False, per_hand=False):
+        if band_halves:
+            raise RuntimeError("TiledStMan read error: errno=5")
+        return SimpleNamespace(y_half=None, y_hand=None, y_half_hand=None)
+    monkeypatch.setattr(core, "read_vis_summary", read)
+    with pytest.raises(RuntimeError, match="errno=5"):
+        aj._read_state("a.ms")

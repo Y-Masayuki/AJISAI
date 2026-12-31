@@ -82,6 +82,8 @@ from .core import (
     final_depth_decision,
     aperture_flux_terms,
 )
+# The common phase of the phase tables, removed before applycal.
+from .commonphase import remove_common_phase
 # Data-driven solution intervals (pure numpy; see ajisai.solint).
 from . import solint
 # ML phase tables and per-antenna intervals of the later phase stages (pure numpy).
@@ -132,6 +134,7 @@ __all__ = [
     "selfcal_amplitude",
     "amplitude_closure_after",
     "gaincal_every_observation",
+    "remove_common_phase",
     "solint",
     "mlphase",
     "perant",

@@ -1,5 +1,6 @@
 """Which data have no solutions of their own, and which applycal calls leave them out (no CASA needed)."""
 import itertools
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -41,12 +42,13 @@ def test_no_ids_are_read_when_every_pair_has_solutions(monkeypatch):
     assert core._applycal_selections("a.ms", None, {}) == [({}, None)]
 
 
-def _missing(monkeypatch, labels, serves, group=lambda w: w, baselines=None, minblperant=4):
+def _missing(monkeypatch, labels, serves, group=lambda w: w, baselines=None, minblperant=4, parallel=None):
     full = set(itertools.combinations(ANTENNAS, 2))
     monkeypatch.setattr(core, "_data_pairs", lambda vis, field_id=None: PAIRS)
     monkeypatch.setattr(core.AJISAI, "_caltable_spw_labels", staticmethod(lambda t: labels[t]))
     monkeypatch.setattr(core, "_baseline_sets",
-                        lambda vis, field_id, pairs: {p: (baselines or {}).get(p, full) for p in pairs})
+                        lambda vis, field_id, pairs: tuple({p: (b or {}).get(p, full) for p in pairs}
+                                                           for b in (baselines, parallel or baselines)))
     return core._missing_solutions("a.ms", list(labels), serves, group, 0, minblperant)
 
 
@@ -74,6 +76,13 @@ def test_unusable_data_are_not_listed_and_few_baselines_are_told_apart(monkeypat
         (1, 1): True, (1, 2): True}
 
 
+def test_data_without_usable_parallel_hands_are_listed_and_not_solvable(monkeypatch):
+    """gaincal solves from the parallel hands; the cross hands alone still must not get another observation's phases."""
+    none = {(1, w): set() for w in (0, 1, 2)}
+    assert _missing(monkeypatch, {"t": {0: [0, 1, 2]}}, lambda o, w: [w], parallel=none) == {
+        (1, w): False for w in (0, 1, 2)}
+
+
 def test_nan_is_compared_in_each_part_of_a_complex_value():
     nan = float("nan")
     a = np.array([complex(nan, 0.0), 1.0])
@@ -81,3 +90,84 @@ def test_nan_is_compared_in_each_part_of_a_complex_value():
     assert not core._same_values(a, np.array([complex(0.0, nan), 1.0]))
     assert not core._same_values(a, a[:1])
     assert core._same_values(np.array([1, 2]), np.array([1, 2]))
+
+
+@pytest.mark.parametrize("types, parallel", [([9], {(0, 2)}), ([10], set())])
+def test_the_channel_weights_decide_which_data_are_usable(monkeypatch, types, parallel):
+    """The weights are those of the visibility summary: WEIGHT_SPECTRUM where its cell is defined, else WEIGHT."""
+    class Table:
+        n = 2
+
+        def open(self, name):
+            pass
+
+        def close(self):
+            pass
+
+        def colnames(self):
+            return ["FLAG", "WEIGHT", "WEIGHT_SPECTRUM"]
+
+        def query(self, text):
+            sel = Table()
+            sel.n = 0 if "!ISDEFINED" in text else 2
+            return sel
+
+        def nrows(self):
+            return self.n
+
+        def isscalarcol(self, c):
+            return False
+
+        def getcolshapestring(self, c, start=0, n=-1):
+            return ["[1, 2]"] * (self.n if n < 0 else n)
+
+        def getcell(self, c, i):
+            return np.array(types)
+
+        def getcol(self, c, *block):
+            return {"SPECTRAL_WINDOW_ID": np.array([0]), "POLARIZATION_ID": np.array([0]), "ANTENNA1": np.array([0, 1]), "ANTENNA2": np.array([2, 2]),
+                    "FLAG": np.array([[[False, True], [False, False]]]), "WEIGHT": np.array([[0.0, 1.0]]),
+                    "WEIGHT_SPECTRUM": np.array([[[1.0, 1.0], [1.0, 0.0]]])}[c]
+
+    monkeypatch.setattr(core, "casatools", SimpleNamespace(table=Table))
+    # the only channel with weight of the second row is flagged
+    assert core._baseline_sets("a.ms", "", [(0, 0)]) == ({(0, 0): {(0, 2)}}, {(0, 0): parallel})
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_the_copy_of_the_second_solve_is_compared_also_when_it_has_solutions(monkeypatch, same):
+    from ajisai import AJISAI, AJISAIConfig
+    aj = object.__new__(AJISAI)
+    aj.cfg, aj.justification = AJISAIConfig(vis="a.ms"), {}
+    monkeypatch.setattr(core, "_missing_solutions", lambda *a: {})
+    monkeypatch.setattr(core, "compare_ms_copy", lambda src, dst, skip=(): {
+        "same": same, "columns": [] if same else ["DATA"], "subtables": []})
+    lost = {"solutions": 0, "missing": [], "comparison": {"same": False, "columns": ["SIGMA"], "subtables": []}}
+    selection = {}
+
+    def check():
+        return aj._check_solutions(2, selection, {"g1": {"snr_median": 10.0}}, "T", "spw", None, ["t"], 5, False,
+                                   "a.ms", "copy.ms", False, "", lost)
+    if same:
+        with pytest.warns(UserWarning, match="solved again"):
+            assert check() == {}
+        assert selection["empty_solve"]["outcome"] == "solved_again"
+    else:
+        with pytest.raises(core.MSCopyError, match="DATA"):
+            check()
+
+
+def test_a_damaged_second_copy_is_not_read(monkeypatch, tmp_path):
+    """The evaluation of a damaged copy can end the stage before it is solved: compare the copy first."""
+    from ajisai import AJISAI, AJISAIConfig
+    aj = object.__new__(AJISAI)
+    aj.cfg, aj.justification, aj.workdir = AJISAIConfig(vis="a.ms"), {}, tmp_path
+    seen = []
+    monkeypatch.setattr(core, "_copy_ms", lambda src, dst: seen.append("copy"))
+    monkeypatch.setattr(core, "compare_ms_copy", lambda src, dst, skip=(): (seen.append("compare"), {
+        "same": False, "columns": ["DATA"], "subtables": []})[1])
+    with pytest.raises(core.MSCopyError, match="DATA"):
+        aj._stage_copy(1, "a.ms", "copy.ms", {"solutions": 0})
+    assert seen == ["copy", "compare"]
+    aj._stage_copy(1, "a.ms", "copy.ms", None)                 # the first attempt compares nothing
+    assert seen == ["copy", "compare", "copy"]
