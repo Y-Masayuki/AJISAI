@@ -2640,7 +2640,7 @@ def loss_correction(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], splits
     actual interpolation geometry: the full-data solutions on all rows, and
     the training-half solutions (SNR of the training rows) on the held rows,
     averaged over the splits. Solutions failing G1 (full-data predicted SNR)
-    and antennas without a solution (fewer than ``minblperant`` baselines, :func:`solved_ends`) carry no
+    and antennas without a solution (fewer than ``minblperant`` baselines, ``solved_ends``) carry no
     correction in either: a phase that is not applied adds no solution noise. A nearest variant  uses the
     nearest solution in both (``kappa = 1``).
 
@@ -2649,8 +2649,8 @@ def loss_correction(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], splits
     (negligible).
 
     ``held_extrapolated`` is present only when training solutions fall below the range of the loss table: the part of
-    ``thermal_held`` that has no measured loss behind it (:func:`extrapolated_loss`). Above
-    :data:`LOSS_EXTRAPOLATED_MAX` the candidate cannot be scored (:func:`scorable_loss`).
+    ``thermal_held`` that has no measured loss behind it (``extrapolated_loss``). Above
+    ``LOSS_EXTRAPOLATED_MAX`` the candidate cannot be scored (``scorable_loss``).
     """
     interp = cand.get("interp", "linear")
     gvs, gs = (vs, s_rows) if gate_from is None else gate_from
