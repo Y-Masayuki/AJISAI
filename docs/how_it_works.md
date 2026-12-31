@@ -18,7 +18,7 @@ One round of self-calibration is a *stage*.
    seen. The improvement must be larger than its uncertainty. If the
    dynamic range (image peak/RMS) then falls, the stage is undone.
 
-```{figure} _static/how_loop.png
+```{figure} _static/how_loop.svg
 :alt: Later phase stages test intervals before solving on all data and checking the image
 :width: 100%
 
@@ -32,10 +32,10 @@ The atmosphere and the electronics shift the phase of the signal at each
 antenna. The visibility on the baseline of antennas $i$ and $j$ is
 
 $$
-d_{ij}(t) = e^{\,\mathrm{i}\,[\phi_i(t)-\phi_j(t)]}\,M_{ij}(t) + \mathrm{noise},
+V_{ij}(t) = e^{\,\mathrm{i}\,[\phi_i(t)-\phi_j(t)]}\,M_{ij}(t) + \mathrm{noise},
 $$
 
-where $d_{ij}$ is the observed visibility, $M_{ij}$ the ideal source
+where $V_{ij}$ is the observed visibility, $M_{ij}$ the ideal source
 visibility and $\phi_i$ the phase error of antenna $i$. Varying phase
 errors can blur the image and lower its peak.
 
@@ -65,7 +65,8 @@ is the most important choice in self-calibration.
 :width: 100%
 
 The grey curve shows the true phase relative to a reference antenna.
-Blue shows the interpolated solution at each interval length.
+The thin purple line shows the interpolated solution at each interval
+length.
 ```
 
 - **Too short.** Few data enter each solution. The solution follows the
@@ -74,10 +75,10 @@ Blue shows the interpolated solution at each interval length.
   within the interval.
 
 Both effects can be written as a phase variance per antenna, in rad².
-Their sum is what remains after the correction.
+Their sum $\sigma_\phi^2$ is what remains after the correction.
 
 $$
-V(T) \simeq \underbrace{a\,D(T)}_{\text{phase changes missed}}
+\sigma_\phi^2(T) \simeq \underbrace{a\,D(T)}_{\text{phase changes missed}}
       + \underbrace{\kappa L(\mathrm{SNR}(T))}_{\text{solution noise}} .
 $$
 
@@ -90,9 +91,9 @@ average. The first term grows with $T$ and the second falls, so the sum
 has a minimum, which is often broad. AJISAI evaluates both terms at the
 actual times of your data, with a table of $L$ for each solver.
 
-A phase variance $V$ per antenna leaves the fraction $e^{-V}$ of the
-signal on a baseline. This fraction is the *coherence*. At $V=0.01$ rad²
-(6° per antenna) the loss is about 1%. At $0.1$ rad² (18°) it is about
+A phase variance $\sigma_\phi^2$ per antenna leaves the fraction
+$e^{-\sigma_\phi^2}$ of the signal on a baseline. This fraction is the
+*coherence*. At $\sigma_\phi^2=0.01$ rad² (6° per antenna) the loss is about 1%. At $0.1$ rad² (18°) it is about
 10%.
 
 ## What AJISAI measures
@@ -136,7 +137,7 @@ D(\tau) = -\ln \frac{\big\langle {\rm Re}\,[\,z(t+\tau)\,z^{*}(t)\,]\big\rangle}
 \;\approx\; \left(\frac{\tau}{\tau_0}\right)^{\beta}.
 $$
 
-Here $z=\sum w\,dM^*/P$ is the ratio of data and model in one integration
+Here $z=\sum w\,V M^*/P$ is the ratio of data and model in one integration
 of one baseline, with $P=\sum w|M|^2$. The brackets are weighted means
 over baselines and times, and $2s/P$ is the noise power of $z$. This is the
 *structure function* used to describe the atmosphere, measured here on
@@ -173,9 +174,10 @@ frequency band instead, when available.
 :width: 100%
 
 Left, six integrations per solution. Right, mean log losses in a
-simulation. Scoring on the fitted data (blue) favours
+simulation. Scoring on the fitted data (dark, circles) favours
 18 s and even gives a negative loss. The corrected held-out estimate
-(orange) and the true loss (grey) both reach their minimum at 36 s.
+(dashed, squares) and the true loss (grey) both reach their minimum at
+36 s.
 ```
 
 The score is the coherence of the unseen data with the current model,
@@ -183,20 +185,20 @@ after the trial phases $\hat\phi$ are removed. $H_1$ and $H_2$ are the two
 unseen halves.
 
 $$
-C = \frac{\sum_h\big|\sum_{H_h} w\,d\,M^*\,e^{-\mathrm{i}(\hat\phi_i-\hat\phi_j)}\big|}
+C = \frac{\sum_h\big|\sum_{H_h} w\,V M^*\,e^{-\mathrm{i}(\hat\phi_i-\hat\phi_j)}\big|}
          {\sum_h\sum_{H_h}w\,|M|^2},
-\qquad V_{\rm held} = -\ln C .
+\qquad L_{\rm held} = -\ln C .
 $$
 
-$V_{\rm held}$ is the *loss*. A smaller loss means that the data add up
+$L_{\rm held}$ is the *loss*. A smaller loss means that the data add up
 better. This is the **held-out test**, called G2 in the record. The
 *improvement* compares the loss with and without the new correction.
 
 $$
-\Delta = V_{\rm ref} - V_{\rm held}(T) + c_{\rm cand} - c_{\rm ref}.
+\Delta = L_{\rm ref} - L_{\rm held}(T) + c_{\rm cand} - c_{\rm ref}.
 $$
 
-$V_{\rm ref}$ is the loss with the earlier stages only, solved on the
+$L_{\rm ref}$ is the loss with the earlier stages only, solved on the
 same half. The two small terms $c$ are needed because a trial solution uses
 only half of the data and is noisier than the final one. $c_{\rm cand}$
 is this extra loss for the new solution, taken from the table of $L$.
@@ -229,7 +231,7 @@ hand.
 
 **Which interval?** Two rules propose one each. Rule A takes the interval
 with the largest $\Delta$. Rule B takes the interval with the lowest
-$V_{\rm held}$ and goes one step shorter if it can. If the two disagree,
+$L_{\rm held}$ and goes one step shorter if it can. If the two disagree,
 the longer interval wins, because its solutions have less noise.
 
 **Accept stage 1?** Yes, unless it is clearly harmful:
@@ -252,7 +254,8 @@ range falls below that of the last accepted image, the stage is undone.
 :alt: Improvement and its uncertainty for each tested interval in stages 2 and 3 of TW Hya
 :width: 100%
 
-TW Hya. Bars show $\pm1\sigma$. Orange marks the accepted intervals.
+TW Hya. Bars show $\pm1\sigma$. The dark points are the accepted
+intervals.
 At 72.6 s the predicted gain in coherent signal is about 0.9%.
 Stage 3 clears the threshold with a gain about a tenth as large.
 ```
@@ -287,7 +290,7 @@ usually closer to zero than a single antenna, but not in every array. See
 :alt: Changing phase zero reduces the residual from 38 to 5 degrees in this example
 :width: 90%
 
-An example with eight corrected antennas (blue) and one without a
+An example with eight corrected antennas (purple) and one without a
 solution (white), which has no error of its own here. The baselines shown
 keep the error of the reference antenna (38°) or of the average antenna
 (about 5°).
@@ -366,8 +369,8 @@ have `g = c["g2"]`. If `chosen` is null, `chosen_reason` is absent.
 | SNR rate $r_i$ (median across separate groups) | `m["r"]["unit_per_antenna_id"][i]` |
 | $D(\tau)$ and fit | `m["D_eff"]`, `m["D_fit"]` |
 | G1 median | `c["g1"]["snr_median"]` |
-| Predicted variances (atmosphere, noise, total) if available | `c["V_atm"]`, `c["V_th"]`, `c["V_pred"]` |
-| $V_{\rm held}$, $V_{\rm ref}$, $c_{\rm cand}$, $c_{\rm ref}$ | `g["V_held"]`, `g["V_ref"]`, `g["correction_cand"]`, `g["correction_ref"]` |
+| Predicted $\sigma_\phi^2$ (atmosphere, noise, total) if available | `c["V_atm"]`, `c["V_th"]`, `c["V_pred"]` |
+| $L_{\rm held}$, $L_{\rm ref}$, $c_{\rm cand}$, $c_{\rm ref}$ | `g["V_held"]`, `g["V_ref"]`, `g["correction_cand"]`, `g["correction_ref"]` |
 | $\Delta$, $\sigma$ | `g["improvement_corr"]`, `g["sigma"]` |
 | Interval and decision | `sel["chosen"]`, `sel.get("chosen_reason")`, `sel["decision"]`, `sel["reason"]` |
 

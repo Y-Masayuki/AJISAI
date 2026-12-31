@@ -8,7 +8,7 @@ data with CASA. By default it chooses the solution intervals from your
 data, tests every phase correction on data that the solution has not seen,
 and stops when a round no longer helps.
 
-.. figure:: _static/how_loop.png
+.. figure:: _static/how_loop.svg
    :alt: Interval choice and image checks in phase stages 2 and 3
    :target: how_it_works.html
    :width: 100%

@@ -115,12 +115,12 @@ For a representative rate $r$, a simple picture of the residual phase
 variance per antenna is
 
 $$
-V(T) \simeq a (T/\tau_0)^\beta + \kappa L(r\sqrt{T}).
+\sigma_\phi^2(T) \simeq a (T/\tau_0)^\beta + \kappa L(r\sqrt{T}).
 $$
 
 Here $a$ weights atmospheric changes and $\kappa$ weights solution noise.
 Both depend on sampling and interpolation. The solver loss $L$ is minus
-the natural log of coherence. Long-baseline coherence is roughly $e^{-V}$.
+the natural log of coherence. Long-baseline coherence is roughly $e^{-\sigma_\phi^2}$.
 An inverse-square loss gives an
 [analytic minimum](implementation_notes.md#interpret-the-analytic-optimum).
 Its value, `T_star_closed_s`, is a diagnostic. AJISAI ranks candidates
@@ -191,13 +191,13 @@ by the power of the opposite half. An unsolved antenna gets no new
 correction and adds no solution noise. The recorded improvement is
 
 $$
-\Delta = -\Delta V_{\rm raw} + c_{\rm cand} - c_{\rm ref}.
+\Delta = -\Delta L_{\rm raw} + c_{\rm cand} - c_{\rm ref}.
 $$
 
 The estimated extra losses $c_{\rm cand}$ and $c_{\rm ref}$ are
 `correction_cand` (also `corr`) and `correction_ref` in `g2`.
 
-$\Delta V_{\rm raw}$ (`dV_raw`) is the candidate loss minus the reference
+$\Delta L_{\rm raw}$ (`dV_raw`) is the candidate loss minus the reference
 loss. Each is $-\ln C$.
 Positive $\Delta$ (`improvement_corr`) favours the candidate. Use the
 previous stage's correction for $c_{\rm ref}$ only if the new interval is
