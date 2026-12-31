@@ -95,7 +95,8 @@ def fisher_snr(Iab: np.ndarray, rowsum: np.ndarray, present: np.ndarray, refant:
                ) -> Tuple[np.ndarray, np.ndarray]:
     """Per (unit, antenna): ``fisher_ref = 1/sqrt(C_ii)`` (C the covariance of the phases grounded on the refant)
     and ``fisher_w = 1/sqrt`` of the variance about the information-weighted mean phase of all antennas. A unit
-    whose refant has no data is grounded on its best-connected antenna; absent antennas get a tiny diagonal.
+    whose refant has no data is grounded on its best-connected antenna. Only antennas connected to
+    the ground contribute to the mean. A detached component has no determined phase origin.
 
     Args:
         Iab, rowsum: from ``information_matrices``.
@@ -121,18 +122,22 @@ def fisher_snr(Iab: np.ndarray, rowsum: np.ndarray, present: np.ndarray, refant:
         us = np.flatnonzero(ground == g)
         keep = np.array([a for a in range(n) if a != g])
         Fr = Fm[us][:, keep][:, :, keep]
-        eps = 1e-9 * float(rowsum.max()) if rowsum.size else 1e-9
-        Fr[:, np.arange(keep.size), np.arange(keep.size)] += np.where(present[us][:, keep], 0.0, eps)
-        singular = False
+        # A disconnected Laplacian can appear invertible after rounding.
+        # Check connectivity before inversion, also for the weighted mean.
+        joined = present[us].copy()
+        for i in np.flatnonzero(np.any(joined[:, keep] & (Iab[us, g][:, keep] == 0), axis=1)):
+            joined[i] &= _grounded(Iab[us[i]], int(g))
+        row, col = np.nonzero(~joined[:, keep])
+        Fr[row, col, :] = 0.
+        Fr[row, col, col] = 1.
         try:
             Cr_k = np.linalg.inv(Fr)
         except np.linalg.LinAlgError:
-            singular = True
             Cr_k = np.linalg.pinv(Fr)
         Cr = np.zeros((us.size, n, n))
         Cr[:, keep[:, None], keep[None, :]] = Cr_k
         cref = Cr[:, np.arange(n), np.arange(n)]
-        rs = rowsum[us]
+        rs = np.where(joined, rowsum[us], 0.)
         hw = rs / np.where(rs.sum(axis=1, keepdims=True) > 0, rs.sum(axis=1, keepdims=True), 1.0)
         Crh = np.einsum("uij,uj->ui", Cr, hw)
         hCh = np.einsum("ui,ui->u", hw, Crh)
@@ -140,13 +145,8 @@ def fisher_snr(Iab: np.ndarray, rowsum: np.ndarray, present: np.ndarray, refant:
         with np.errstate(divide="ignore", invalid="ignore"):
             fref[us] = np.where(cref > 0, 1.0 / np.sqrt(cref), np.inf)
             fw[us] = np.where(cw > 0, 1.0 / np.sqrt(cw), np.nan)
-        if singular:
-            # pinv gives the minimum-norm, finite covariance to a component with no baseline to the ground, whose
-            # phases are undetermined (infinite variance): fisher_ref 0 and no fisher_w for those antennas
-            for u in us:
-                cut = present[u] & ~_grounded(Iab[u], int(g))
-                fref[u, cut] = 0.0
-                fw[u, cut] = np.nan
+        fref[us[row], keep[col]] = 0.0
+        fw[us[row], keep[col]] = np.nan
     return fref, fw
 
 
@@ -275,8 +275,8 @@ class G2Pair:
         self.cands, self.refant, self.mbl = cands, refant, minblperant
         self.loss_fn, self.zstar = loss, float(zstar)
         self.f = _so._scaled_apply(vs, "all")
-        self.present = np.flatnonzero((np.bincount(vs.a1, minlength=vs.n_ant)
-                                       + np.bincount(vs.a2, minlength=vs.n_ant)) > 0)
+        self.present = np.flatnonzero((np.bincount(vs.a1, vs.P, vs.n_ant)
+                                       + np.bincount(vs.a2, vs.P, vs.n_ant)) > 0)
         self._tr: Dict[Any, Dict[str, np.ndarray]] = {}
         self._table: Dict[Any, Any] = {}
         self._full: Dict[Any, Dict[str, np.ndarray]] = {}
@@ -467,7 +467,7 @@ class G2Pair:
                 return self._train(k, i, variant)
             a1v, a1o = self._rows(assign, "1", get, hk)
             a2v, a2o = self._rows(assign, "2", get, hk)
-            w = np.where(sp.held, vs.P, 0.0)
+            w = np.where(sp.held, sp.held_power(vs), 0.0)
             tot = w.sum()
             held_vals.append(float(np.sum(val(a1v, a1o, a2v, a2o) * w) / tot) if tot > 0 else 0.0)
             held_w.append(float(tot))
@@ -520,7 +520,7 @@ class G2Pair:
                  if _so.scorable_loss(l_pa) and _so.scorable_loss(l_u) else float("nan"))
         th2, D = 0.0, 0.0
         for sp, a, b in zip(self.splits, ph_pa, ph_u):
-            w = np.where(sp.held, vs.P, 0.0)
+            w = np.where(sp.held, sp.held_power(vs), 0.0)
             th2 += float(np.sum(2.0 * np.where(sp.held, self.s_rows, 0.0) * w * (1.0 - np.cos(a - b))))
             D += float(w.sum())
         n = pdiff["n_jackknife"]

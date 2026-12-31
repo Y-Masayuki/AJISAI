@@ -95,7 +95,7 @@ Main class and configuration
       Return the index (into :attr:`metrics`) with the largest finite
       configured metric, or -1 when no iteration has a finite value.
       Fixed mode uses this method; -1 leaves the run without final products,
-      unless the schedule has no step: its only image is then delivered.
+      unless the schedule has no step, in which case stage 0 is selected.
       Data mode selects the last accepted
       stage or the initial CLEAN.
 
@@ -134,7 +134,8 @@ Main class and configuration
 
    .. py:attribute:: metrics
 
-      One dictionary per image (the rows of ``metrics.csv``).
+      One dictionary for the initial CLEAN and each stage attempt,
+      including attempts without an image (the rows of ``metrics.csv``).
 
    .. py:attribute:: stages
 

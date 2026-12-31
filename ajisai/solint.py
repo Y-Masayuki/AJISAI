@@ -348,10 +348,11 @@ class VisSummary:
 
     Time axis (read by ``ajisai.ms_utils.read_vis_summary``): ``interval`` is the INTERVAL of
     each row (s), from which :func:`geometry` places the rows on integration
-    slots; ``w`` the weight of the row in gaincal's solution time (the
+    slots; ``w`` the weight of the row in the predicted solution time (the
     WEIGHT, or WEIGHT_SPECTRUM, of the channels whose two parallel hands are
     unflagged, summed over both hands: gaintype 'T' drops a channel with
-    either hand flagged); ``scan_bounds`` maps (observation, scan) to the
+    either hand flagged; gaincal itself takes 1/SIGMA**2, see
+    :func:`solution_units`); ``scan_bounds`` maps (observation, scan) to the
     first and last TIME of all rows of the scan, fully flagged rows
     included (gaincal's time grid starts at the first of them). Without
     them (summaries built directly, e.g. in tests) the distinct TIME values
@@ -558,6 +559,15 @@ class VisSummary:
 
 #: casacore Stokes codes of the parallel hands (RR, LL, XX, YY): gaintype 'T' uses these.
 PARALLEL_HANDS = (5, 8, 9, 12)
+#: The cross hands (RL, LR, XY, YX): their source signal is not Stokes I, so no gain is solved on them.
+CROSS_HANDS = (6, 7, 10, 11)
+
+
+def solved_hands(corr_types) -> np.ndarray:
+    """Which correlations a gain solve uses: the parallel hands, or all but the cross hands when there is none."""
+    codes = np.asarray(corr_types, int).ravel()
+    hands = np.isin(codes, PARALLEL_HANDS)
+    return hands if hands.any() else ~np.isin(codes, CROSS_HANDS)
 
 
 def _sum_per_hand(x: np.ndarray) -> np.ndarray:
@@ -582,7 +592,7 @@ def reduce_visibilities(data, model, flag, weight, flag_row=None, corr_types=Non
     ``halves``, ``y_half_hand`` (2, 2, nrow): the same sums for each parallel
     hand (zero for the second hand of data with one).
 
-    ``W`` is the weight of the row in gaincal's solution time: the weights of both
+    ``W`` is the weight of the row in the predicted solution time: the weights of both
     parallel hands summed over the channels where both are valid (gaintype
     'T' drops a channel with either hand flagged; a channel flagged in half
     the band counts half), CASA 6.5.1 ``tests/test_casa_time_axis.py``; with
@@ -599,9 +609,7 @@ def reduce_visibilities(data, model, flag, weight, flag_row=None, corr_types=Non
     if w.ndim == 2:
         w = np.broadcast_to(w[:, None, :], data.shape)
     if corr_types is not None:
-        sel = [i for i, c in enumerate(corr_types) if int(c) in PARALLEL_HANDS]
-        if not sel:
-            sel = list(range(data.shape[0]))
+        sel = [int(i) for i in np.flatnonzero(solved_hands(corr_types))]
         # Always take the copy: its memory layout fixes the order of the sums over axes (0, 1).
         data, model, flag, w = data[sel], model[sel], flag[sel], w[sel]
     ok = ~flag & np.isfinite(data) & np.isfinite(w) & (w > 0)
@@ -917,13 +925,16 @@ def geometry(vs: VisSummary) -> Geometry:
         ut = np.unique(slot_time[sel_o])
         utimes[oi] = ut
         if it_iv is None:
-            tgrid[sel_o] = np.rint((slot_time[sel_o] - ut[0]) / it).astype(np.int64)
+            tgrid[sel_o] = np.floor((slot_time[sel_o] - ut[0]) / it + 0.5).astype(np.int64)
         else:
             # the scan's offset on the observation's grid plus the slot: two integrations of a
             # scan never share a cell, also when the scan starts a half-integer number of
             # integrations after the first (rint of each row's time put two in one cell)
+            # Round half slots consistently across scans: ties to even
+            # would merge starts at e.g. 1.5 and 2.5. Simultaneous spws
+            # in different scans must still share their grid cell.
             for idx, origin in slot0:
-                tgrid[idx] = int(np.rint((origin - ut[0]) / it)) + k_in_scan[idx]
+                tgrid[idx] = math.floor((origin - ut[0]) / it + 0.5) + k_in_scan[idx]
             tgrid[sel_o] -= min(int(tgrid[sel_o].min()), 0)
         obs_span[oi] = float(ut[-1] - ut[0] + it)
         n_slots = int(sum(scan_nint[j] for j, x in enumerate(scan_obs) if x == oi))
@@ -1358,8 +1369,8 @@ def _lag_structure_function(vs: VisSummary, s_rows: np.ndarray, geom: Geometry,
                 np.add.at(per, ant2, binned)
             tau_w += (dn.sum(axis=0) * lag_s) @ onehot
             npairs += np.rint(cnt.sum(axis=0)) @ onehot
-    present = np.flatnonzero((np.bincount(vs.a1, minlength=n_ant)
-                              + np.bincount(vs.a2, minlength=n_ant)) > 0)
+    present = np.flatnonzero((np.bincount(vs.a1, vs.P, n_ant)
+                              + np.bincount(vs.a2, vs.P, n_ant)) > 0)
     keep = (den > 0) & (npairs > 0)
     tau = np.where(keep, tau_w / np.where(den > 0, den, 1.0), 0.5 * (edges[:-1] + edges[1:]))
     with np.errstate(invalid="ignore", divide="ignore"):
@@ -1613,10 +1624,13 @@ def solution_units(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], combine
     the first row of the scan, fully flagged rows included
     (``Geometry.scan_origin``; ``'int'``: every distinct TIME).
     The solution time is the mean time of the unit's rows weighted by
-    ``VisSummary.w``: gaincal's solution TIME (CASA 6.5.1 and 6.7.0: WEIGHT
-    x10 on the first of six integrations puts the solution at 6.0 s instead
-    of 15.0 s; for a solution over several scans CASA also weights each scan
-    by the coherent amplitude of its phase-only solve, which is left out).
+    ``VisSummary.w``. gaincal weights its solution TIME by 1/SIGMA**2, from
+    SIGMA_SPECTRUM where the table has it and SIGMA otherwise; WEIGHT and
+    WEIGHT_SPECTRUM do not move it. ``w`` is read from WEIGHT, so the two
+    times agree where WEIGHT = 1/SIGMA**2: SIGMA / sqrt(10) with WEIGHT x10
+    on the first of six integrations puts both at 6.0 s instead of 15.0 s.
+    For a solution over several scans CASA also weights each scan by the
+    coherent amplitude of its phase-only solve, which is left out.
     Without row weights, the mean of the unit's integration times. Only the
     rows in ``rows`` count when given (e.g. the training half). ``n_times``:
     integrations (slots) per unit.
@@ -1785,7 +1799,7 @@ def g1_per_field(vs: VisSummary, units: Units, snr: np.ndarray,
     per: Dict[str, Dict[str, Any]] = {}
     for f in fields:
         u = np.unique(units.of_row[(vs.field == f) & (units.of_row >= 0)])
-        g = g1_gate(snr[u]) if u.size else {"pass": False, "snr_median": 0.0}
+        g = g1_gate(snr[u], threshold) if u.size else {"pass": False, "snr_median": 0.0}
         per[str(int(f))] = {"pass": bool(g["pass"]), "snr_median": float(g["snr_median"]), "n_units": int(u.size)}
     failing = [f for f, v in per.items() if not v["pass"]]
     return {"pass": not failing, "per_field": per, "failing_fields": failing,
@@ -1894,9 +1908,10 @@ def _row_nearest(units: Units, row_time: np.ndarray, row_obs: np.ndarray,
     nearest to the row's TIME (same observation and group), ties (within
     :data:`_NEAREST_TIE_S`) to the earlier one (``tests/test_casa_solint.py``).
     The times are those of the full-data solutions (``Units.time_full``,
-    gaincal's weighted times): with WEIGHT x10 on integrations 0 and 3 of
-    3-integration intervals the solutions sit at 1.5 s and 19.5 s and
-    integration 2 (12 s) gets the second interval's solution
+    weighted as in :func:`solution_units`): with SIGMA / sqrt(10), and WEIGHT
+    x10 to match, on integrations 0 and 3 of 3-integration intervals the
+    solutions sit at 1.5 s and 19.5 s and integration 2 (12 s) gets the
+    second interval's solution
     (``tests/test_casa_time_axis.py``); with even weights an interior row gets
     its own interval. The value is the unit's solution in ``units`` (in G2 the
     training-half solution of the interval production would use), among the
@@ -2101,7 +2116,10 @@ def solve_phases(Y: np.ndarray, Q: np.ndarray, refant: Optional[int] = None,
                  minblperant: int = 4, n_iter: int = 200, tol: float = 1e-10,
                  reference_ids: Optional[np.ndarray] = None
                  ) -> Tuple[np.ndarray, np.ndarray]:
-    """Phase-only antenna solutions maximising ``Re sum_ij Y_ij e^{-i(phi_i - phi_j)}``.
+    """Iterative phase-only fit to increase ``Re sum_ij Y_ij e^{-i(phi_i - phi_j)}``.
+
+    The all-ones start can converge to a local solution, even for noiseless
+    data on a sparse graph. Convergence does not certify a global maximum.
 
     Each iteration updates ``phi_i <- arg sum_j sum_k w V M* e^{i phi_j}``. Every second iteration the new
     phasor is averaged with the previous one (``g <- (g + g_new) / |g + g_new|``) to damp a two-cycle
@@ -2220,13 +2238,15 @@ def extrapolated_loss(snr: np.ndarray, loss: Callable[[Any], np.ndarray] = phase
 
 
 def thermal_rows(vs: VisSummary, units: Units, snr: np.ndarray, good: np.ndarray,
-                 rows: np.ndarray, interp: str = "linear", loss: Callable[[Any], np.ndarray] = phase_loss) -> float:
+                 rows: np.ndarray, interp: str = "linear", loss: Callable[[Any], np.ndarray] = phase_loss,
+                 *, power: Optional[np.ndarray] = None) -> float:
     """P-weighted mean over ``rows`` of the solution-noise loss ``(v_1 + v_2)/2``.
 
     Rule A estimates ``kappa L(SNR)`` from the loss table.
     ``v_a(t) = sum_k c_k(t)^2 L(SNR_ak)`` of the interpolated solutions
     (``c = 1`` for the nearest solution with ``interp="nearest"``). An end without a
     good solution is not corrected and adds no loss. ``loss`` replaces the loss table.
+    ``power`` is the evaluated band's model power (default: full band).
     """
     L = loss(np.where(snr > 0, snr, np.nan))
     L = np.where(np.isfinite(L), L, 0.0)
@@ -2234,7 +2254,7 @@ def thermal_rows(vs: VisSummary, units: Units, snr: np.ndarray, good: np.ndarray
     v1, ok1 = _row_values(L, good, lo, hi, f, vs.a1, phase=False)
     v2, ok2 = _row_values(L, good, lo, hi, f, vs.a2, phase=False)
     ok = (ok1 | ok2) & rows
-    w = np.where(rows, vs.P, 0.0)
+    w = np.where(rows, vs.P if power is None else power, 0.0)
     tot = w.sum()
     return float(np.sum(np.where(ok, 0.5 * (v1 + v2), 0.0) * w) / tot) if tot > 0 else 0.0
 
@@ -2247,6 +2267,9 @@ class Split:
     held: np.ndarray
     half_train: Optional[int] = None   # band split: index of the half used for training
     half_held: Optional[int] = None
+
+    def held_power(self, vs):
+        return vs.P if self.half_held is None else vs.P_half[self.half_held]
 
 
 def make_splits(vs: VisSummary, geom: Geometry, mode: str) -> List[Split]:
@@ -2607,8 +2630,6 @@ def holdout_coherence(vs: VisSummary, geom: Geometry, cand: Optional[Dict[str, A
     baseline-based noise its variance is ``2(n - 1)/(n - 2)`` times the true one (sigma up to about 1.41 times
     high, conservative). G2's difference is dominated by antenna-based solution noise.
     """
-    present = np.flatnonzero((np.bincount(vs.a1, minlength=vs.n_ant)
-                              + np.bincount(vs.a2, minlength=vs.n_ant)) > 0)
     rsums = []
     csums = []
     # Bin the same corrected rows for the time jackknife before releasing
@@ -2650,6 +2671,7 @@ def holdout_coherence(vs: VisSummary, geom: Geometry, cand: Optional[Dict[str, A
     out["phase_sums"] = {"weighted_cross_sum": _finite_or_none(cross),
                          "weighted_prediction_square_sum": _finite_or_none(power),
                          "best_fraction": fraction}
+    present = np.flatnonzero(sum(s["Da"] for s in rsums) > 0)
     dv = np.array([-math.log(_coherence(csums, a)) + math.log(_coherence(rsums, a))
                    for a in present])
     n = dv.size
@@ -2732,10 +2754,13 @@ def loss_correction(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], splits
         snr_half = unit_snr(vs, units_tr, s_rows, rows=sp.train, P=P_tr)
         good = good_full & solved_ends(vs, units_tr, P_tr, sp.train, minblperant)
         low = bool(np.any(good & (snr_half > 0) & (snr_half < LOSS_SNR_MIN)))
-        held_vals.append(thermal_rows(vs, units_tr, snr_half, good, sp.held, interp))
-        beyond.append(thermal_rows(vs, units_tr, snr_half, good, sp.held, interp, extrapolated_loss)
+        # The noise comes from the training half, its weight from the
+        # opposite half, exactly as in _held_sums (also for odd nchan).
+        power = sp.held_power(vs)
+        held_vals.append(thermal_rows(vs, units_tr, snr_half, good, sp.held, interp, power=power))
+        beyond.append(thermal_rows(vs, units_tr, snr_half, good, sp.held, interp, extrapolated_loss, power=power)
                       if low else 0.0)
-        held_w.append(float(np.sum(np.where(sp.held, vs.P, 0.0))))
+        held_w.append(float(np.sum(np.where(sp.held, power, 0.0))))
         for o in np.unique(vs.obs):
             uo = (units_tr.obs == o) & np.isfinite(units_tr.time)
             if not uo.any():
@@ -2798,7 +2823,7 @@ def _weighted_rms_by_group(d: np.ndarray, w: np.ndarray, ok: np.ndarray, obs: np
 
 def model_resolve_compare(vs_old: VisSummary, vs_new: VisSummary, cand: Dict[str, Any], combine_spw, *,
                           split: Optional[str] = None, refant: Optional[int] = None, minblperant: int = 4,
-                          gate: bool = True) -> Dict[str, Any]:
+                          gate: bool = True, per_polarisation: bool = False) -> Dict[str, Any]:
     """Does solving a stage against a later model move its gains beyond the held-out noise?
 
     If the SFG gate fails, solve the last accepted stage once more against the final model.
@@ -2811,6 +2836,7 @@ def model_resolve_compare(vs_old: VisSummary, vs_new: VisSummary, cand: Dict[str
     included), and fixed; unlike the stage evaluation of the run (reference chain re-solved on each training half
     from state 0), nothing of the earlier stages is re-solved. Both solves use the G1 eligibility of the old
     model (the engine's gates), so the comparison scores the solutions a table with the engine's gates applies.
+    With ``per_polarisation=True``, G1 uses the old predicted SNR divided by sqrt 2 as for a G table.
     ``cand``: the stage's chosen candidate (:func:`geometry_candidates`); ``combine_spw`` its spw mode.
 
     On every G2 split the candidate is solved on the training rows against each model (:func:`_train_solution`)
@@ -2834,7 +2860,9 @@ def model_resolve_compare(vs_old: VisSummary, vs_new: VisSummary, cand: Dict[str
     zeros = np.zeros(vs_new.n_rows)
     # both solves keep the eligibility (G1) of the first solve: the table that may replace the engine's keeps the
     # engine's gates, so the comparison scores exactly the solutions that table can apply
-    gate_old = (vs_old, s_rows["old"])
+    # SNR is sqrt(sum P/s). Double s for the G gate alone, retaining
+    # the measured noise for the solutions and their loss corrections.
+    gate_old = (vs_old, 2.0 * s_rows["old"] if per_polarisation else s_rows["old"])
     sums: Dict[Tuple[str, str], List[Dict[str, Any]]] = {c: [] for c in RESOLVE_COMBINATIONS}
     half = {"old": [], "new": []}
     for sp in splits:
@@ -2846,8 +2874,7 @@ def model_resolve_compare(vs_old: VisSummary, vs_new: VisSummary, cand: Dict[str
                 sums[(solved, evaluated)].append(_held_sums(vss[evaluated], sp, d))
     coh = {c: _coherence(s) for c, s in sums.items()}
     V = {c: (-math.log(x) if np.isfinite(x) and x > 0 else float("nan")) for c, x in coh.items()}
-    present = np.flatnonzero((np.bincount(vs_new.a1, minlength=vs_new.n_ant)
-                              + np.bincount(vs_new.a2, minlength=vs_new.n_ant)) > 0)
+    present = np.flatnonzero(sum(s["Da"] for s in sums[("new", "new")]) > 0)
     dv = np.array([-math.log(_coherence(sums[("new", "new")], a)) + math.log(_coherence(sums[("old", "new")], a))
                    for a in present])
     n = dv.size
@@ -2894,7 +2921,8 @@ def model_resolve_compare(vs_old: VisSummary, vs_new: VisSummary, cand: Dict[str
                        "solutions, the half-to-half rms the two training-half solutions against the final model"),
         "base_phase_note": ("conditional on the earlier stages: their gains are applied as solved on all rows "
                             "(held-out rows included) and are not re-solved on the training halves"),
-        "gate_note": "both solves use the G1 eligibility of the model the stage was solved against (the engine's)",
+        "gate_note": ("both solves use the G1 eligibility of the model the stage was solved against (the engine's)"
+                      + (" with predicted SNR divided by sqrt 2 per polarisation" if per_polarisation else "")),
     }
 
 
@@ -3918,6 +3946,8 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
             for label, result in (("per_spw", per_spw[-1]), ("combined", combined[-1])):
                 for key in ("failing_antenna_ids", "antenna_snr_median_by_id"):
                     fallback[label][key] = list(result[key])
+                if result.get("reason"):
+                    fallback[label]["reason"] = result["reason"]
             if used:
                 spw_m = combine_spw = "all"
                 gates = combined
@@ -3970,7 +4000,11 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
     internal: Dict[str, Any] = {"s_rows": s_rows, "cands": cands}
     rec["_"] = internal
 
-    if not passing:
+    # A longer interval can fail the median when observations contribute
+    # different numbers of antennas and integrations. G1 can then leave
+    # only single integrations, which even/odd cannot evaluate.
+    scored = [k for k in passing if not (mode == "time" and _single_integration(cands[k]))]
+    if not scored:
         rec.update({"T_pred": None, "rule_A": None, "rule_B": None, "chosen": None,
                     "decision": "stop",
                     "reason": (f"G1: no candidate reaches a predicted solution SNR of "
@@ -3978,6 +4012,12 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
                                + (f" per spw, {fallback['combined']['snr_median']:.2f} with the spws combined"
                                   if fallback is not None else "")
                                + "); no self-calibration stage")})
+        if passing:
+            rec["reason"] = "Only single-integration candidates pass G1. The even/odd split cannot score them."
+        elif fallback is not None and fallback["combined"].get("reason"):
+            rec["reason"] = f"No candidate passes G1. With the spws combined: {fallback['combined']['reason']}"
+        elif cands[-1]["g1"].get("reason"):
+            rec["reason"] = f"No candidate passes G1. The EB candidate fails {cands[-1]['g1']['reason']}"
         rec["a2prime"] = a2prime_record(stage, None, pm_over_pn_held(state, splits, s_rows),
                                         pm_over_pn(state.P, s_rows), None)
         return rec
@@ -3986,7 +4026,6 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
         to_eval = passing
         k_pred = passing[0]
     else:
-        scored = [k for k in passing if not (mode == "time" and _single_integration(cands[k]))]
         with_pred = [k for k in passing if "V_pred" in cands[k]]
         k_pred = (min(with_pred, key=lambda k: cands[k]["V_pred"]) if with_pred else passing[-1])
         eb_k = [c["index"] for c in cands if c["kind"] == "eb" and c["index"] in passing]
@@ -4030,7 +4069,7 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
     rec["rule_B"] = cands[kb]["label"] if kb is not None else None
     # The walk_ab interval of a later stage replaces rules A/B's choice
     if h3 == "walk_ab" and stage >= 2 and not only_eb:
-        ladder = [k for k in passing if not (mode == "time" and _single_integration(cands[k]))]
+        ladder = scored
 
         def entry(k: int) -> Dict[str, Any]:
             if k not in results:
@@ -4191,8 +4230,10 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
     rec["sigma_unusable"] = bool(dec.get("sigma_unusable", False))   # a non-finite sigma was not used by the gate
     rec["reason"] = dec["reason"] + (f" ({res['not_scored']})" if "not_scored" in res else "")
     if fallback is not None and fallback["used"]:
-        rec["reason"] += (f"; solved with the spws combined (G1 EB median {fallback['per_spw']['snr_median']:.2f} "
-                          f"per spw < {G1_SNR_MIN:g}, {fallback['combined']['snr_median']:.2f} combined)")
+        failure = (fallback["per_spw"].get("reason") or
+                   f"G1 EB median {fallback['per_spw']['snr_median']:.2f} per spw < {G1_SNR_MIN:g}")
+        rec["reason"] += (f"; solved with the spws combined ({failure}, "
+                          f"{fallback['combined']['snr_median']:.2f} combined)")
     rec["threshold"] = dec["threshold"]
     # record only: the held-out sigma variants of the chosen candidate and what acceptance() would decide with
     # JMIN = min(J0, JT); no decision depends on them until JMIN has been examined on real data

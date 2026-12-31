@@ -16,12 +16,13 @@ data in CASA. Its name comes from the Japanese word for hydrangea (紫陽花).
 2. **Trace the decisions.** `justification.json` contains the configuration,
    measurements and reasons for key choices such as the reference antenna,
    image geometry and solution intervals.
-3. **Check gains on held-out data.** Gains are solved on the even
-   integrations and tested on the odd ones, and vice versa (on the two
-   halves of the band when scans are short). The first stage is applied
-   unless it degrades the held-out data by more than 2σ; each later stage
-   must improve them by more than 1σ and must not lower the image
-   dynamic range.
+3. **Check phase candidates on held-out data.** With the default schedule,
+   trial gains are fitted on even integrations and tested on odd ones,
+   and vice versa (on band halves when available for short scans).
+   The sky model uses both halves. The loss-corrected score must reach
+   −2σ in stage 1 and exceed 1σ in later stages, with finite uncertainty.
+   From stage 2 a fall in image dynamic range vetoes a stage when both
+   values are finite.
 
 Automatic grouping prefers separate spectral windows in stage 1. If the
 predicted signal-to-noise test (G1) fails, AJISAI combines the windows
@@ -118,6 +119,12 @@ example paths and omits the original timestamps. See the
 
 ## Quick start
 
+Use a flagged, continuum-ready MS with calibrated visibilities in `DATA`.
+If your calibration is in `CORRECTED_DATA`, first use CASA
+`split(datacolumn="corrected", ...)` to put those values in a new MS.
+For a multi-field input, specify the field explicitly below. The default
+is the lowest populated field ID, which can be a calibrator.
+
 ```python
 from ajisai import AJISAI, AJISAIConfig
 
@@ -167,11 +174,13 @@ for f in list_target_fields(vis):
     cfg = AJISAIConfig(
         vis=vis,
         field=f["id"],                # field ID as string
-        projname=f"run_{f['id']}_{f['name']}",  # names can repeat
+        projname=f"run_{f['id']}",  # names can repeat
     )
     AJISAI(cfg).run()
 ```
 
+Without a phase shift, the delivered MS retains the other fields with
+their original DATA. Use only the chosen field from each run.
 For a joint mosaic, use `field="*"`, `phase_shift=False` and
 `imaging=ImagingConfig(gridder="mosaic")`. This includes all populated fields.
 

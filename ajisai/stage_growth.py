@@ -566,13 +566,13 @@ def stage_mask_growth(residual: np.ndarray, mask: np.ndarray, beam_major_rad: fl
 
 
 def _mu_ext(n_beam: float) -> float:
-    """Expected noise extreme over n_beam independent beams, sqrt(2 ln N) (0 for N <= 1)."""
+    """Leading large-N scale of the noise maximum, sqrt(2 ln N) (0 for N <= 1), not its exact mean."""
     n = float(n_beam)
     return math.sqrt(2.0 * math.log(n)) if n > 1.0 else 0.0
 
 
 def _sigma_ext(n_beam: float) -> float:
-    """Scatter of the extreme, pi / (sqrt 3 sqrt(2 ln N)) (infinite for N <= 1)."""
+    """Guard width pi / (sqrt 3 sqrt(2 ln N)), not the SD of a Gaussian maximum (infinite guard for N <= 1)."""
     n = float(n_beam)
     return math.pi / (math.sqrt(3.0) * math.sqrt(2.0 * math.log(n))) if n > 1.0 else math.inf
 

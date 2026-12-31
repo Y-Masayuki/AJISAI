@@ -280,7 +280,9 @@ the loss table of the selected solver.
    least 5. Every field of a mosaic must also pass. AJISAI flags individual
    solutions below 5. CASA solutions have a separate `minsnr` floor of 3
    by default. ML requires a valid solution and `z_cv ≥ 2` in addition
-   to G1.
+   to G1. The iterative ML fit starts from unit gains. On a sparse
+   network it can converge to a local maximum even at high SNR. Neither
+   the SNR nor the agreement of the band halves rules this out.
 4. **Held-out choice (G2).** Start with promising intervals near the
    predicted minimum and the EB. Solve on even integrations and evaluate
    on odd integrations, then reverse the roles. Use frequency halves
@@ -288,7 +290,14 @@ the loss table of the selected solver.
    these halves are available. For each direction `h`, let `N_h` be the
    weighted visibility–model cross sum and `D_h` the weighted model
    power on the held-out rows. Coherence is `sum_h abs(N_h) / sum_h D_h`.
-   A paired antenna jackknife estimates the uncertainty.
+   The loss from a training solution is weighted by the model power
+   of the opposite, held-out half. The two powers can differ even for
+   uniform weights when the channel count is odd. A paired jackknife
+   over antennas with positive held-out power estimates the uncertainty.
+   The split tests trial gains conditional on the sky model and G1
+   prediction, which use both halves. Trial phase solves use the sum
+   of the parallel hands even for a production solve per polarisation.
+   Production gains are solved on the full data.
    Every stage is tested on the data before any correction, against its
    current model. AJISAI finds the phase the earlier stages applied to a
    row from the sum of its visibilities in both states and removes it.
@@ -308,7 +317,10 @@ the loss table of the selected solver.
    require a corrected improvement strictly greater than 1σ. There is no
    absolute improvement floor. Nonfinite σ or σ below 10⁻¹⁰ stops the
    attempt. The loss correction includes the previous stage's term when
-   the new interval is no longer than the previous one. An antenna
+   the new interval is no longer than the previous one. In the record,
+   `improvement_corr = -dV_raw + correction_cand - correction_ref`.
+   A candidate can therefore pass even when its raw held-out coherence
+   falls. An antenna
    without a solution is not corrected, gets no solution noise and has
    no part in the loss correction.
 7. **Apply and check.** NumPy scores candidates from the stage visibility
@@ -564,8 +576,8 @@ after re-imaging. See [Configuration](configuration.md#selfcalschedule).
 
 **Fixed mode** attempts each configured step. A step without usable
 solutions can be skipped. AJISAI selects the highest available
-`quality_metric`, and no stage when none has a finite value (a schedule
-without steps delivers its only image). In either mode
+`quality_metric`, and no stage when none has a finite value (a fixed
+schedule without steps always selects stage 0). In either mode
 an iteration anomaly is recorded and warned about (`on_iter_anomaly`).
 The data-driven stop and veto rules operate separately. For benchmarks,
 `acceptance="same_data_snr"` uses an increase in same-data image SNR for

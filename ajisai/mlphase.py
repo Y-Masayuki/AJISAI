@@ -473,7 +473,13 @@ def write_checks(j: np.ndarray, ok: np.ndarray, ant: np.ndarray, cal_time: np.nd
     flags_same = True
     for p in range(cparam_back.shape[0]):
         if sol.any():
-            rt = max(rt, float(np.max(np.abs(wrap(np.angle(cparam_back[p, 0, sol]) - ph[jj[sol], a[sol]])))))
+            gain = cparam_back[p, 0, sol]
+            target = ph[jj[sol], a[sol]]
+            # angle(0) is zero and max(0, nan) is zero. Neither verifies a phase.
+            if np.all(np.isfinite(gain) & (gain != 0) & np.isfinite(target)):
+                rt = max(rt, float(np.max(np.abs(wrap(np.angle(gain) - target)))))
+            else:
+                rt = float("inf")
         want = (~good[jj, a]) if expected_flag is None else np.asarray(expected_flag, bool)[p, 0]
         flags_same = flags_same and bool(np.array_equal(flag_back[p, 0, sol], np.asarray(want)[sol]))
     placeholder_ok = bool(np.all(flag_back[:, 0, ~sol])) if (~sol).any() else True
@@ -492,7 +498,7 @@ def write_checks(j: np.ndarray, ok: np.ndarray, ant: np.ndarray, cal_time: np.nd
     off = (d_cov > 0) & ~multi[jo] if jo.size else np.zeros(0, bool)
     rec = {"n_rows": int(a.size), "n_solution_rows": int(sol.sum()), "unmatched_rows": int((~ok).sum()),
            "units_without_row": int((has_sol & ~matched_units).sum()),
-           "solutions_without_row": int((needed & ~covered).sum()), "roundtrip_max_rad": rt,
+           "solutions_without_row": int((needed & ~covered).sum()), "roundtrip_max_rad": rt if np.isfinite(rt) else None,
            "flags_identical": flags_same, "placeholders_flagged": placeholder_ok,
            "rows_outside_unit_coverage": int(off.sum()),
            "max_outside_coverage_s": float(np.max(np.where(np.isfinite(d_cov), d_cov, 0.0))) if d_cov.size else 0.0,

@@ -53,6 +53,7 @@ import re
 import shutil
 import tempfile
 import time
+import uuid
 import warnings
 from dataclasses import asdict, dataclass, field as _dc_field
 from datetime import datetime, timedelta, timezone
@@ -1568,10 +1569,11 @@ def _stage_diagnostics(selection, vis, field, tables, interp, histories, expande
         selection["correction_reach"] = {"error": "Incomplete gain tables"}
         return
     try:
+        leave = [(d["observation"], w) for d in selection.get("missing_observations", []) for w in d["spws"]]
         if getattr(summary, "interval", None) is not None and getattr(summary, "w", None) is not None:
-            reach = correction_reach(indices, interp, summary=summary)
+            reach = correction_reach(indices, interp, summary=summary, leave=leave)
         else:
-            reach = correction_reach(indices, interp, lambda: visibility_weight_blocks(str(vis), field))
+            reach = correction_reach(indices, interp, lambda: visibility_weight_blocks(str(vis), field), leave=leave)
         selection["correction_reach"] = reach
     except Exception as exc:
         # A missing measurement must never decide whether to apply a table.
@@ -3048,10 +3050,26 @@ def paths_overlap(a, b) -> bool:
     return bool(_path_ids(a) & chain(b) or _path_ids(b) & chain(a))
 
 
+def _input_paths(path):
+    """Include linked subtables: deleting a previous output could break the input before it is copied."""
+    yield path
+    seen = set()
+    for base, dirs, files in os.walk(path, followlinks=True):
+        real = os.path.realpath(base)
+        if real in seen:
+            dirs.clear()
+            continue
+        seen.add(real)
+        for name in dirs + files:
+            child = os.path.join(base, name)
+            if os.path.islink(child):
+                yield child
+
+
 def _refuse_own_files(inputs: Sequence[Tuple[str, Any]], files: Sequence[Any], what: str) -> None:
     """ValueError when an input overlaps a file the call writes or removes. ``inputs``: (name, path); ``files``: the
-    paths; ``what``: the call, for the message. Reads and writes nothing."""
-    for name, path in inputs:
+    paths; ``what``: the call, for the message. Checks directory entries without modifying them."""
+    for name, path in ((name, p) for name, root in inputs for p in _input_paths(root)):
         for f in files:
             if paths_overlap(path, f):
                 raise ValueError(f"[AJISAI] {what}: {name} {path} is one of its own files, {f}, or holds or lies inside "
@@ -3109,7 +3127,7 @@ def _safe_rmtree_path(path, reason: Optional[str] = None) -> None:
     run writes its entries to ``justification["deleted_files"]``.
     """
     p = Path(path)
-    if not p.exists():
+    if not p.exists() and not p.is_symlink():
         return
     # Refuse paths whose absolute resolution has fewer than 3 parts (e.g. '/', '/tmp')
     resolved = p.resolve()
@@ -3119,15 +3137,33 @@ def _safe_rmtree_path(path, reason: Optional[str] = None) -> None:
     for kept in _KEPT_INPUTS:
         if paths_overlap(p, kept):
             raise RuntimeError(f"[AJISAI] refused to remove {p}: it is, holds or lies inside the input {kept}")
-    size = _path_bytes(p)
-    if p.is_dir():
+    link = p.is_symlink()
+    size = p.lstat().st_size if link else _path_bytes(p)
+    if p.is_dir() and not link:
         shutil.rmtree(p, ignore_errors=True)
     else:
         try:
             p.unlink()
         except OSError:
             pass
-    _DELETIONS.append({"path": str(resolved), "bytes": size, "reason": reason or _DEFAULT_DELETE_REASON})
+    if os.path.lexists(p):
+        warnings.warn(f"[AJISAI] could not remove {p}")
+        return
+    _DELETIONS.append({"path": str(p.absolute() if link else resolved), "bytes": size,
+                       "reason": reason or _DEFAULT_DELETE_REASON})
+
+
+def _remove_before_write(path, reason=None):
+    """Do not let a task resume an old image or reuse a stale table."""
+    _safe_rmtree_path(path, reason)
+    if os.path.lexists(path):
+        raise StorageError(errno.EIO, f"[AJISAI] previous output still present: {path}")
+
+
+def _split_ms(**kwargs):
+    """A failed split can leave a partial MS at the destination."""
+    if casatasks.split(**kwargs) is False:
+        raise StorageError(errno.EIO, f"[AJISAI] split failed: {kwargs['outputvis']}")
 
 
 def _safe_rmtree_glob(parent, pattern: str) -> None:
@@ -3140,7 +3176,7 @@ def _safe_rmtree_glob(parent, pattern: str) -> None:
         warnings.warn(f"Refusing dangerous pattern: {pattern!r}")
         return
     for p in parent.glob(pattern):
-        _safe_rmtree_path(p)
+        _remove_before_write(p)
 
 
 def _relabel_column(tb, column: str) -> Dict[str, Any]:
@@ -3465,7 +3501,7 @@ def select_refant(
     manual : str or int, optional
         ANTENNA row or name for ``"manual"``.
     field : str, optional
-        Field selection of the flag counts (None: every field).
+        Field selection of both the centroid and flag counts (None: every field).
 
     Returns
     -------
@@ -3493,8 +3529,15 @@ def select_refant(
     names, stations, positions = get_antenna_rows(vis)
     xyz = np.array([np.asarray(p, dtype=float)[:3] for p in positions])
     xs, ys = xyz[:, 0], xyz[:, 1]
-    with_rows = get_antenna_ids_with_rows(vis)
-    present = np.array([i in with_rows for i in range(len(names))])
+    matches = [a for a, name in enumerate(names) if name == manual] if strategy == "manual" else []
+    counts = None
+    if strategy in ("hybrid", "flag_stats") or len(matches) > 1:
+        counts = get_antenna_flag_counts(vis, field=field)
+    if field is not None and counts is not None:
+        present = np.array([total > 0 for total, _ in counts])
+    else:
+        with_rows = get_antenna_ids_with_rows(vis) if field is None else get_antenna_ids_with_rows(vis, field)
+        present = np.array([i in with_rows for i in range(len(names))])
     if not present.any() and len(set(names)) < len(names) and strategy != "manual":
         raise ValueError("no antenna row with data for reference selection")
     centre, dist = refant_geometry(xyz, present)
@@ -3502,10 +3545,7 @@ def select_refant(
     if present.any():
         dist = np.where(present, dist, np.inf)      # an antenna without data is never the reference
 
-    matches = [a for a, name in enumerate(names) if name == manual] if strategy == "manual" else []
-    counts = None
-    if strategy in ("hybrid", "flag_stats") or len(matches) > 1:
-        counts = get_antenna_flag_counts(vis, field=field)
+    if counts is not None:
         flags = np.array(flag_fractions_by_id(counts))
     else:
         flags = np.zeros(len(names))
@@ -3538,7 +3578,7 @@ def select_refant(
         fallback_used = False
 
     elif strategy == "flag_stats":
-        if len(set(names)) < len(names) and present.any():
+        if present.any():
             idx = int(np.argmin(np.where(present, flags, np.inf)))
         else:
             idx = int(np.argmin(flags))
@@ -3547,13 +3587,13 @@ def select_refant(
         fallback_used = False
 
     elif strategy == "hybrid":
-        candidate_mask = flags < flag_threshold
+        candidate_mask = (flags < flag_threshold) & present
         if candidate_mask.sum() == 0:
             # Fallback: pure geometric center
             idx = int(np.argmin(dist))
             chosen = names[idx]
             reason = (f"no antenna has flag_fraction < {flag_threshold:.2f}; "
-                      f"fell back to geometric_center over all antennas")
+                      f"fell back to geometric_center for the selected data")
             fallback_used = True
         else:
             # Among candidates: nearest to geometric center
@@ -3673,6 +3713,9 @@ class AJISAI:
         # field, so that the configuration recorded in justification.json stays plain data
         self._progress_cb = progress
         self._halves = halves
+        self._reset_run()
+
+    def _reset_run(self):
         self._progress_warned = False
         self._t0 = time.time()
         # Mutable state populated during run()
@@ -3683,7 +3726,7 @@ class AJISAI:
             "casa_log": _casa_log_path(),
             "started_at": None,
             "finished_at": None,
-            "input_config": asdict(config),
+            "input_config": asdict(self.cfg),
             "derived": {},
             "iterations": [],
             "stages": [],
@@ -3767,10 +3810,14 @@ class AJISAI:
 
         An error found before the output directory is made (a missing ``vis``,
         an invalid configuration, an input that the run would delete) writes
-        no file. After that, whatever the outcome, ``justification.json`` is
-        written before the exception propagates, with ``error`` = {``type``,
-        ``message``}.
+        no file. Once the output directory is set up, AJISAI tries to
+        record a failure in ``justification.json`` with ``error`` = {``type``,
+        ``message``}. A write failure can leave a previous record in place.
         """
+        if self.justification.get("started_at") is not None:
+            self._reset_run()
+            self._sc = {}
+            self._watch_not_judged_warned = False
         with _inputs_kept([self.cfg.vis] + [p for _, p in self._other_inputs()]):
             return self._run()
 
@@ -3826,8 +3873,15 @@ class AJISAI:
                 # SFG: a run that stops undoes the growth its last CLEAN read (this event never raises)
                 self._sfg({"event": "end", "ok": failed is None, "error": failed})
                 self.justification["mask_growth"] = self._sfg_summary()
-            self._write_justification_json()
-            self._progress("end", ok=failed is None, error=failed)
+            try:
+                self._write_justification_json()
+            except Exception as err:
+                if failed is None:
+                    failed = f"{type(err).__name__}: {err}"
+                    raise
+                warnings.warn(f"Could not record the run failure in justification.json: {err}")
+            finally:
+                self._progress("end", ok=failed is None, error=failed)
         return self
 
     # ----------------------------------------------------------------------
@@ -3913,7 +3967,8 @@ Infrastructure
             strategy=self.cfg.refant_strategy,
             flag_threshold=self.cfg.refant_flag_threshold,
             manual=self.cfg.refant_manual,
-            field=None if _is_mosaic_fields(self.cfg.field) else self.cfg.field,     # every field
+            field=(self._field_opt() if "resolved_field_id" in self._derived else
+                   None if _is_mosaic_fields(self.cfg.field) else self.cfg.field),
         )
 
     def compute_image_stats(self, fitsfile: str, rms_method: Optional[str] = None) -> Dict[str, Any]:
@@ -4308,6 +4363,11 @@ Infrastructure
         """Create a unique output directory per field/projname."""
         projname, workdir = self._output_paths()
         workdir.mkdir(parents=True, exist_ok=True)
+        old = [n for n in self._RUN_PRODUCTS if os.path.lexists(workdir / n)]
+        if old:
+            self.justification["preexisting_products"] = old
+            warnings.warn(f"[AJISAI] Earlier files in {workdir}: {', '.join(old)}. "
+                          "Only files written by this run are current. Check justification.json for its outcome.")
         (workdir / "intermediate").mkdir(exist_ok=True)
         self.workdir = workdir
         self._derived["projname"] = projname
@@ -4323,6 +4383,7 @@ Infrastructure
         """Inspect MS and record derived parameters with full justification."""
         cfg = self.cfg
         # --- Refant selection (validated, with visualization) ---
+        self._validate_field()
         refant_info = self.select_refant()
         if refant_info.get("refant_id") is None:
             raise ValueError("reference selector must supply refant_id")
@@ -4340,9 +4401,6 @@ Infrastructure
             if cfg.verbose:
                 print(f"[AJISAI] refant = {refant_info['refant']} "
                       f"({refant_info['reason']})")
-
-        # --- Field validation ---
-        self._validate_field()
 
         # --- Working MS: the input is only read; J2000 -> ICRS relabelling
         #     (CASA hygiene) is done on a copy when needed ---
@@ -4364,8 +4422,7 @@ Infrastructure
 
         # --- On-source time from casatools ---
         try:
-            onsource_sec = get_on_source_time(cfg.vis, field=self._field_opt() if _is_mosaic_fields(cfg.field)
-                                              else cfg.field)
+            onsource_sec = get_on_source_time(cfg.vis, field=self._field_opt())
             self._derived["onsource_time_sec"] = onsource_sec
             self.justification["derived"]["onsource_time_sec"] = {
                 "value": onsource_sec,
@@ -4506,6 +4563,8 @@ Infrastructure
 
     def _validate_field(self, present_fids=None) -> None:
         """Validate cfg.field exists in MAIN table; auto-detect if None."""
+        if casatools is None:
+            _require_casa()
         cfg = self.cfg
         tb = casatools.table()
         tb.open(cfg.vis + "/FIELD")
@@ -5410,7 +5469,7 @@ Infrastructure
 
         # Cleanup any stale files from previous run (safe: only within workdir)
         _safe_rmtree_path(caltable)
-        _safe_rmtree_path(out_vis)
+        _remove_before_write(out_vis)
         _safe_rmtree_path(tmp_vis)
         _safe_rmtree_glob(interm, f"clean_sc{idx}.*")
 
@@ -5474,8 +5533,6 @@ Infrastructure
             selection = {"refant_id": self._derived.get("refant_id"), "casa_references": self._casa_references}
             if common_phase is not None:
                 selection["common_phase"] = common_phase
-            _stage_diagnostics(selection, tmp_vis, field_id, [(str(caltable), {"global": cfg.gaincal.spwmap})],
-                               cfg.gaincal.applycal_interp, {})
             spwmap = [int(x) for x in cfg.gaincal.spwmap]
             combined = "spw" in [c.strip() for c in str(cfg.gaincal.combine).split(",")]
             missing = _missing_solutions(prev_vis, [str(caltable)],
@@ -5484,8 +5541,10 @@ Infrastructure
             if missing:
                 selection["missing_observations"] = _missing_record(prev_vis, missing)
                 _warn_missing(f"iteration {idx}", selection["missing_observations"])
+            _stage_diagnostics(selection, tmp_vis, field_id, [(str(caltable), {"global": cfg.gaincal.spwmap})],
+                               cfg.gaincal.applycal_interp, {})
             self._applycal(tmp_vis, caltable, leave=missing)
-            casatasks.split(
+            _split_ms(
                 vis=str(tmp_vis),
                 outputvis=str(out_vis),
                 datacolumn="corrected",
@@ -6129,7 +6188,7 @@ Infrastructure
         clean_base = interm / f"clean_sc{k}"
         fits_path = interm / f"clean_sc{k}.fits"
         _safe_rmtree_path(caltable)
-        _safe_rmtree_path(out_vis)
+        _remove_before_write(out_vis)
         _safe_rmtree_path(tmp_vis)
         _safe_rmtree_glob(interm, f"clean_sc{k}.*")
 
@@ -6410,7 +6469,7 @@ Infrastructure
                         selection["phase_apply"] = {"mode": "expanded", "applied_as": "per-spw table (nothing to expand)"}
                     self._applycal(tmp_vis, caltable, spwmap=spwmap, interp=stage_interp,
                                    per_observation=per_obs, leave=missing)
-            casatasks.split(vis=str(tmp_vis), outputvis=str(out_vis), datacolumn="corrected")
+            _split_ms(vis=str(tmp_vis), outputvis=str(out_vis), datacolumn="corrected")
         finally:
             if copied:
                 _safe_rmtree_path(tmp_vis, "applycal receptacle of the stage, removed after its split")
@@ -6885,6 +6944,11 @@ Infrastructure
         mode = self._sc["combine_spw"] if mode is None else mode
         gt = _solint.gate_table(state, self._sc["geom"], cand, s_rows, mode)
         if per_polarisation:
+            setup = self.justification["derived"].get("spectral_setup", {})
+            if any(sum(c in _solint.PARALLEL_HANDS for c in row) == 1 for row in setup.get("corr_types", [])):
+                warnings.warn("[AJISAI] A single parallel hand is present in at least one data description. "
+                              "G1 for a G table assumes two equally sensitive hands (SNR divided by sqrt 2) "
+                              "and can reject usable solutions.")
             gt = dataclasses.replace(gt, snr=gt.snr / math.sqrt(2.0))
         tb = casatools.table()
         tb.open(caltable, nomodify=False)
@@ -7305,7 +7369,7 @@ Infrastructure
         stem = os.path.basename(base)
         for name in sorted(os.listdir(folder)):
             if name.startswith(stem + "."):
-                _safe_rmtree_path(os.path.join(folder, name), why)
+                _remove_before_write(os.path.join(folder, name), why)
 
     def _sfg_remake_after_undo(self, stage: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         """SFG: ``stage`` is the applied stage whose image is read next (its model for
@@ -7383,9 +7447,11 @@ Infrastructure
         g = self.cfg.gaincal
         kw = dict(vis=str(vis), gaintable=[str(caltable)], calwt=g.calwt,
                   interp=g.applycal_interp if interp is None else interp, applymode=g.applymode)
+        kw["field"] = self._derived.get("resolved_field_id", "")
+        _prepare_corrected(vis, kw["field"], leave)
         maps = {int(o): [int(x) for x in m] for o, m in (per_observation or {}).items()}
         spwmap = [int(x) for x in (g.spwmap if spwmap is None else spwmap)]
-        for chosen, o in _applycal_selections(vis, maps or None, leave):
+        for chosen, o in _applycal_selections(vis, maps or None, leave, kw["field"]):
             m = maps[o] if maps else spwmap
             casatasks.applycal(spwmap=[m] if m or maps else [], **chosen, **kw)
 
@@ -7399,9 +7465,11 @@ Infrastructure
         it = g.applycal_interp if interp is None else interp
         kw = dict(vis=str(vis), gaintable=[str(t) for t, _ in tables], calwt=[g.calwt] * len(tables),
                   interp=[it] * len(tables), applymode=g.applymode)
+        kw["field"] = self._derived.get("resolved_field_id", "")
+        _prepare_corrected(vis, kw["field"], leave)
         single = all(m is None or m.get("global") is not None for _, m in tables)
         obs = None if single else {int(o) for _, m in tables if m is not None for o in m["per_observation"]}
-        for chosen, o in _applycal_selections(vis, obs, leave):
+        for chosen, o in _applycal_selections(vis, obs, leave, kw["field"]):
             maps = []
             for _, m in tables:
                 own = None if m is None or single else {int(k): v for k, v in m["per_observation"].items()}.get(o)
@@ -8462,8 +8530,8 @@ Infrastructure
             return
         src = stage["data_ms"]
         out = self.workdir / "final_selfcal.ms"
-        _safe_rmtree_path(out)
-        casatasks.split(vis=str(src), outputvis=str(out), datacolumn="data")
+        _remove_before_write(out)
+        _split_ms(vis=str(src), outputvis=str(out), datacolumn="data")
         self.final_ms = str(out)
         self.justification["final_ms"] = {
             "path": str(out),
@@ -8749,8 +8817,8 @@ Infrastructure
             _safe_rmtree_path(stage_ms, "stage MS of an amplitude stage that was not applied (table and image stay)")
         else:
             out = self.workdir / "final_selfcal_amplitude.ms"
-            _safe_rmtree_path(out)
-            casatasks.split(vis=stage_ms, outputvis=str(out), datacolumn="data")
+            _remove_before_write(out)
+            _split_ms(vis=stage_ms, outputvis=str(out), datacolumn="data")
             before_ms = self.final_ms
             self.final_ms = str(out)
             self.final_image = after.get("image")
@@ -8957,7 +9025,7 @@ Infrastructure
         if src_fits is not None and os.path.exists(src_fits):
             try:
                 final_fits = self.workdir / "final.fits"
-                if final_fits.exists():
+                if os.path.lexists(final_fits):
                     final_fits.unlink()
                 shutil.copy2(src_fits, final_fits)
             except Exception as e:
@@ -8967,8 +9035,8 @@ Infrastructure
         if src_image is not None and os.path.exists(src_image):
             try:
                 final_image = self.workdir / "final.image"
-                if final_image.exists():
-                    _safe_rmtree_path(final_image, "final image of an earlier attempt, replaced by the copy of the stage image")
+                if os.path.lexists(final_image):
+                    _remove_before_write(final_image, "final image of an earlier attempt, replaced by the copy of the stage image")
                 shutil.copytree(src_image, final_image)
             except Exception as e:
                 if is_io_failure(e):    # a full or read-only disk stops the run
@@ -9029,8 +9097,19 @@ Infrastructure
             if isinstance(obj, (list, tuple)):
                 return [_convert(v) for v in obj]
             return obj
-        with open(self.workdir / "justification.json", "w") as f:
-            json.dump(_convert(self.justification), f, indent=2)
+        # Create exclusively with the user's umask. Preserve a private
+        # record's permissions before writing any data to its replacement.
+        dest = self.workdir / "justification.json"
+        part = self.workdir / f"justification.json.{uuid.uuid4().hex}.part"
+        stream = open(part, "x")
+        try:
+            with stream as f:
+                if dest.is_file() and not dest.is_symlink():
+                    os.fchmod(f.fileno(), dest.stat().st_mode & 0o777)
+                json.dump(_convert(self.justification), f, indent=2)
+            os.replace(part, dest)
+        finally:
+            part.unlink(missing_ok=True)
 
 
 # ============================================================================
@@ -9109,7 +9188,8 @@ def write_ml_caltable(table: str, state, sol: Dict[str, Any], mode, int_time: Di
 
 
 def model_column_problems(vis, field_id: Optional[int]) -> List[str]:
-    """MODEL_DATA must be non-zero on every unflagged channel of the field ``field_id`` (None: every field); returns
+    """MODEL_DATA must be non-zero on an unflagged parallel hand of a cross-correlation in each usable channel of ``field_id``
+    (None: every field). Returns
     the problems found (empty: the prediction is complete). The pipeline runs this check after every model
     prediction (:func:`predict_model_column`)."""
     fid = field_id
@@ -9117,6 +9197,13 @@ def model_column_problems(vis, field_id: Optional[int]) -> List[str]:
     tb.open(str(vis) + "/DATA_DESCRIPTION")
     try:
         dd_spw = tb.getcol("SPECTRAL_WINDOW_ID")
+        pol_of = tb.getcol("POLARIZATION_ID")
+    finally:
+        tb.close()
+    tb.open(str(vis) + "/POLARIZATION")
+    try:
+        hands = {p: _solint.solved_hands(tb.getcell("CORR_TYPE", int(p)))
+                 for p in np.unique(pol_of)}
     finally:
         tb.close()
     problems: List[str] = []
@@ -9126,7 +9213,8 @@ def model_column_problems(vis, field_id: Optional[int]) -> List[str]:
             return ["no MODEL_DATA column after the model prediction"]
         any_model = False
         for dd in range(len(dd_spw)):
-            sub = tb.query(f"DATA_DESC_ID=={dd}" + ("" if fid is None else f" && FIELD_ID=={int(fid)}"),
+            sub = tb.query(f"DATA_DESC_ID=={dd} && ANTENNA1!=ANTENNA2 && !FLAG_ROW"
+                           + ("" if fid is None else f" && FIELD_ID=={int(fid)}"),
                            columns="MODEL_DATA,FLAG")
             try:
                 nrow = sub.nrows()
@@ -9140,6 +9228,7 @@ def model_column_problems(vis, field_id: Optional[int]) -> List[str]:
                     nr = min(chunk, nrow - start)
                     amp = np.abs(sub.getcol("MODEL_DATA", start, nr))
                     unflagged = ~np.asarray(sub.getcol("FLAG", start, nr), dtype=bool)
+                    unflagged &= hands[pol_of[dd]][:, None, None]
                     amp = np.where(np.isfinite(amp), amp, 0.0)
                     absmax = np.maximum(absmax, np.where(unflagged, amp, 0.0).max(axis=(0, 2)))
                     count += unflagged.sum(axis=(0, 2))
@@ -9177,8 +9266,8 @@ AMP_FILES = {"receiving": "amplitude_receiving.ms", "table": "amplitude.acal", "
 
 def _amp_own_files(results_dir: str) -> List[str]:
     """The files :func:`selfcal_amplitude` writes or removes under ``results_dir``."""
-    own = [os.path.join(results_dir, v) for v in AMP_FILES.values()]
-    return own + sorted(str(p) for p in Path(results_dir).glob(AMP_FILES["predict"] + ".*"))
+    # predict_model_column picks another prefix if any matching file exists.
+    return [os.path.join(results_dir, v) for k, v in AMP_FILES.items() if k != "predict"]
 
 
 def _ft_model(vis, field_id: Optional[int], model_images: Sequence[str], nterms: int,
@@ -9246,6 +9335,9 @@ def predict_model_column(vis, field_id: Optional[int], model_images: Sequence[st
     centre = grid["phasecenter"] if phasecenter is None else str(phasecenter)
     parent = Path(workdir) if workdir is not None else Path(str(vis)).parent
     name = AMP_FILES["predict"]
+    # The parent can be a caller's MS directory, with unrelated files.
+    if any(parent.glob(f"{name}.*")):
+        name += "_" + uuid.uuid4().hex
     _safe_rmtree_glob(parent, f"{name}.*")
     kw: Dict[str, Any] = dict(vis=str(vis), imagename=str(parent / name),
                               field="" if field_id is None else str(field_id), datacolumn="data", specmode="mfs",
@@ -9260,7 +9352,8 @@ def predict_model_column(vis, field_id: Optional[int], model_images: Sequence[st
     try:
         casatasks.tclean(**kw)
     finally:
-        _safe_rmtree_glob(parent, f"{name}.*")
+        for p in parent.glob(f"{name}.*"):      # a product that stays is a warning, not the end of the run
+            _safe_rmtree_path(p)
     return {"method": "tclean(niter=0, calcres=False, savemodel='modelcolumn', startmodel)", "gridder": str(gridder),
             "cell": cell_q, "imsize": size, "phasecenter": centre, "model_image": models, "nterms": int(nterms),
             "reffreq_hz": reffreq_hz, "grid_from_model": sorted(k for k, v in (("cell", cell), ("imsize", imsize),
@@ -9702,7 +9795,26 @@ def _warn_missing(what: str, record: List[Dict[str, Any]]) -> None:
     warnings.warn(f"[AJISAI] {what}: the gain table has no solution of {text}. These data are left as they were")
 
 
-def _applycal_selections(vis, observations=None, leave=()) -> List[Tuple[Dict[str, str], Optional[int]]]:
+def _prepare_corrected(vis, field, leave):
+    """Seed an existing scratch column from DATA before a partial applycal.
+
+    split reads CORRECTED_DATA for *all* rows. Unselected fields and missing
+    observations must keep this stage's input, even on a copy with old scratch data.
+    An absent column is initialised by applycal itself.
+    """
+    if field in (None, "") and not leave:
+        return
+    tb = casatools.table()
+    tb.open(str(vis), nomodify=False)
+    try:
+        if "CORRECTED_DATA" in tb.colnames():
+            for start, n in _row_blocks([tb], ["DATA"]):
+                tb.putcol("CORRECTED_DATA", tb.getcol("DATA", start, n), start, n)
+    finally:
+        tb.close()
+
+
+def _applycal_selections(vis, observations=None, leave=(), field=None) -> List[Tuple[Dict[str, str], Optional[int]]]:
     """The applycal calls of one stage: (selection arguments, observation or None for all).
 
     ``observations``: one call per observation listed, or None when one spwmap serves all. ``leave``: pairs
@@ -9712,7 +9824,7 @@ def _applycal_selections(vis, observations=None, leave=()) -> List[Tuple[Dict[st
         if observations is None:
             return [({}, None)]
         return [({"observation": str(int(o))}, int(o)) for o in sorted(observations)]
-    pairs, leave = _data_pairs(vis), set(leave)
+    pairs, leave = _data_pairs(vis, field), set(leave)
     out: List[Tuple[Dict[str, str], Optional[int]]] = []
     for o in sorted({o for o, _ in pairs}):
         if observations is not None and o not in {int(x) for x in observations}:
@@ -9836,17 +9948,18 @@ def _fields_with_rows(vis) -> int:
         tb.close()
 
 
-def _apply_amplitude_table(vis, table, spwmap_rec: Optional[Dict[str, Any]], leave=()) -> Dict[str, Any]:
+def _apply_amplitude_table(vis, table, spwmap_rec: Optional[Dict[str, Any]], leave=(), field=None) -> Dict[str, Any]:
     """applycal of the amplitude table on the receiving copy: calonly, calwt False, 'linearperobs'; one applycal per
     observation when no single spwmap serves every observation. ``leave``: pairs (observation, spw) without rows in
     the table, not selected (see :meth:`AJISAI._applycal`). Returns the spwmap(s) applied."""
+    _prepare_corrected(vis, field, leave)
     kw = dict(vis=str(vis), gaintable=[str(table)], interp=[AMP_APPLYCAL_INTERP], calwt=[False],
-              applymode="calonly")
+              applymode="calonly", field="" if field is None else str(field))
     po = None if spwmap_rec is None else {int(o): [int(x) for x in m]
                                           for o, m in sorted(spwmap_rec["per_observation"].items())}
     single = spwmap_rec is None or spwmap_rec.get("global") is not None
     one = [] if spwmap_rec is None or not single else [int(x) for x in spwmap_rec["global"]]
-    for chosen, o in _applycal_selections(vis, None if single else po, leave):
+    for chosen, o in _applycal_selections(vis, None if single else po, leave, field):
         m = one if single else po[o]
         casatasks.applycal(spwmap=[m] if m else [], **chosen, **kw)
     return {"spwmap": one if single else None,
@@ -9871,7 +9984,7 @@ def _load_summary(path: str):
     return vs, s_map
 
 
-def _amplitude_reference(vis, names, refant, refant_id):
+def _amplitude_reference(vis, names, refant, refant_id, field=None):
     """Resolve only an external request. An inherited row must agree with its label."""
     if refant_id is None and isinstance(refant, (int, np.integer)):
         refant_id, refant = int(refant), None
@@ -9880,7 +9993,7 @@ def _amplitude_reference(vis, names, refant, refant_id):
         if not matches:
             raise ValueError(f"unknown reference antenna {refant!r}")
         if len(matches) > 1:
-            info = select_refant(str(vis), strategy="manual", manual=refant)
+            info = select_refant(str(vis), strategy="manual", manual=refant, field=field)
             refant_id = info["refant_id"]
             reason = info["reason"]
         else:
@@ -10003,7 +10116,7 @@ def selfcal_amplitude(
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = {k: str(out_dir / v) for k, v in AMP_FILES.items()}
     for k in ("receiving", "table", "stage_ms"):
-        _safe_rmtree_path(paths[k])
+        _remove_before_write(paths[k])
     names = {int(k): str(v) for k, v in (eb_names or {}).items()}
     excl = {int(k): str(v) for k, v in (excluded or {}).items()}
     pre: Dict[str, Any] = {"depth_rule_met": depth_rule_met, "mask_growth_stopped": mask_growth_stopped,
@@ -10046,7 +10159,7 @@ def selfcal_amplitude(
         geom = _solint.geometry(vs)
         s_map = _solint.noise_scale(vs, geom)
         s_rows = _solint._s_rows(vs, s_map)
-        reference = _amplitude_reference(recv, vs.antenna_names, refant, refant_id)
+        reference = _amplitude_reference(recv, vs.antenna_names, refant, refant_id, field=fid)
         engine["reference"] = reference
         _save_summary(paths["before"], vs, s_map)
         scatter = _ampstage.even_odd_scatter(vs, geom, s_rows, gc.minblperant)
@@ -10112,16 +10225,16 @@ def selfcal_amplitude(
                 reason = f"{reason}; but the written table failed its checks ({chk}): not applied"
             else:
                 maps = _amplitude_spwmap(table, vs, ccand["mode"], history)
-                _stage_diagnostics(engine["selection"], recv, fid, [(table, maps)], AMP_APPLYCAL_INTERP,
-                                   {table: history}, summary=vs)
                 combined = _solint.spw_mode(ccand["mode"]) == "all"
                 missing = _missing_solutions(str(vis), [table], lambda o, w: None if combined else [w],
                                              lambda w: "all" if combined else w, fid, gc.minblperant)
                 if missing:
                     engine["selection"]["missing_observations"] = _missing_record(vis, missing)
                     _warn_missing("amplitude stage", engine["selection"]["missing_observations"])
-                applied = _apply_amplitude_table(recv, table, maps, leave=missing)
-                casatasks.split(vis=str(recv), outputvis=paths["stage_ms"], datacolumn="corrected")
+                _stage_diagnostics(engine["selection"], recv, fid, [(table, maps)], AMP_APPLYCAL_INTERP,
+                                   {table: history}, summary=vs)
+                applied = _apply_amplitude_table(recv, table, maps, leave=missing, field=fid)
+                _split_ms(vis=str(recv), outputvis=paths["stage_ms"], datacolumn="corrected")
                 result.update({"stage_ms": paths["stage_ms"], "table": table})
                 products["ms_after"] = paths["stage_ms"]
                 table_rec = {**spec, "interp": AMP_APPLYCAL_INTERP,
@@ -10248,7 +10361,7 @@ def amplitude_resolve(vis: str, *, engine_table: str, candidate: str, model_imag
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = {k: str(out_dir / v) for k, v in AMP_LINE_FILES.items()}
     for k in ("receiving", "table"):
-        _safe_rmtree_path(paths[k])
+        _remove_before_write(paths[k])
     names = {int(k): str(v) for k, v in (eb_names or {}).items()}
     fid = _field_id_for(str(vis), field)
     recv = paths["receiving"]
@@ -10289,7 +10402,7 @@ def amplitude_resolve(vis: str, *, engine_table: str, candidate: str, model_imag
         good_e, gate_rec = _ampstage.engine_gate_mask(j, ok, ant, flag.all(axis=(0, 1)), units.time.size, vs.n_ant)
         sol = _ampstage.resolve_amplitudes(vs, geom, ccand["cand"], ccand["mode"], good_e, s_rows, gc.minblperant,
                                            units=units)
-        reference = _amplitude_reference(recv, vs.antenna_names, refant, refant_id)
+        reference = _amplitude_reference(recv, vs.antenna_names, refant, refant_id, field=fid)
         out["record"] = {"reference": reference, "candidate": candidate, "spw_mode": ccand["mode"], "gates_from": str(engine_table),
                          "gate_rows": gate_rec,
                          "per_eb": {names.get(int(o), str(int(o))): dict(_ampstage.resolve_summary(sol, int(o)),
@@ -10510,7 +10623,7 @@ def phase_resolve(vis: str, *, stage: int, solve: Dict[str, Any], selection: Dic
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = {k: str(out_dir / v) for k, v in PHASE_RESOLVE_FILES.items()}
     for k in ("receiving", "table"):
-        _safe_rmtree_path(paths[k])
+        _remove_before_write(paths[k])
     if field is None:
         field = solve.get("field")
     if refant is None:
@@ -10550,7 +10663,7 @@ def phase_resolve(vis: str, *, stage: int, solve: Dict[str, Any], selection: Dic
         names = list(vs_new.antenna_names)
         ref_idx, shared = _resolve_reference(refant, refant_id, names)
         cmp_rec = _solint.model_resolve_compare(vs_old, vs_new, cand, combine_spw, refant=ref_idx,
-                                                minblperant=mbl)
+                                                minblperant=mbl, per_polarisation=solve.get("gaintype", "G") == "G")
         rec = {"stage": int(stage), "candidate": label, "spw_mode": _solint.spw_mode(combine_spw),
                "interp": interp, "solved_on": str(vis), "engine_table": str(engine_table),
                "field_id": fid, "refant": None if refant is None else str(refant), "refant_id": ref_idx,
@@ -10578,6 +10691,7 @@ def phase_resolve(vis: str, *, stage: int, solve: Dict[str, Any], selection: Dic
                 rec["reason"] = cmp_rec["acceptance"]["reason"] + "; gaincal wrote no table: the engine's table is kept"
             else:
                 _require_antenna_rows(expected, table)
+                _require_antenna_rows(expected, engine_table)
                 gates = _copy_gate_flags(table, engine_table)
                 rec["gate_rows"] = gates
                 why = None
@@ -10742,14 +10856,20 @@ def _copy_ms(src, dst) -> None:
     error, and gaincal then returns fewer solutions or none. :class:`MSCopyError` when the copy fails or differs. A
     file of the right size with wrong contents is not found here (:func:`compare_ms_copy`)."""
     try:
-        shutil.copytree(str(src), str(dst), symlinks=True)
+        # Preserve local relative links. Absolute links and links going up
+        # may share a writable table with the original MS after relocation.
+        follow = any(os.path.isabs(target) or ".." in Path(target).parts
+                     for base, dirs, files in os.walk(str(src)) for name in dirs + files
+                     for path in [os.path.join(base, name)] if os.path.islink(path)
+                     for target in [os.readlink(path)])
+        shutil.copytree(str(src), str(dst), symlinks=not follow)
     except OSError as e:
         number = e.errno
         if number is None:                 # copytree collects the errors of the files as text
             found = _ERRNO_IN_TEXT.search(str(e))
             number = int(found.group(1)) if found else errno.EIO
         raise MSCopyError(number, f"[AJISAI] {src} could not be copied to {dst}: {e}") from e
-    a, b = _file_sizes(src), _file_sizes(dst)
+    a, b = _file_sizes(src, follow=follow), _file_sizes(dst)
     wrong = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
     if wrong:
         text = "; ".join(f"{k}: {a.get(k, 'missing')} in the source, {b.get(k, 'missing')} in the copy"
@@ -10758,15 +10878,15 @@ def _copy_ms(src, dst) -> None:
         raise MSCopyError(errno.EIO, f"[AJISAI] the copy {dst} of {src} differs from it: {text}{more}")
 
 
-def _file_sizes(folder) -> Dict[str, str]:
+def _file_sizes(folder, follow=False) -> Dict[str, str]:
     """Relative path -> size of a file, target of a link or "folder"; the lock files of casacore are left out."""
     out: Dict[str, str] = {}
-    for base, dirs, files in os.walk(str(folder)):
+    for base, dirs, files in os.walk(str(folder), followlinks=follow):
         for name in dirs + files:
             path = os.path.join(base, name)
             if name == "table.lock":
                 continue
-            if os.path.islink(path):
+            if not follow and os.path.islink(path):
                 what = f"link to {os.readlink(path)}"
             elif name in dirs:
                 what = "folder"
@@ -11092,26 +11212,29 @@ def _models_covering_data(models: List[str], vis) -> Tuple[List[str], Optional[D
         return list(models), rec
     out: List[str] = []
     ia = casatools.image()
-    for m in models:
-        tmp = str(m) + ".ft_cover"
-        _safe_rmtree_path(tmp)
-        shutil.copytree(str(m), tmp)
-        ia.open(tmp)
-        try:
-            cs = ia.coordsys()
+    with contextlib.ExitStack() as cleanup:
+        for m in models:
+            path = Path(m)
+            tmp = tempfile.mkdtemp(prefix=path.name + ".ft_cover.", dir=str(path.parent))
+            cleanup.callback(_safe_rmtree_path, tmp, "incomplete spectral cover")
+            shutil.copytree(str(m), tmp, dirs_exist_ok=True)
+            ia.open(tmp)
             try:
-                names = list(cs.names())
-                i = names.index("Frequency")
-                incs = cs.increment()
-                scale = {"Hz": 1.0, "kHz": 1e3, "MHz": 1e6, "GHz": 1e9}.get(list(cs.units())[i], 1.0)
-                incs["numeric"][i] = new_inc / scale
-                cs.setincrement(incs)
-                ia.setcoordsys(cs.torecord())
+                cs = ia.coordsys()
+                try:
+                    names = list(cs.names())
+                    i = names.index("Frequency")
+                    incs = cs.increment()
+                    scale = {"Hz": 1.0, "kHz": 1e3, "MHz": 1e6, "GHz": 1e9}.get(list(cs.units())[i], 1.0)
+                    incs["numeric"][i] = new_inc / scale
+                    cs.setincrement(incs)
+                    ia.setcoordsys(cs.torecord())
+                finally:
+                    cs.done()
             finally:
-                cs.done()
-        finally:
-            ia.close()
-        out.append(tmp)
+                ia.close()
+            out.append(tmp)
+        cleanup.pop_all()  # the caller removes the returned copies after ft
     rec["note"] = ("the model's spectral range did not cover the data; ft used copies with the spectral "
                    "increment widened (values unchanged)")
     return out, rec
@@ -11121,7 +11244,7 @@ def models_covering_data(models: List[str], vis) -> Tuple[List[str], Optional[Di
     """Model images for ``ft`` whose spectral range covers every channel of ``vis``, for callers that run ``ft``.
 
     When the model's spectral range does not cover the data (see
-    :func:`spectral_cover_increment`), temporary copies (``<model>.ft_cover``)
+    :func:`spectral_cover_increment`), temporary sibling copies (``<model>.ft_cover.*``)
     with only the spectral increment widened are returned; the originals are
     never changed. Requires CASA.
 

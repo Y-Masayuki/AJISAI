@@ -194,17 +194,19 @@ def test_a_name_on_two_rows_compares_with_its_first_row_and_gaincal_gets_the_nam
     import sys
 
     import casatools
-    vis = str(tmp_path / "shared.ms")
+    vis, table = str(tmp_path / "shared.ms"), str(tmp_path / "shared.pcal")
     shutil.copytree(stage["in"], vis)
-    tb = casatools.table()
-    tb.open(vis + "/ANTENNA", nomodify=False)
-    try:
-        names = list(tb.getcol("NAME"))
-        tb.putcell("NAME", 5, names[2])
-    finally:
-        tb.close()
+    shutil.copytree(stage["table"], table)
+    for path in (vis, table):
+        tb = casatools.table()
+        tb.open(path + "/ANTENNA", nomodify=False)
+        try:
+            names = list(tb.getcol("NAME"))
+            tb.putcell("NAME", 5, names[2])
+        finally:
+            tb.close()
     monkeypatch.setattr(sys.modules[__name__], "SOLVE", dict(SOLVE, refant=names[2]))
-    out = _resolve(dict(stage, **{"in": vis}), tmp_path / "res", monkeypatch, force_apply=True)
+    out = _resolve(dict(stage, table=table, **{"in": vis}), tmp_path / "res", monkeypatch, force_apply=True)
     rec = out["record"]
     assert rec["refant_id"] == 2 and rec["refant_rows"] == [2, 5] and rec["refant_id_from"] == "first row of the name"
     assert rec["gaincal_refant"] == names[2]

@@ -126,10 +126,12 @@ def test_an_antenna_without_a_solution_has_no_part_in_the_loss_correction():
     unit = so.solution_units(vs, geom, r["_"]["chosen"], "spw")
     full = np.where(np.arange(12) < 11, so.phase_loss(so.unit_snr(vs, unit, one)[0]), 0.0)
     half = [np.where(np.arange(12) < 11, so.phase_loss(so.unit_snr(vs, unit, one, P=p)[0]), 0.0) for p in vs.P_half]
-    ends = [np.average((v[vs.a1] + v[vs.a2]) / 2, weights=vs.P) for v in [full] + half]
+    # Each training loss occurs on the opposite (held) half.
+    held = sum(np.dot(p, (v[vs.a1] + v[vs.a2]) / 2)
+               for p, v in zip(vs.P_half[::-1], half)) / vs.P.sum()
     for x in (g2, loss):
-        assert x["thermal_full"] == pytest.approx(ends[0], abs=1e-12)
-        assert x["thermal_held"] == pytest.approx(np.mean(ends[1:]), abs=1e-12)
+        assert x["thermal_full"] == pytest.approx(np.average((full[vs.a1] + full[vs.a2]) / 2, weights=vs.P), abs=1e-12)
+        assert x["thermal_held"] == pytest.approx(held, abs=1e-12)
     # with minblperant=3 the last antenna is solved, and its extrapolated loss counts
     assert not so.scorable_loss(so.loss_correction(vs, geom, r["_"]["chosen"], splits, one, "spw", None, 3))
 

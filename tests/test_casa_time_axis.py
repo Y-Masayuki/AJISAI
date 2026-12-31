@@ -263,8 +263,8 @@ def _solve_and_compare(ms, ct_name, cand_n=3):
 
 
 def test_solution_time_is_weighted_and_nearest_follows_it(steps):
-    """WEIGHT x10 on integrations 0 and 3 gives solutions at 1.5 s and 19.5 s from the
-    scan start; applycal 'nearestPD' gives integration 2 the second interval's solution."""
+    """SIGMA / sqrt(10), and WEIGHT x10 to match, on integrations 0 and 3 gives solutions at 1.5 s
+    and 19.5 s from the scan start; applycal 'nearestPD' gives integration 2 the second interval's solution."""
     import casatasks
     from ajisai import solint as so
     ms = str(steps["work"] / "w10.ms")
@@ -306,6 +306,26 @@ def test_solution_time_is_weighted_and_nearest_follows_it(steps):
     lo, _, _ = so._row_nearest(units, rt, zero, zero)
     print(f"[solution time] CASA nearest took solutions {took}; model {lo.tolist()}")
     assert took[2] == 1 and took == lo.tolist()
+
+
+@pytest.mark.parametrize("column", ["SIGMA", "WEIGHT"])
+def test_gaincal_takes_the_time_weight_from_sigma(steps, column):
+    """One column changed alone: SIGMA / sqrt(10) on integrations 0 and 3 moves gaincal's solution
+    times, WEIGHT x10 does not. The predicted times follow WEIGHT, so they need the two to agree."""
+    ms = str(steps["work"] / f"only_{column}.ms")
+    shutil.rmtree(ms, ignore_errors=True)
+    shutil.copytree(steps["ms"], ms)
+    t0 = steps["t0"]
+
+    def up(tb, sel):
+        x = tb.getcol(column)
+        x[:, sel] *= 10.0 if column == "WEIGHT" else 10.0 ** -0.5
+        tb.putcol(column, x)
+    _edit_rows(ms, [t0, t0 + 18.0], up)
+    got, want = _solve_and_compare(ms, f"_only_{column}.G")[6:8]
+    even, moved = [6.0, 24.0, 42.0, 54.0], [1.5, 19.5, 42.0, 54.0]
+    np.testing.assert_allclose(got - t0, moved if column == "SIGMA" else even, rtol=0, atol=1e-3)
+    np.testing.assert_allclose(want - t0, even if column == "SIGMA" else moved, rtol=0, atol=1e-3)
 
 
 def test_solution_time_drops_channels_with_a_flagged_hand(steps):

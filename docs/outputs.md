@@ -4,6 +4,15 @@ AJISAI writes to `cfg.results_dir` or, by default, `./ajisai_<projname>/`.
 The following example includes optional files. Check `final_ms` and
 `final_image` in `justification.json` to identify the delivered products.
 
+Use a fresh directory for each run. If you reuse one, AJISAI warns and
+lists the top-level run products it found in `preexisting_products`.
+It appends to `progress.jsonl`, replaces some products as it goes and
+can leave others untouched. For example, a previous
+`final_selfcal_amplitude.ms` can remain after a phase-only run.
+A failure can leave a mix of old and partial files. Use the returned
+paths from a successful run. If writing the record fails, even
+`justification.json` may be absent or belong to a previous run.
+
 ```text
 ajisai_<projname>/
 ├── final.image                    delivered CASA image
@@ -71,6 +80,10 @@ phase product. If conditional amplitude calibration succeeds, AJISAI
 keeps this MS and sets `final_ms.path` to `final_selfcal_amplitude.ms`.
 It is not written when no stage could be selected (see `best`).
 
+For a single field selected from a multi-field MS without a phase shift,
+the other fields are retained with their original DATA. Select the
+calibrated field explicitly when making another image from this product.
+
 ## `metrics.csv`
 
 There is one row for the initial CLEAN and one for each iteration attempt.
@@ -82,7 +95,7 @@ or absolute. Unavailable values can be empty.
 | --------------------- | ------------------------------------------------- |
 | `iteration` | 0 for the initial CLEAN. Data mode can reach 9 (three main attempts, one constants stage and five re-solves). Fixed mode follows `steps`, four by default. |
 | `label` | `no_selfcal`, `phase_EB`, `phase_<interval>`, `phase` without a choice, or the fixed step label |
-| `calmode`             | `"p"` or `"a"` (or `"-"` for iteration 0)          |
+| `calmode`             | `"p"`, `"a"` or `"ap"` (or `"-"` for iteration 0)  |
 | `solint` | Chosen interval such as `EB`, `scan` or `12.1s`, resolved fixed interval, or `-` without a selection |
 | `peak_jy_beam`        | image peak in Jy/beam                              |
 | `rms_jy_beam` | Off-source RMS using the configured estimator |
@@ -469,8 +482,8 @@ The main keys are listed below.
     `metric_key` is `dynamic_range` or `snr`. The corresponding `value`
     can be missing or nonfinite. With `mode="fixed"` and no stage with a
     finite metric, `iteration` is `null` and `reason` says why; the run
-    then makes no final MS and no final image (a schedule without steps
-    delivers its only image), and
+    then makes no final MS and no final image (a fixed schedule without
+    steps always selects stage 0), and
     `products_of_an_earlier_run` lists those already in the directory.
 
 `final_ms`

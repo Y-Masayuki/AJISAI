@@ -172,6 +172,7 @@ def _pipeline(tmp_path, monkeypatch, imaging=None, gaincal=None, caller="user"):
     monkeypatch.setattr(core, "casatasks", tasks)
     events = []
     monkeypatch.setattr(core, "_copy_ms", lambda src, dst: events.append(("copy", str(src), str(dst))))
+    monkeypatch.setattr(core, "_prepare_corrected", lambda *args: None)  # no scratch columns in the task recorder
     monkeypatch.setattr(core, "_safe_rmtree_path", lambda p, reason=None: events.append(("rm", str(p))))
     monkeypatch.setattr(core, "_safe_rmtree_glob", lambda parent, pat: None)
     monkeypatch.setattr(core, "_missing_solutions", lambda *args: {})        # no tables on disk
