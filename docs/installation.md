@@ -146,6 +146,13 @@ See the [TW Hya tutorial](tutorials/twhya.md) for a full walkthrough.
     `RuntimeError` if the modules are unavailable. Use the same Python
     environment for the install and the run.
 
+**CASA present but not usable**
+:   If `casatools` fails at import, for example because its runtime data
+    are missing and cannot be downloaded, AJISAI still imports and treats
+    CASA as unavailable. The `RuntimeError` of an operation that needs CASA
+    then ends with `Import error:` and the original message. Fetch the
+    runtime data (see above) and try again.
+
 **Interactive masking warning**
 :   AJISAI warns whenever you select interactive masking. Check the
     reported CASA version and viewer availability. Without a viewer,

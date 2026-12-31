@@ -19,8 +19,46 @@ spectral-window grouping stays the same, the same data and configuration give th
 - An automatic project name drops only a trailing `.ms` of the input, so that `a.ms.b.ms` and `a.b.ms` no longer share a
   results directory.
 
+### Added
+
+- `ajisai.gaincal_every_observation`: the gaincal call of every stage as a public function, for a calling pipeline that
+  solves its own tables by the same rule.
+- `ajisai.core.StorageError` and its subclasses `ajisai.core.MSCopyError` and `ajisai.core.TableReplaceError`: failures
+  of the disk that stop the run, for a calling pipeline to tell apart from other errors. `ajisai.core.compare_ms_copy` compares the values of a copied
+  measurement set with those of its source.
+
 ### Fixed
 
+- An execution block that shares its spw numbers but no antenna with the previous one keeps its gain solutions (12 m and
+  7 m arrays at the same fixed frequencies, or two 12 m configurations with other antennas). gaincal refers the solutions
+  of a spw number to one antenna and flagged all solutions of such a block without a warning. Such a block is now
+  solved once more on its own, for the phase stages, the re-solve of a stage and the amplitude table, and its rows are
+  replaced when that recovers solutions and loses none. The rows of all other blocks stay as they are. Where no block
+  is lost there is one gaincal call and the table is unchanged. The record (`casa_references[].solves`) says what was
+  solved again, and a warning names every observation without a solution.
+- A failed write that CASA reports only by its error number (`[Errno 28]`, `errno=28`) stops the run, as one reported
+  by its message does. It was taken for a gaincal without solutions. An input/output error (errno 5) counts as such a
+  failure.
+- A failed or full disk also stops the run while the Stokes I noise image, the user mask on the image grid, the frame
+  labels of the working copy or a grown mask are written, and while a start model is read. The run went on with a
+  warning and another noise estimate, no mask bound for the scales, the old labels, the mask as it was, or no start model.
+- Data of an observation without a row in the gain table keep the previous stage's correction. `applycal` gave them the
+  solutions of another observation with the same spw number and antennas, without a warning. gaincal leaves out an
+  execution block whose noise column (`SIGMA_SPECTRUM` or `SIGMA`) is unusable although its `WEIGHT` is positive. The
+  phase tables, the tables with per-antenna intervals and the amplitude table follow the rule. The stage record names
+  the observation and its spws (`missing_observations`), and a warning gives the reason. The other observations get
+  the solutions they would have had: such a gap no longer makes the maximum-likelihood table or the amplitude table
+  fail its check.
+- A gain table of an earlier solve that cannot be removed stops the run. Its solutions could be read as those of the
+  new solve.
+- A phase stage that gets no solution, or none for one observation, although the data predict them is made once more
+  from a new copy of the measurement set. The record (`empty_solve`) holds a comparison of the copy with its source.
+  The run stops when the second copy differs from its source; with equal copies the stage is rejected, or applied to
+  the other observations. A copy that had been damaged ended the self-calibration as if the data had decided it.
+- The names and file sizes of a copied measurement set are compared with those of the source, and a difference stops
+  the run. casacore reads a truncated file as zeros without an error.
+- A solve per baseband is used when any baseband has solutions. It was rejected when the last one had none, and gaincal
+  stopped when the first one had none.
 - Rows of a gain table over several scans are matched to the solution whose data cover their time. gaincal writes such
   a solution at a mean time in which a scan with a fainter model weighs less. With short scans spread over a long time
   that lay farther from the predicted time than the matching allowed: the G1 gate left the rows alone without a
@@ -36,6 +74,12 @@ spectral-window grouping stays the same, the same data and configuration give th
   not applied, and the record says why. Such a candidate could win by an extrapolated correction, or stop the run with
   an `OverflowError`. The check also holds for the re-solve of a stage against a later model, whose decision is then
   `"keep"`, and with `acceptance="same_data_snr"`.
+- After a stage solved per polarisation (stage 1 by default, and the constants stage) the held-out test uses the data
+  before any correction again. It brought the data of a row back with one phase for both parallel hands although their
+  corrections differed. For rows of S/N 3 whose hands differ by 0.1 rad that changed the held-out sums by 1 % in the
+  median and by more than 5 % in one row of twenty. Each hand is now brought back by its own phase. The interval of a
+  later stage and its acceptance can change; the stages up to the first per-polarisation one, and runs without one, are
+  unchanged. The record of such a stage says `phase_tracking: "per_hand"`.
 - The loss correction no longer counts an antenna without a solution. Such an antenna is not corrected, so it gets no
   solution noise. Its assumed loss favoured the stage: with several of them a stage that only fitted noise could be
   applied.
@@ -51,12 +95,6 @@ spectral-window grouping stays the same, the same data and configuration give th
   at 1. When antennas had a solution in part of the intervals only, their geometric mean differed from 1 (by up to 0.7 %
   in a test case).
 - Real `DATA` with a complex model no longer stops the reading of the visibilities.
-- A failed write that CASA reports only by its error number (`[Errno 28]`, `errno=28`) stops the run, as one reported
-  by its message does. It was taken for a gaincal without solutions. An input/output error (errno 5) counts as such a
-  failure.
-- A failed or full disk also stops the run while the Stokes I noise image, the user mask on the image grid, the frame
-  labels of the working copy or a grown mask are written, and while a start model is read. The run went on with a
-  warning and another noise estimate, no mask bound for the scales, the old labels, the mask as it was, or no start model.
 - `import ajisai` works when casatools fails at import with an error other than `ImportError` (for example when its
   runtime data cannot be found or downloaded). CASA then counts as unavailable, and the message of an operation that
   needs CASA includes the original import error.

@@ -657,6 +657,14 @@ accepted, as described under `mask_growth`.
     spectral windows. In both modes AJISAI appends `field` when solving
     several fields jointly.
 
+    One call solves all EBs. gaincal can flag every solution of an EB
+    that shares its window numbers but no antenna with the previous EB
+    (12 m and 7 m arrays at the same frequencies). AJISAI then repeats
+    the call for each observation and uses that table.
+    It does not do so when only part of an EB is lost: if the only
+    antenna shared with the previous EB has data in some scans only, the
+    solutions of the scans without it can stay flagged.
+
     In data mode, AJISAI derives the application map from the window
     labels in each observation's gain table, including flagged rows.
     If no single map works, it applies the gains per observation.
@@ -960,6 +968,10 @@ decision in `result["record"]`. For an applied stage the result also
 contains `stage_ms`, `table` and `applycal`. Use
 `ajisai.amplitude_closure_after` after remaking the final image. A full
 pipeline run stores its amplitude record at `selfcal.amplitude_stage`.
+`ajisai.gaincal_every_observation(run=None, record=None, **kwargs)` is
+the gaincal call of every stage: `kwargs` are the arguments of gaincal,
+`run` replaces `casatasks.gaincal` for a caller with its own task
+wrapper, and the dict `record` is filled in place and returned.
 These entry points belong to the interface numbered by `ajisai.ASEBI_API`
 (17 in this version; see [Versioning](versioning.md)). The
 [API reference](api/ajisai.rst) lists their arguments, return values and

@@ -211,6 +211,8 @@ Calling the pipeline
 
 .. autofunction:: ajisai.core.amplitude_closure_after
 
+.. autofunction:: ajisai.core.gaincal_every_observation
+
 .. py:function:: phase_resolve(vis, *, stage, solve, selection, engine_table, model_images_old, model_images_new, results_dir, nterms=1, reffreq_hz=None, nterms_old=None, reffreq_old_hz=None, field=None, refant=None, refant_id=None, gridder="standard", cell=None, imsize=None, phasecenter=None, minblperant=None, write_table=True, verbose=False)
 
    Compare the last accepted phase solve under the original and updated
@@ -415,6 +417,14 @@ File handling and constants
 ---------------------------
 
 .. autofunction:: ajisai.core.is_io_failure
+
+.. autoexception:: ajisai.core.StorageError
+
+.. autoexception:: ajisai.core.MSCopyError
+
+.. autoexception:: ajisai.core.TableReplaceError
+
+.. autofunction:: ajisai.core.compare_ms_copy
 
 .. autodata:: ajisai.core.IO_FAILURE_ERRNOS
 

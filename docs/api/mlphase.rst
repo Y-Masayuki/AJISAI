@@ -53,6 +53,7 @@ The table
 .. autofunction:: ajisai.mlphase.match_rows
 .. autofunction:: ajisai.mlphase.unit_coverage
 .. autofunction:: ajisai.mlphase.outside_coverage
+.. autofunction:: ajisai.mlphase.units_of_missing_groups
 .. autofunction:: ajisai.mlphase.table_columns
 .. autofunction:: ajisai.mlphase.keep_antennas
 .. autofunction:: ajisai.mlphase.write_checks

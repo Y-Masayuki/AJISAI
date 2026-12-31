@@ -200,3 +200,39 @@ def test_the_receiving_copy_is_never_the_input(stage):
     c = _columns(stage["in"], ("DATA", "CORRECTED_DATA"))
     np.testing.assert_array_equal(c["CORRECTED_DATA"], c["DATA"])
     assert os.path.isdir(stage["out"])
+
+
+def test_an_observation_without_rows_is_left_and_the_other_gets_its_amplitudes(stage):
+    """gaincal gave no row for the second observation: its data stay, those of the first are as with a full table."""
+    import casatasks
+    import casatools
+    from ajisai import core
+    from ajisai import solint as so
+
+    vs, sol, work = stage["vs"], stage["sol"], stage["work"]
+    table, recv, out = (str(work / f"gap{x}") for x in (".acal", "_receiving.ms", "_stage.ms"))
+    shutil.copytree(stage["table"], table)
+    tb = casatools.table()
+    tb.open(table, nomodify=False)
+    try:
+        tb.removerows(np.flatnonzero(tb.getcol("OBSERVATION_ID") == 1))
+    finally:
+        tb.close()
+    int_time = so.geometry(vs).int_time
+    assert not core.write_amplitude_caltable(table, vs, sol, int_time)["pass"]
+    chk = core.write_amplitude_caltable(table, vs, sol, int_time, gaps=True)
+    assert chk["pass"] and chk["applied_solutions_missing"] == 0
+    left = core._missing_solutions(stage["in"], [table], lambda o, w: None, lambda w: "all", None, 4)
+    assert set(left) == {(1, 0), (1, 1)}
+    shutil.copytree(stage["in"], recv)
+    core._apply_amplitude_table(recv, table, core._amplitude_spwmap(table, vs, "all"), leave=left)
+    casatasks.split(vis=recv, outputvis=out, datacolumn="corrected")
+    full, keys = _keyed(stage["out"], ("DATA",))
+    here, keys_here = _keyed(out, ("DATA",))
+    was, keys_was = _keyed(stage["in"], ("DATA",))
+    where = {k: i for i, k in enumerate(keys_here)}
+    for k, c, ks in ((0, full, keys), (1, was, keys_was)):
+        i = [n for n, key in enumerate(ks) if key[0] == k]
+        assert i and np.array_equal(here["DATA"][..., [where[ks[n]] for n in i]], c["DATA"][..., i]), k
+    second = [n for n, key in enumerate(keys) if key[0] == 1]                # the full table does change them
+    assert not np.array_equal(full["DATA"][..., second], here["DATA"][..., [where[keys[n]] for n in second]])

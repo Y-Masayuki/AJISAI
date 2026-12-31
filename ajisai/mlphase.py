@@ -300,6 +300,17 @@ def match_rows(units: "_so.Units", int_time: Dict[int, float], cal_time, cal_obs
     return np.where(ok, j, -1), ok, dt
 
 
+def units_of_missing_groups(units: "_so.Units", j: np.ndarray, ok: np.ndarray) -> np.ndarray:
+    """Per unit: no row of the table is matched to any unit of its observation and spw group (spw, baseband, or all
+    spws combined). gaincal left these data out as a whole, so they keep the previous correction. All False when no row
+    at all is matched: such a table is not usable. ``j``, ``ok``: :func:`match_rows`."""
+    obs, group = np.asarray(units.obs), np.asarray(units.group)
+    held = set(zip(obs[j[ok]].tolist(), group[j[ok]].tolist()))
+    if not held:
+        return np.zeros(obs.size, bool)
+    return np.array([x not in held for x in zip(obs.tolist(), group.tolist())], bool)
+
+
 def outside_coverage(tt, tmin, tmax, it) -> np.ndarray:
     """Per row: how far (s) its TIME lies outside its unit's coverage [first - it/2, last + it/2].
 
@@ -426,7 +437,8 @@ def casa_snr_summary(parts: Sequence[Tuple[np.ndarray, np.ndarray, np.ndarray, n
 def write_checks(j: np.ndarray, ok: np.ndarray, ant: np.ndarray, cal_time: np.ndarray, ph: np.ndarray,
                  good: np.ndarray, valid: np.ndarray, cparam_back: np.ndarray, flag_back: np.ndarray,
                  vs: "_so.VisSummary", units: "_so.Units", int_time: Dict[int, float],
-                 refant: Optional[int], expected_flag: Optional[np.ndarray] = None) -> Dict[str, Any]:
+                 refant: Optional[int], expected_flag: Optional[np.ndarray] = None,
+                 left: Optional[np.ndarray] = None) -> Dict[str, Any]:
     """Check a written ML table against the solution it should hold: the phases read back within
     ``ROUNDTRIP_MAX_RAD``, the flags identical to the gate's (or ``expected_flag``), every table row matched to
     a unit, every unit with a valid solution matched by a row, each matched row's TIME inside its unit's coverage
@@ -447,6 +459,8 @@ def write_checks(j: np.ndarray, ok: np.ndarray, ant: np.ndarray, cal_time: np.nd
             have a solution but none at the reference antenna (``refant_invalid_units``).
         expected_flag: the FLAG column that was written, (npol, nchan, nrow), when it differs from not ``good``
             (for example a per-antenna table, :func:`keep_antennas`); None: not ``good``.
+        left: per unit, True where its data are not corrected by this table (:func:`units_of_missing_groups`): its
+            solutions need no row. They are counted in ``units_left``. None: every solution needs a row.
 
     Returns:
         dict: a JSON-able record of the counts and the largest phase difference, whose ``pass`` is True only when
@@ -465,7 +479,8 @@ def write_checks(j: np.ndarray, ok: np.ndarray, ant: np.ndarray, cal_time: np.nd
     placeholder_ok = bool(np.all(flag_back[:, 0, ~sol])) if (~sol).any() else True
     matched_units = np.zeros(units.time.size, bool)
     matched_units[j[ok]] = True
-    has_sol = valid.any(axis=1)
+    needed = valid if left is None else valid & ~np.asarray(left, bool)[:, None]
+    has_sol = needed.any(axis=1)
     covered = np.zeros(valid.shape, bool)
     covered[j[ok], a[ok]] = True
     tmin, tmax, multi = unit_coverage(vs, units)
@@ -477,7 +492,7 @@ def write_checks(j: np.ndarray, ok: np.ndarray, ant: np.ndarray, cal_time: np.nd
     off = (d_cov > 0) & ~multi[jo] if jo.size else np.zeros(0, bool)
     rec = {"n_rows": int(a.size), "n_solution_rows": int(sol.sum()), "unmatched_rows": int((~ok).sum()),
            "units_without_row": int((has_sol & ~matched_units).sum()),
-           "solutions_without_row": int((valid & ~covered).sum()), "roundtrip_max_rad": rt,
+           "solutions_without_row": int((needed & ~covered).sum()), "roundtrip_max_rad": rt,
            "flags_identical": flags_same, "placeholders_flagged": placeholder_ok,
            "rows_outside_unit_coverage": int(off.sum()),
            "max_outside_coverage_s": float(np.max(np.where(np.isfinite(d_cov), d_cov, 0.0))) if d_cov.size else 0.0,
@@ -487,6 +502,8 @@ def write_checks(j: np.ndarray, ok: np.ndarray, ant: np.ndarray, cal_time: np.nd
            "rule": ("phases read back within 1e-6 rad, flags identical to the gate, every row matched to a unit and "
                     "every valid solution written in a row, each row's TIME inside its unit's coverage [first - it/2, "
                     "last + it/2])")}
+    if left is not None and np.any(left):
+        rec["units_left"] = int(np.sum(left))
     rec["pass"] = bool(rec["unmatched_rows"] == 0 and rec["units_without_row"] == 0
                        and rec["solutions_without_row"] == 0
                        and rt <= ROUNDTRIP_MAX_RAD and flags_same and placeholder_ok
@@ -542,6 +559,7 @@ def solution_record(sol: Dict[str, Any], antenna_names: Sequence[str]) -> Dict[s
 __all__: List[str] = [
     "ML_LOSS_SNR", "ML_LOSS_NEG_LN_C", "ZCV_MIN", "N_ITER", "ROUNDTRIP_MAX_RAD", "PHASE_SOLVERS",
     "ml_loss", "loss_of", "solve", "zcv", "den_rows", "rescale_train_z", "gate", "gate_counts", "match_rows",
-    "unit_spws", "unit_coverage", "outside_coverage", "table_columns", "keep_antennas", "write_checks", "solve_candidate",
+    "unit_spws", "unit_coverage", "outside_coverage", "units_of_missing_groups", "table_columns", "keep_antennas",
+    "write_checks", "solve_candidate",
     "solution_record", "casa_snr_summary", "wrap",
 ]

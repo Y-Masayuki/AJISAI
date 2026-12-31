@@ -43,6 +43,7 @@ Released under the MIT License.
 from __future__ import annotations
 
 import contextlib
+import errno
 import functools
 import inspect
 import json
@@ -50,10 +51,11 @@ import math
 import os
 import re
 import shutil
+import tempfile
 import time
 import warnings
 from dataclasses import asdict, dataclass, field as _dc_field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
@@ -2211,6 +2213,24 @@ def _aperture_warnings(parts: Sequence[Dict[str, Any]]) -> List[str]:
     return out
 
 
+class _SolveAgain(Exception):
+    """A phase stage lost solutions that its data predict and is to be made once more from a new copy."""
+
+    def __init__(self, attempt: Dict[str, Any]):
+        super().__init__("solve again")
+        self.attempt = attempt
+
+
+class StorageError(OSError):
+    """A failure of the disk, not of the data: the run stops, whatever the ``errno`` (:func:`is_io_failure`)."""
+
+
+class MSCopyError(StorageError):
+    """A working copy of a measurement set could not be made, or is not equal to its source.
+
+    ``errno`` is that of the failed copy, or 5 (EIO) for a copy that was made and differs."""
+
+
 #: errno values of a disk that failed or has no room or permission for a write:
 #: EIO, ENOSPC, EDQUOT, EROFS
 IO_FAILURE_ERRNOS = (5, 28, 122, 30)
@@ -2219,6 +2239,10 @@ IO_FAILURE_MESSAGES = ("No space left on device", "Directory::create", "Disk quo
                        "Read-only file system")
 #: "[Errno 28]" (Python), "errno=28" (casacore), "errno: 28"; not a name such as errno28.ms
 _ERRNO_IN_TEXT = re.compile(r"\[errno\s+(\d+)\]|\berrno\s*[=:]\s*(\d+)", re.IGNORECASE)
+
+
+class TableReplaceError(StorageError):
+    """A gain table could not be put in the place of another one. The message says where the original table is."""
 
 
 #: How mode="data" applies a combined-spw phase table (GainCalConfig.phase_apply).
@@ -2526,17 +2550,17 @@ def strip_pd(interp: str) -> str:
 
 def is_io_failure(exc: BaseException) -> bool:
     """True for a failure of the disk that no data decides (input/output error, disk full, quota exceeded, read-only
-    file system). Pure.
+    file system, a bad copy of a measurement set). Pure.
 
     Such an exception must not be turned into a stage's "no solution" (a self-cal that looks ended by the data):
-    the handler of gaincal re-raises it (applycal and tclean are not caught).
+    the handler of gaincal re-raises it (applycal and tclean are not caught). A :class:`StorageError`,
     ``OSError.errno`` 5, 28, 122 or 30, the same number in the text ("[Errno 28]", "errno=28") or one of
     :data:`IO_FAILURE_MESSAGES` there, for the exception, its cause or its context."""
     seen = set()
     e: Optional[BaseException] = exc
     while e is not None and id(e) not in seen:
         seen.add(id(e))
-        if getattr(e, "errno", None) in IO_FAILURE_ERRNOS:
+        if isinstance(e, StorageError) or getattr(e, "errno", None) in IO_FAILURE_ERRNOS:
             return True
         text = str(e)
         if any(m in text for m in IO_FAILURE_MESSAGES):
@@ -5446,7 +5470,15 @@ Infrastructure
             selection = {"refant_id": self._derived.get("refant_id"), "casa_references": self._casa_references}
             _stage_diagnostics(selection, tmp_vis, field_id, [(str(caltable), {"global": cfg.gaincal.spwmap})],
                                cfg.gaincal.applycal_interp, {})
-            self._applycal(tmp_vis, caltable)
+            spwmap = [int(x) for x in cfg.gaincal.spwmap]
+            combined = "spw" in [c.strip() for c in str(cfg.gaincal.combine).split(",")]
+            missing = _missing_solutions(prev_vis, [str(caltable)],
+                                         lambda o, w: [spwmap[w] if w < len(spwmap) else w],
+                                         lambda w: "all" if combined else w, field_id, cfg.gaincal.minblperant)
+            if missing:
+                selection["missing_observations"] = _missing_record(prev_vis, missing)
+                _warn_missing(f"iteration {idx}", selection["missing_observations"])
+            self._applycal(tmp_vis, caltable, leave=missing)
             casatasks.split(
                 vis=str(tmp_vis),
                 outputvis=str(out_vis),
@@ -5720,8 +5752,11 @@ Infrastructure
         sc = self._sc
         fid = self._derived["resolved_field_id"]
         want = bool(sc["halves"] or sc.get("ml"))
+        # the sums per hand: after a table per polarisation, and in state 0 when such a stage can come
+        per_hand = bool(sc.get("per_polarisation_applied")
+                        or (sc["state0"] is None and self.cfg.gaincal.stage1_per_polarisation))
         try:
-            st = read_vis_summary(str(vis), fid, band_halves=want)
+            st = read_vis_summary(str(vis), fid, band_halves=want, per_hand=per_hand)
         except RuntimeError as e:   # a spw with one channel: no band halves, so no z_cv for the ML gate
             if sc["halves"] or not sc.get("ml"):
                 raise
@@ -5729,14 +5764,14 @@ Infrastructure
             sc["ml_unavailable"] = (f"the band cannot be halved ({e}): no cross-validated z_cv for the ML gate; "
                                     f"the later stages use gaincal (phase_solver 'casa')")
             warnings.warn(f"[AJISAI] {sc['ml_unavailable']}")
-            st = read_vis_summary(str(vis), fid, band_halves=False)
+            st = read_vis_summary(str(vis), fid, band_halves=False, per_hand=per_hand)
         if sc["state0"] is None:
             geom = _solint.geometry(st)
             if _solint.split_mode(geom, True) == "band" and st.y_half is not None:
                 sc["halves"] = True
             if _solint.split_mode(geom, True) == "band" and not sc["halves"]:
                 try:
-                    st = read_vis_summary(str(vis), fid, band_halves=True)
+                    st = read_vis_summary(str(vis), fid, band_halves=True, per_hand=per_hand)
                     sc["halves"] = True
                     geom = _solint.geometry(st)
                 except RuntimeError as e:   # a spw with one channel: no band halves
@@ -5744,6 +5779,7 @@ Infrastructure
                                         f"integrations but the band cannot be halved ({e}); "
                                         f"G2 uses the even/odd split")
                     warnings.warn(f"[AJISAI] {sc['split_note']}")
+            st.y_hand = st.y_half_hand = None       # state 0 needs only S_hand, for the later states
             sc["state0"] = st
             sc["geom"] = geom
         else:
@@ -6042,7 +6078,33 @@ Infrastructure
 
         With ``constants=True``, re-measure the constants after the short stages,
         using one solution per EB per spw. G2 decides acceptance as for any other stage.
+
+        When gaincal returns nothing that the G1 gate predicted, or no row for an observation with usable data, the
+        stage is made once more from a new copy of the data (:meth:`_check_solutions`).
         """
+        before = dict(self._sc)
+        try:
+            return self._data_stage_once(k, constants, resolve, None)
+        except _SolveAgain as again:
+            attempt = again.attempt
+        # everything read from the first copy goes: the model, the state and the evaluation are made again
+        self._sc.clear()
+        self._sc.update(before)
+        record = self.justification.setdefault("selfcal", {}).setdefault("empty_solves", [])
+        n = len(record)
+        result = self._data_stage_once(k, constants, resolve, attempt)
+        if len(record) == n:
+            record.append({"stage": k, "outcome": "evaluated_again"})
+            differs = attempt["comparison"]["columns"] + attempt["comparison"]["subtables"]
+            warnings.warn(f"[AJISAI] stage {k}: gaincal lost solutions that the data predict; the data were copied and "
+                          "evaluated again, and the new evaluation ended the stage without a solve. The first copy "
+                          + (f"differed from its source in {', '.join(differs)}" if differs
+                             else "equalled its source"))
+        return result
+
+    def _data_stage_once(self, k: int, constants: bool, resolve: int, lost: Optional[Dict[str, Any]]
+                         ) -> Tuple[str, str]:
+        """One attempt of :meth:`_data_stage`; ``lost``: the record of a first attempt that lost solutions."""
         cfg = self.cfg
         sc = self._sc
         policy = sc.get("spw_policy", "auto")
@@ -6122,6 +6184,11 @@ Infrastructure
                            "AJISAI ML solve, gate G1 and z_cv >= "
                            f"{_mlphase.ZCV_MIN:g}, written into a gaincal table")}
             selection["data_read_from"] = str(read_vis)
+            if sc.get("per_polarisation_applied"):
+                # the data were brought back to state 0 with one phase per parallel hand, not one per row
+                selection["phase_tracking"] = "per_hand"
+            if lost is not None:             # replaced after the solve; stays when the new evaluation ends the stage
+                selection["empty_solve"] = {"outcome": "evaluated_again", "attempts": [lost]}
             selection["constants_stage"] = bool(constants)
             selection["resolve_iteration"] = int(resolve)    # 0 = not a re-solve
             same_data = cfg.acceptance == "same_data_snr"
@@ -6176,14 +6243,14 @@ Infrastructure
 
             def solve_casa_table(table, c, minsnr=None):
                 if bb_groups:
-                    n_s, ok_s = 0, True
+                    n_s, ok_s = 0, False
                     for i, (bb, spws) in enumerate(sorted(bb_groups.items())):
                         n_b, ok_b = self._run_gaincal(
                             input_vis=str(tmp_vis), caltable=str(table), solint=c["gaincal_solint"],
                             step=step, field_id=field_id, refant=refant, combine=combine, gaintype=gaintype,
                             spw=",".join(str(x) for x in spws), append=(i > 0), minsnr=minsnr)
-                        n_s = n_b          # the count is of the whole (appended) table after each call
-                        ok_s = ok_s and ok_b
+                        n_s = max(n_s, n_b)          # the count is of the whole (appended) table after each call
+                        ok_s = ok_s or ok_b          # a baseband without solutions keeps the previous stage's
                     return n_s, ok_s
                 c_combine = ",".join(x for x in (c["time_combine"], "spw" if mode in ("all", "bb") else "") if x)
                 return self._run_gaincal(
@@ -6214,6 +6281,7 @@ Infrastructure
                                         selection)
                 if ml_res is not None:
                     n_solutions, gaincal_ok = ml_res["n_solutions"], True
+                    n_returned = ml_res["gate_info"]["n_rows"]
                     ml_tables = ml_res["tables"]
                     histories = ml_res["histories"]
                     per_antenna_assign = ml_res["per_antenna_assign"]
@@ -6229,6 +6297,7 @@ Infrastructure
                                                                           step, gaintype, cf_ctx, cand)
                 else:
                     n_solutions, gaincal_ok = solve_casa_table(caltable, cand)
+                n_returned = n_solutions if gaincal_ok else 0
                 if gaincal_ok:
                     histories[str(caltable)] = FlagHistory()
                     gate_info = self._gate_caltable(str(caltable), state, cand, rec["_"]["s_rows"], mode,
@@ -6253,13 +6322,25 @@ Infrastructure
             if later and "per_antenna" not in selection:
                 selection["per_antenna"] = {"applicable": False, "accepted": False, "refant_id": refant_idx,
                                             "reason": "per-antenna intervals require ML phase tables"}
-            if not gaincal_ok or n_solutions <= 0:
+            tables = [t for t, _ in ml_tables] or [str(caltable)]
+            missing = self._check_solutions(k, selection, cand, gaintype, mode, bb_groups, tables, n_returned,
+                                            ml_stage, prev_vis, tmp_vis, not have_model, field_id, lost)
+            if ml_stage and not ml_tables and selection["ml_table"].get("skeleton_empty"):
+                warnings.warn(f"[AJISAI] stage {k}: {selection['ml_table']['fallback_reason']}")
+            empty = (selection.get("empty_solve") or {}).get("outcome") == "rejected"
+            if empty or not gaincal_ok or n_solutions <= 0:
                 selection["decision"] = "stop"
                 selection["reason"] = (
+                    f"gaincal returned no solution for {cand['label']} in two solves although the G1 gate predicted "
+                    f"a median SNR of {float(cand['g1']['snr_median']):.3g} (minsnr={cfg.gaincal.minsnr:g}); the data "
+                    f"it read equal their source"
+                    if empty else
                     f"the ML table keeps no solution for {cand['label']} (G1 and z_cv >= {_mlphase.ZCV_MIN:g})"
                     if ml_tables else
                     f"gaincal returned no usable solution for {cand['label']} "
                     f"(minsnr={cfg.gaincal.minsnr:g} and the G1 gate)")
+                if empty:
+                    warnings.warn(f"[AJISAI] stage {k}: {selection['reason']}. The stage is not applied")
                 self._record_unapplied_stage(k, selection)
                 return "stop", selection["reason"]
             self._plot_gain_table(str(caltable), k, step)
@@ -6305,7 +6386,7 @@ Infrastructure
                                             "tables": [dict(v, factors=v["factors"]) for v in expanded.values()]}
                 _stage_diagnostics(selection, tmp_vis, field_id, tabs, strip_pd(stage_interp), histories,
                                    expanded_rows, summary=state)
-                self._applycal_tables(tmp_vis, ex_tabs, interp=strip_pd(stage_interp))
+                self._applycal_tables(tmp_vis, ex_tabs, interp=strip_pd(stage_interp), leave=missing)
             else:
                 if any(m is not None for _, m in tabs) and not interp_scales_phase(stage_interp):
                     raise RuntimeError(f"[AJISAI] the combined-spw table of stage {k} would be applied with "
@@ -6313,12 +6394,12 @@ Infrastructure
                                        "gaincal.applycal_interp='linearPDperobs'")
                 _stage_diagnostics(selection, tmp_vis, field_id, tabs, stage_interp, histories, summary=state)
                 if len(tabs) > 1:
-                    self._applycal_tables(tmp_vis, tabs, interp=stage_interp)
+                    self._applycal_tables(tmp_vis, tabs, interp=stage_interp, leave=missing)
                 else:
                     if cfg.gaincal.phase_apply == "expanded":
                         selection["phase_apply"] = {"mode": "expanded", "applied_as": "per-spw table (nothing to expand)"}
                     self._applycal(tmp_vis, caltable, spwmap=spwmap, interp=stage_interp,
-                                   per_observation=per_obs)
+                                   per_observation=per_obs, leave=missing)
             casatasks.split(vis=str(tmp_vis), outputvis=str(out_vis), datacolumn="corrected")
         finally:
             if copied:
@@ -6462,9 +6543,11 @@ Infrastructure
             "threshold_jy": threshold_jy, "threshold_reason": self._threshold_reason(),
             "solve": solve, "selection": selection,
         })
+        if gaintype == "G":
+            sc["per_polarisation_applied"] = True
         sc["chain"].append(_solint.StageSolve(k, cand, state, rec["_"]["s_rows"],
                                               float(rec["_"]["chosen_corr"]), combine_spw=mode,
-                                              per_antenna=per_antenna_assign))
+                                              per_antenna=per_antenna_assign, left=tuple(sorted(missing))))
         sc["pending_g3"] = {"stage": k,
                             "before": _solint.g3_short_baseline_ratio(state, s_rows=rec["_"]["s_rows"]),
                             "s": {int(w): v for w, v in rec["measured"]["s"].items()},
@@ -6493,7 +6576,7 @@ Infrastructure
                         keep: Optional[Sequence[int]] = None, history=None) -> Dict[str, Any]:
         """:func:`write_ml_caltable` with this run's geometry and reference antenna."""
         return write_ml_caltable(table, state, sol, mode, self._sc["geom"].int_time, self._refant_index(state),
-                                 keep=keep, history=history)
+                                 keep=keep, history=history, gaps=True)
 
     def _refant_index(self, state) -> int:
         idx = self._derived.get("refant_id")
@@ -6532,7 +6615,7 @@ Infrastructure
         _, ok = solve_casa_table(caltable, cand, minsnr=0.0)
         if not ok:
             mrec["fallback_reason"] = "the gaincal skeleton of the ML table has no row; gaincal is used"
-            warnings.warn(f"[AJISAI] stage {k}: {mrec['fallback_reason']}")
+            mrec["skeleton_empty"] = True          # the caller warns, unless the whole stage is made again
             return None
         skeletons = {str(caltable): _read_skeleton_snr(str(caltable))}   # gaincal's SNR before the ML columns
         histories = {str(caltable): FlagHistory()}
@@ -6648,7 +6731,8 @@ Infrastructure
                                                    spws_of_unit=_mlphase.unit_spws(state, sol["units"]),
                                                    coverage=_mlphase.unit_coverage(state, sol["units"])[:2])
                     final = _mlphase.write_checks(j, ok, ant, trow, sol["ph"], sol["good"], sol["valid"], cp,
-                                                  fl, state, sol["units"], times, refant_idx, expected_flag=expected)
+                                                  fl, state, sol["units"], times, refant_idx, expected_flag=expected,
+                                                  left=_mlphase.units_of_missing_groups(sol["units"], j, ok))
                     if not final["pass"] or not np.array_equal(fl, expected):
                         raise ValueError(f"restricted interval table failed readback: {final}")
                     mrec["restricted_write_check"] = final
@@ -6686,6 +6770,79 @@ Infrastructure
                               f"antennas and solutions keep the previous stage's correction")}
         return {"n_solutions": n_solutions, "tables": tables, "per_antenna_assign": assign_out,
                 "gate_info": gate_info, "snr_casa": snr_casa, "histories": histories}
+
+    def _check_solutions(self, k: int, selection: Dict[str, Any], cand: Dict[str, Any], gaintype: str, mode,
+                         bb_groups, tables: Sequence[str], n_returned: int, ml_stage: bool, source, copy,
+                         model_in_copy: bool, field_id, lost: Optional[Dict[str, Any]]) -> Dict[Tuple[int, int], bool]:
+        """Compare what gaincal returned with what the data can give; returns the pairs (observation, spw) that are to
+        keep the previous stage's correction.
+
+        Two losses count: no solution at all although the predicted median SNR reaches ``minsnr``, and no row for an
+        observation (or some of its spws) whose usable data have baselines enough. At the first loss the values of the
+        copy are compared with those of its source and :class:`_SolveAgain` starts the stage once more from a new copy.
+        At the second loss a copy that differs stops the run (:class:`MSCopyError`). With an equal copy the loss is
+        gaincal's answer: ``selection["empty_solve"]`` ("rejected", the caller rejects the stage) or
+        ``selection["missing_observations"]`` (the stage is applied to the other data). Rows whose solutions were
+        returned and then flagged by the gates are no loss.
+        """
+        g = self.cfg.gaincal
+        predicted = float(cand["g1"]["snr_median"]) / (math.sqrt(2.0) if gaintype == "G" else 1.0)
+        empty = n_returned <= 0 and predicted >= (0.0 if ml_stage else float(g.minsnr))
+        missing: Dict[Tuple[int, int], bool] = {}
+        if n_returned > 0:
+            basebands = {int(w): (bb, spws) for bb, spws in (bb_groups or {}).items() for w in spws}
+            if bb_groups:
+                def serves(o, w):
+                    return basebands.get(w, (None, [w]))[1]
+            elif _solint.spw_mode(mode) == "all":
+                def serves(o, w):
+                    return None
+            else:
+                def serves(o, w):
+                    return [w]
+
+            def group(w):
+                return basebands.get(w, (w,))[0] if bb_groups else "all" if _solint.spw_mode(mode) == "all" else w
+            missing = _missing_solutions(source, tables, serves, group, field_id, g.minblperant)
+        again = empty or any(missing.values())
+        if again:
+            skip = ("MODEL_DATA", "CORRECTED_DATA") if model_in_copy else ()
+            def values(ms):
+                try:
+                    return _usable_values(ms, field_id)
+                except RuntimeError as e:             # a copy that cannot be read; the comparison names the columns
+                    return {"error": f"{type(e).__name__}: {e}"}
+
+            attempt = {"solutions": int(n_returned),
+                       "missing": [{"observation": o, "spw": w} for (o, w), x in missing.items() if x],
+                       "comparison": compare_ms_copy(source, copy, skip=skip),
+                       "copy": values(copy), "source": values(source)}
+            if lost is None:
+                raise _SolveAgain(attempt)
+            comparison = attempt["comparison"]
+            if not comparison["same"]:
+                raise MSCopyError(errno.EIO, (
+                    f"[AJISAI] stage {k}: gaincal lost solutions that the data predict, twice, and the copy it read "
+                    f"differs from its source {source} in " + ", ".join(comparison["columns"]
+                                                                        + comparison["subtables"])))
+        if lost is not None:
+            outcome = "rejected" if empty else "partial" if again else "solved_again"
+            selection["empty_solve"] = {"outcome": outcome, "attempts": [lost] + ([attempt] if again else [])}
+            self.justification.setdefault("selfcal", {}).setdefault("empty_solves", []).append(
+                {"stage": k, "outcome": outcome})
+            if outcome == "solved_again":
+                what = ("no solution" if not lost["missing"] else
+                        "no row of observation " + ", ".join(str(o) for o in sorted({p["observation"]
+                                                                                   for p in lost["missing"]})))
+                differs = lost["comparison"]["columns"] + lost["comparison"]["subtables"]
+                warnings.warn(f"[AJISAI] stage {k}: gaincal gave {what} although the data predict solutions; the data "
+                              f"were copied and solved again, and the new solutions are used. The first copy "
+                              + (f"differed from its source in {', '.join(differs)}" if differs
+                                 else "equalled its source"))
+        if missing:
+            selection["missing_observations"] = _missing_record(copy, missing, 2 if again else 1)
+            _warn_missing(f"stage {k}", selection["missing_observations"])
+        return missing
 
     def _baseband_groups(self, state) -> Dict[int, List[int]]:
         """baseband -> the spws (of every observation) in it, from the state's spw_baseband."""
@@ -6844,10 +7001,10 @@ Infrastructure
                 maps.append([int(x) for x in (po.get(o) or (m or {}).get("global") or [])])
             pre = {"gaintable": [t for t, _ in tables], "interp": [it] * len(tables), "spwmap": maps,
                    "observation": str(o)}
-            n, ok_o = self._run_gaincal(input_vis=str(tmp_vis), caltable=str(caltable), solint=cand["gaincal_solint"],
-                                        step=step, field_id=field_id, refant=refant, combine=combine,
-                                        gaintype=gaintype, append=(i > 0), pre_apply=pre)
-            ok = ok or ok_o
+            n_o, ok_o = self._run_gaincal(input_vis=str(tmp_vis), caltable=str(caltable),
+                                          solint=cand["gaincal_solint"], step=step, field_id=field_id, refant=refant,
+                                          combine=combine, gaintype=gaintype, append=(i > 0), pre_apply=pre)
+            n, ok = max(n, n_o), ok or ok_o          # the count is of the whole (appended) table
         return n, ok
 
     @staticmethod
@@ -7189,7 +7346,7 @@ Infrastructure
         return next((st for st in self.stages if st.get("image_base") == base), None) if base else None
 
     def _applycal(self, vis, caltable, spwmap=None, interp: Optional[str] = None,
-                  per_observation: Optional[Dict[int, List[int]]] = None) -> None:
+                  per_observation: Optional[Dict[int, List[int]]] = None, leave=()) -> None:
         """applycal of one self-cal table on an AJISAI-owned temporary MS.
 
         ``spwmap`` overrides ``GainCalConfig.spwmap`` (mode="data" derives it
@@ -7197,43 +7354,37 @@ Infrastructure
         overrides ``GainCalConfig.applycal_interp`` (mode="data": the stage's
         own interpolation, nearest when G2 chose it). ``per_observation`` (observation -> spwmap): one applycal per
         observation, selected with ``observation=``, when no single spwmap
-        serves every observation; the rows of an
-        observation without solutions are left uncorrected (calonly).
+        serves every observation. Flagged solutions leave the data uncorrected (calonly), but data
+        without any row in the table would get the solutions of another observation with the same spw
+        number and antennas: ``leave`` names those pairs (observation, spw), and they are not selected.
         """
         g = self.cfg.gaincal
         kw = dict(vis=str(vis), gaintable=[str(caltable)], calwt=g.calwt,
                   interp=g.applycal_interp if interp is None else interp, applymode=g.applymode)
-        if per_observation:
-            for o in sorted(per_observation):
-                casatasks.applycal(observation=str(int(o)),
-                                   spwmap=[[int(x) for x in per_observation[o]]], **kw)
-            return
+        maps = {int(o): [int(x) for x in m] for o, m in (per_observation or {}).items()}
         spwmap = [int(x) for x in (g.spwmap if spwmap is None else spwmap)]
-        casatasks.applycal(spwmap=[spwmap] if spwmap else [], **kw)
+        for chosen, o in _applycal_selections(vis, maps or None, leave):
+            m = maps[o] if maps else spwmap
+            casatasks.applycal(spwmap=[m] if m or maps else [], **chosen, **kw)
 
     def _applycal_tables(self, vis, tables: List[Tuple[str, Optional[Dict[str, Any]]]],
-                         interp: Optional[str] = None) -> None:
+                         interp: Optional[str] = None, leave=()) -> None:
         """One applycal of several self-cal tables of one stage with per-antenna intervals. Each antenna is unflagged in exactly one table, so 'calonly' applies that table's
         solution to it. ``tables``: (table, its spwmap record from :meth:`_data_spwmap` or None); when some table
-        needs a map per observation, one applycal per observation with each table's map of that observation."""
+        needs a map per observation, one applycal per observation with each table's map of that observation.
+        ``leave``: as in :meth:`_applycal`."""
         g = self.cfg.gaincal
         it = g.applycal_interp if interp is None else interp
         kw = dict(vis=str(vis), gaintable=[str(t) for t, _ in tables], calwt=[g.calwt] * len(tables),
                   interp=[it] * len(tables), applymode=g.applymode)
-        if any(m is not None and m.get("global") is None for _, m in tables):
-            obs = sorted({int(o) for _, m in tables if m is not None for o in m["per_observation"]})
-            for o in obs:
-                maps = []
-                for _, m in tables:
-                    if m is None:
-                        maps.append([])        # a per-spw table: identity
-                    else:
-                        po = {int(k): v for k, v in m["per_observation"].items()}
-                        maps.append([int(x) for x in (po.get(o) or m.get("global") or [])])
-                casatasks.applycal(observation=str(int(o)), spwmap=maps, **kw)
-            return
-        maps = [[int(x) for x in ((m["global"] or []) if m is not None else [])] for _, m in tables]
-        casatasks.applycal(spwmap=maps, **kw)
+        single = all(m is None or m.get("global") is not None for _, m in tables)
+        obs = None if single else {int(o) for _, m in tables if m is not None for o in m["per_observation"]}
+        for chosen, o in _applycal_selections(vis, obs, leave):
+            maps = []
+            for _, m in tables:
+                own = None if m is None or single else {int(k): v for k, v in m["per_observation"].items()}.get(o)
+                maps.append([int(x) for x in (own or (m or {}).get("global") or [])])      # []: a per-spw table
+            casatasks.applycal(spwmap=maps, **chosen, **kw)
 
     @staticmethod
     def _caltable_solution_stats(caltable: str) -> List[Dict[str, Any]]:
@@ -7286,17 +7437,22 @@ Infrastructure
         ``combine`` overrides ``GainCalConfig.combine`` (mode="data" chooses
         the time combination per stage); ``gaintype`` overrides the configured
         one (stage 1 per polarisation); ``spw`` and ``append``
-        solve one baseband's spws into a table that holds the other basebands.
+        solve one baseband's spws into a table that holds the other basebands (a new table when none of
+        them has solutions yet: gaincal cannot append to a table that does not exist).
         ``minsnr`` overrides the configured one (0: the skeleton of an ML phase
         table, every solution kept).
         """
         cfg = self.cfg
         self._check_antenna_rows(input_vis)
+        held = os.path.exists(caltable)
+        if held and not append:                 # the callers remove it; its solutions must not be taken for new ones
+            raise StorageError(errno.EIO, f"[AJISAI] the gain table of an earlier solve could not be removed: {caltable}")
+        append = held                           # an earlier part without solutions wrote no table
         names = self._derived["antenna_names"]
         requested = self._derived["refant_id"]
         selector = _solint.gaincal_refant(refant, requested, names)
         try:
-            casatasks.gaincal(
+            solve = gaincal_every_observation(
                 vis=input_vis,
                 caltable=caltable,
                 spw=spw,
@@ -7335,8 +7491,10 @@ Infrastructure
             audit = _solint.casa_references(tb, names, requested, flags, calmode=step.calmode)
             if append and self._casa_references and self._casa_references[-1]["table"] == str(caltable):
                 # Replace only the preceding part of this solve, keeping earlier skeletons.
-                self._casa_references.pop()
-            self._casa_references.append(dict(audit, table=str(caltable), gaincal_refant=selector))
+                solves = self._casa_references.pop()["solves"] + [solve]
+            else:
+                solves = [solve]
+            self._casa_references.append(dict(audit, table=str(caltable), gaincal_refant=selector, solves=solves))
             if n_rows > 0:
                 # Some rows may be all-flagged; count un-flagged solutions
                 n_unflagged = int((~flags).any(axis=(0, 1)).sum()) if flags.size > 0 else n_rows
@@ -8870,7 +9028,7 @@ def _read_skeleton_snr(table: str) -> Dict[str, np.ndarray]:
 
 def write_ml_caltable(table: str, state, sol: Dict[str, Any], mode, int_time: Dict[int, float],
                       refant_idx: Optional[int], keep: Optional[Sequence[int]] = None,
-                      history=None) -> Dict[str, Any]:
+                      history=None, gaps: bool = False) -> Dict[str, Any]:
     """Write an ML phase solution into the gaincal table ``table`` and check it.
 
     ``table`` is the skeleton gaincal made with the solution's solint and combine (minsnr 0); ``sol`` comes from
@@ -8879,6 +9037,8 @@ def write_ml_caltable(table: str, state, sol: Dict[str, Any], mode, int_time: Di
     z_cv >= 2), SNR = z_cv, PARAMERR = 1/max(SNR, 1e-6) on the rows of valid solutions, CASA's placeholder elsewhere
     (``mlphase.table_columns``). ``keep``: only these antennas stay unflagged (the per-antenna tables). The
     columns are read back and checked (``mlphase.write_checks``); ``pass`` False means the table must not be used.
+    ``gaps``: an observation, or one of its spws or basebands, without any row in ``table`` is no failure; the
+    caller must then not apply the table to those data (:func:`_missing_solutions`).
     A direct edit of a table AJISAI just wrote, recorded.
     """
     tb = casatools.table()
@@ -8917,7 +9077,8 @@ def write_ml_caltable(table: str, state, sol: Dict[str, Any], mode, int_time: Di
     finally:
         tb.close()
     chk = _mlphase.write_checks(j, ok, ant, t, sol["ph"], sol["good"], sol["valid"], cp2, fl2, state,
-                                sol["units"], int_time, refant_idx, expected_flag=flag)
+                                sol["units"], int_time, refant_idx, expected_flag=flag,
+                                left=_mlphase.units_of_missing_groups(sol["units"], j, ok) if gaps else None)
     chk.update({"table": str(table), "candidate": sol["cand"]["label"], "spw_mode": sol["mode"],
                 "n_unflagged_rows": int((~fl2).any(axis=(0, 1)).sum()),
                 "keep_antenna_ids": None if keep is None else [int(a) for a in keep],
@@ -9092,15 +9253,455 @@ def _require_antenna_rows(expected, vis):
         raise ValueError(f"ANTENNA row order, station or position differs in {vis}")
 
 
+def _observation_labels(vis, observations) -> List[Dict[str, Any]]:
+    """The observations of ``vis`` by number, with the UTC start and the ExecBlock uid where OBSERVATION has them."""
+    start: Dict[int, str] = {}
+    uid: Dict[int, str] = {}
+    if len(observations):
+        tb = casatools.table()
+        tb.open(str(vis) + "/OBSERVATION")
+        try:
+            for o in observations:
+                t0 = float(np.asarray(tb.getcell("TIME_RANGE", int(o)), dtype=float).ravel()[0])
+                if t0 > 0:
+                    start[o] = (datetime(1858, 11, 17) + timedelta(seconds=t0)).strftime("%Y-%m-%dT%H:%M:%S")
+                try:
+                    words = " ".join(str(x) for x in np.asarray(tb.getcell("SCHEDULE", int(o))).ravel())
+                except RuntimeError:        # an empty cell: a simulated or edited MS
+                    words = ""
+                m = re.search(r"ExecBlock\s+(\S+)", words)
+                if m:
+                    uid[o] = m.group(1)
+        finally:
+            tb.close()
+    return [{"observation": int(o), "start": start.get(o), "execblock": uid.get(o)} for o in observations]
+
+
+def _solution_counts(table) -> Dict[Tuple[int, int], Tuple[int, bool, int]]:
+    """Per (observation, spw label) of a gain table: (the number of unflagged solutions, rows x polarizations;
+    gaincal measured an SNR; the number of rows).
+
+    Rows of antennas without data are flagged with SNR 0; a solution that gaincal rejected keeps its SNR.
+    """
+    tb = casatools.table()
+    tb.open(str(table))
+    try:
+        n = tb.nrows()
+        if not n:
+            return {}
+        good = (~np.asarray(tb.getcol("FLAG"), bool)).reshape(-1, n).sum(axis=0)
+        obs = np.asarray(tb.getcol("OBSERVATION_ID"))
+        spw = np.asarray(tb.getcol("SPECTRAL_WINDOW_ID"))
+        snr = (np.nan_to_num(np.asarray(tb.getcol("SNR"), float)).reshape(-1, n) > 0).any(axis=0)
+    finally:
+        tb.close()
+    out = {}
+    for o, w in sorted(set(zip(obs.tolist(), spw.tolist()))):
+        m = (obs == o) & (spw == w)
+        out[int(o), int(w)] = (int(good[m].sum()), bool(snr[m].any()), int(m.sum()))
+    return out
+
+
+def _remove_observation(table, observation: int, spws) -> None:
+    """Remove the rows of one observation with the spw labels ``spws`` from a gain table."""
+    tb = casatools.table()
+    tb.open(str(table), nomodify=False)
+    try:
+        rows = (np.asarray(tb.getcol("OBSERVATION_ID")) == observation) & np.isin(
+            np.asarray(tb.getcol("SPECTRAL_WINDOW_ID")), list(spws))
+        tb.removerows([int(i) for i in np.flatnonzero(rows)])
+        tb.flush()
+    finally:
+        tb.close()
+
+
+def _replace_table(table: str, new: str, folder: str) -> None:
+    """Put the table ``new`` in the place of ``table`` by two renames; the old one goes to ``folder``.
+
+    All three are on one file system. A table still open elsewhere can be renamed but not always removed, so nothing
+    is removed before the new table is in place. When a rename fails or is interrupted, the old table is put back; if
+    that fails too, it stays in ``folder`` (``replaced``). A failed rename raises :class:`TableReplaceError`, whatever
+    its errno.
+    """
+    aside = os.path.join(folder, "replaced")
+    try:
+        os.rename(table, aside)
+        os.rename(new, table)
+    except BaseException as e:
+        where = table
+        if os.path.exists(aside):
+            try:
+                if os.path.exists(table):
+                    os.rename(table, new)
+                os.rename(aside, table)
+            except OSError:
+                where = aside
+        text = f"the gain table {table} could not be replaced; the original table is {where}"
+        if isinstance(e, OSError):
+            raise TableReplaceError(e.errno, f"{text} ({e})") from e
+        if where != table:
+            warnings.warn(f"[AJISAI] {text}")
+        raise
+
+
+def gaincal_every_observation(run=None, record: Optional[Dict[str, Any]] = None, **kwargs) -> Dict[str, Any]:
+    """gaincal in one call; an observation whose solutions that call lost is solved once more on its own.
+
+    gaincal refers every solution of a spw number to one reference antenna. When the next observation with that
+    number shares no antenna with the previous one (12 m and 7 m arrays at the same fixed frequencies, or two 12 m
+    configurations with other antennas), CASA flags all its solutions without a warning. The same call restricted to
+    one observation chooses a substitute there.
+
+    The first call is gaincal with ``kwargs`` as given. An observation has lost solutions when a spw number of its rows
+    has a measured SNR and no unflagged solution. When the call solved several observations, each such observation is
+    solved again: in a copy of the table its rows are replaced by those of the same call with ``observation`` set to
+    it. The copy is taken when it has more solutions of the lost kind and nowhere fewer: for every pair (observation,
+    spw), or for every observation when ``combine`` contains spw, the number of unflagged solutions (rows x
+    polarizations) does not fall, and at least one pair (observation) that had lost solutions has more. Otherwise (for
+    example when only the SNR is too low) the rows of the first call stay. The rows of all other observations are those
+    of the first call in every case. At most three tables exist at a time: the first, the best so far and the one
+    being tried.
+
+    Parameters
+    ----------
+    run : callable, optional
+        Called as ``run(**kwargs)`` in place of ``casatasks.gaincal`` (a caller with its own task wrapper).
+    record : dict, optional
+        Filled in place and returned. ``recovered`` is set as soon as the table is replaced, so the caller knows
+        which calls made the table also when an exception follows.
+    **kwargs
+        The arguments of gaincal; ``vis`` and ``caltable`` are needed. With ``append=True`` only the pairs
+        (observation, spw) that the table does not hold yet are checked and replaced (gaincal sorts the rows of the
+        whole table, so the rows of a call have no place of their own). A call that adds rows to a pair the table
+        already holds is not checked: no observation is solved again, and ``reason`` says so.
+
+    Returns
+    -------
+    dict
+        ``table`` ("one call", or "per observation" when the rows of at least one observation come from a call of its
+        own), ``calls`` (the number of gaincal calls: 1 + the observations solved again), ``recovered`` (what has
+        solutions now, or more of them, through a call of its own) and ``without_solution`` (lists of
+        ``{"observation", "spw"}``; ``spw`` None when spws are combined), ``observations_without_solution`` (number,
+        UTC start and ExecBlock uid of each observation with no solution in this call) and ``reason``. An observation
+        whose data are all flagged has no row in the table of the first call and is not listed. Recovered and missing
+        observations give a warning.
+
+    Exceptions of the first call are raised. When a repeated call fails, the rows of the first call stay and the
+    failure is in ``reason``; a failure of the disk is raised, and so is a table that cannot be replaced
+    (:class:`TableReplaceError`).
+    """
+    def call(**kw):
+        return casatasks.gaincal(**kw) if run is None else run(**kw)
+
+    vis, table = str(kwargs["vis"]), str(kwargs["caltable"])
+    combined = "spw" in [x.strip().lower() for x in str(kwargs.get("combine", "")).split(",")]
+    rec: Dict[str, Any] = {} if record is None else record
+    rec.update(table="one call", calls=0, recovered=[], without_solution=[], observations_without_solution=[],
+               reason="every observation has a solution")
+
+    def key(o, w):      # the label of a combined solution can differ between the calls
+        return (o, None) if combined else (o, w)
+
+    def totals(counts):
+        out: Dict[Tuple[int, Optional[int]], int] = {}
+        for k, (n, _, _) in counts.items():
+            out[key(*k)] = out.get(key(*k), 0) + n
+        return out
+
+    def listed(pairs):
+        return [{"observation": o, "spw": w} for o, w in sorted(pairs, key=lambda x: (x[0], x[1] or 0))]
+
+    def named(pairs):
+        return ", ".join(f"observation {o} spw {w}" for o, w in sorted(pairs))
+
+    before = ({k: rows for k, (_, _, rows) in _solution_counts(table).items()}
+              if kwargs.get("append", False) and os.path.exists(table) else {})
+
+    def counted(path):
+        """The counts of the pairs that only this call solved; the older pairs whose rows it changed."""
+        found = _solution_counts(path)
+        return ({k: v for k, v in found.items() if k not in before},
+                {k for k, rows in before.items() if k not in found or found[k][2] != rows})
+
+    rec["calls"] = 1
+    call(**kwargs)
+    if not os.path.exists(table):
+        rec["reason"] = "gaincal wrote no table"
+        return rec
+    counts, mixed = counted(table)
+    unknown = {o for o, _ in mixed}
+    now = totals({k: v for k, v in counts.items() if not (combined and k[0] in unknown)})
+    lost = {k for k, (n, measured, _) in counts.items() if measured and not n}
+    if min(now.values(), default=1) == 0:
+        rec["reason"] = "no solution above the limits of this solve"
+    if mixed:
+        rec["reason"] = ("not checked: this call also wrote solutions of pairs that the table held before "
+                         f"({named(mixed)}), so its rows cannot be told from the older ones and no observation is "
+                         "solved on its own")
+        lost = set()
+    several = len({o for o, _ in counts}) > 1
+    folder = tempfile.mkdtemp(prefix=".gaincal_", dir=str(Path(table).parent)) if lost and several else None
+    current, gained, installed, failed = table, set(), False, {}
+    n_deleted = len(_DELETIONS)
+    try:
+        for o in sorted({o for o, _ in lost}) if folder else ():
+            attempt = os.path.join(folder, str(o), Path(table).name)
+            try:
+                shutil.copytree(current, attempt)
+                _remove_observation(attempt, o, [w for x, w in counts if x == o])
+                rec["calls"] += 1
+                call(**dict(kwargs, caltable=attempt, observation=str(o), append=True))
+                own, moved = counted(attempt)
+            except Exception as e:
+                if is_io_failure(e):
+                    raise
+                failed[o] = f"observation {o}: {type(e).__name__}: {e}"
+            else:
+                then = totals(own)
+                more = {key(*k) for k in lost if k[0] == o and then.get(key(*k), 0) > now[key(*k)]}
+                if moved:
+                    failed[o] = ("its solutions came under a spw number that the table held before this call "
+                                 f"({named(moved)})")
+                elif more and all(then.get(k, 0) >= n for k, n in now.items()):
+                    current, attempt, now = attempt, current, {**now, **then}
+                    gained |= more
+            if attempt != table:        # rejected, or no longer the best
+                _safe_rmtree_path(attempt)
+        reasons = []
+        if gained:
+            reasons.append("one call for all observations left an observation without its solutions")
+        if failed:
+            reasons.append("solving on its own failed, so the rows of the one call stay ("
+                           + "; ".join(failed.values()) + ")")
+        kept = sorted({o for o, _ in lost} - {o for o, _ in gained} - set(failed)) if folder else []
+        if kept:
+            reasons.append("solving on its own recovers no solution, or loses one, so the rows of the one call "
+                           "stay: observation " + ", ".join(map(str, kept)))
+        without = {k for k, n in now.items() if n == 0}
+        none = {o for o, _ in without} - {o for (o, _), n in now.items() if n} - unknown
+        # read before the table is replaced: whatever fails until then leaves the table of the first call
+        names = {d["observation"]: d for d in _observation_labels(vis, sorted({o for o, _ in without | gained}))}
+        rec.update(without_solution=listed(without), observations_without_solution=[names[o] for o in sorted(none)],
+                   reason="; ".join(reasons) or rec["reason"])
+        if gained:
+            size = _path_bytes(Path(table))
+            _replace_table(table, current, folder)
+            installed = True
+            rec.update(table="per observation", recovered=listed(gained))
+    finally:
+        # the folder can hold the only copy of the original table
+        if folder and os.path.exists(table) and (installed or not os.path.exists(os.path.join(folder, "replaced"))):
+            _safe_rmtree_path(folder)
+            del _DELETIONS[n_deleted:]          # made and removed here; the table that was replaced is recorded below
+            if os.path.exists(folder):
+                warnings.warn(f"[AJISAI] could not remove the working folder {folder}")
+            elif installed:
+                _DELETIONS.append({"path": str(Path(table).resolve()), "bytes": size,
+                                   "reason": "gain table of one call, replaced by the one with an observation solved "
+                                             "on its own"})
+    _warn_observations(table, rec, names)
+    return rec
+
+
+def _warn_observations(table, rec, names) -> None:
+    """Name the observations that needed a solve of their own and those left without a solution. ``names``: the
+    observations by number (:func:`_observation_labels`)."""
+    def text(pairs):
+        spws: Dict[int, List[int]] = {}
+        for p in pairs:
+            spws.setdefault(p["observation"], [])
+            if p["spw"] is not None:
+                spws[p["observation"]].append(p["spw"])
+        out = []
+        for o in sorted(spws):
+            d = names[o]
+            more = [x for x in (d["execblock"], d["start"], "spw " + ",".join(map(str, spws[o])) if spws[o] else None)
+                    if x]
+            out.append(f"observation {o}" + (f" ({', '.join(more)})" if more else ""))
+        return "; ".join(out)
+
+    name = Path(table).name
+    if rec["recovered"]:
+        warnings.warn(f"[AJISAI] {name}: one gaincal call for all observations lost the solutions of "
+                      f"{text(rec['recovered'])}; they come from a call of their own")
+    if rec["without_solution"]:
+        warnings.warn(f"[AJISAI] {name}: gaincal kept no solution of {text(rec['without_solution'])}")
+
+
+#: Main-table rows read at once from the ID columns.
+_ID_BLOCK = 5_000_000
+
+
+def _data_pairs(vis, field_id=None) -> set:
+    """The pairs (observation, spw) with rows in the main table of an MS (of one field; None or "" for all)."""
+    tb = casatools.table()
+    tb.open(os.path.join(str(vis), "DATA_DESCRIPTION"))
+    try:
+        spw_of = np.asarray(tb.getcol("SPECTRAL_WINDOW_ID"), int)
+    finally:
+        tb.close()
+    out: set = set()
+    tb.open(str(vis))
+    try:
+        n = tb.nrows()
+        for start in range(0, n, _ID_BLOCK):
+            m = min(_ID_BLOCK, n - start)
+            obs = np.asarray(tb.getcol("OBSERVATION_ID", start, m), np.int64)
+            ddid = np.asarray(tb.getcol("DATA_DESC_ID", start, m), np.int64)
+            if field_id not in (None, ""):
+                keep = np.asarray(tb.getcol("FIELD_ID", start, m)) == int(field_id)
+                obs, ddid = obs[keep], ddid[keep]
+            for x in np.unique(obs * spw_of.size + ddid):
+                out.add((int(x) // spw_of.size, int(spw_of[int(x) % spw_of.size])))
+    finally:
+        tb.close()
+    return out
+
+
+def _baseline_sets(vis, field_id, pairs) -> Dict[Tuple[int, int], set]:
+    """Per pair (observation, spw) the baselines (antenna 1 < antenna 2) with an unflagged sample of positive
+    weight."""
+    out: Dict[Tuple[int, int], set] = {p: set() for p in pairs}
+    tb = casatools.table()
+    tb.open(os.path.join(str(vis), "DATA_DESCRIPTION"))
+    try:
+        spw_of = np.asarray(tb.getcol("SPECTRAL_WINDOW_ID"), int)
+    finally:
+        tb.close()
+    tb.open(str(vis))
+    try:
+        for o, w in sorted(out):
+            ids = ",".join(str(int(i)) for i in np.flatnonzero(spw_of == w))
+            where = f"OBSERVATION_ID=={o} && DATA_DESC_ID IN [{ids}] && ANTENNA1!=ANTENNA2 && !FLAG_ROW"
+            sel = tb.query(where + ("" if field_id in (None, "") else f" && FIELD_ID=={int(field_id)}"))
+            try:
+                for start, n in _row_blocks(sel, ["FLAG"]):
+                    use = ~np.asarray(sel.getcol("FLAG", start, n), bool).all(axis=1)          # (polarization, row)
+                    weight = np.asarray(sel.getcol("WEIGHT", start, n), float)
+                    use = (use & np.isfinite(weight) & (weight > 0)).any(axis=0)
+                    a1, a2 = (np.asarray(sel.getcol(c, start, n))[use] for c in ("ANTENNA1", "ANTENNA2"))
+                    out[o, w].update(zip(np.minimum(a1, a2).tolist(), np.maximum(a1, a2).tolist()))
+            finally:
+                sel.close()
+    finally:
+        tb.close()
+    return out
+
+
+def _solvable(baselines, minblperant: int) -> bool:
+    """True when some antennas keep ``minblperant`` baselines among themselves. Pure."""
+    left = set(baselines)
+    while left:
+        count: Dict[int, int] = {}
+        for pair in left:
+            for a in pair:
+                count[a] = count.get(a, 0) + 1
+        few = {a for a, n in count.items() if n < minblperant}
+        if not few:
+            return True
+        left = {p for p in left if not few & set(p)}
+    return False
+
+
+def _missing_solutions(vis, tables: Sequence[str], serves: Callable[[int, int], Any], group: Callable,
+                       field_id, minblperant: int) -> Dict[Tuple[int, int], bool]:
+    """The pairs (observation, spw) with usable data for which a gain table holds no row at all. applycal gives an
+    observation without any row the solutions of another one with the same spw number and antennas, with every
+    interpolation, and with "linear" also a single spw without rows.
+
+    Parameters
+    ----------
+    vis
+        The MS whose rows, flags and weights say which data are usable (the source of a working copy).
+    tables
+        The tables applied together; each must hold rows for a pair.
+    serves
+        ``serves(observation, spw)``: the spw labels whose rows are the solutions of these data; None for any label.
+    group
+        ``group(spw)``: spws with one value are solved together.
+
+    Returns
+    -------
+    dict
+        Pair -> whether its data have baselines enough for a solution (``minblperant``). A row that is flagged counts
+        as a row, and data that are all flagged or have no weight are not listed. Only ID columns are read when every
+        pair has rows.
+    """
+    pairs = _data_pairs(vis, field_id)
+    without: set = set()
+    for table in tables:
+        labels = AJISAI._caltable_spw_labels(str(table))
+        for o, w in pairs:
+            have, want = set(labels.get(o, ())), serves(o, w)
+            if not (have if want is None else have & set(want)):
+                without.add((o, w))
+    if not without:
+        return {}
+    baselines = _baseline_sets(vis, field_id, without)
+    together: Dict[Tuple[int, Any], set] = {}
+    for (o, w), b in baselines.items():
+        together.setdefault((o, group(w)), set()).update(b)
+    return {(o, w): _solvable(together[o, group(w)], minblperant)
+            for (o, w), b in sorted(baselines.items()) if b}
+
+
+def _missing_record(vis, missing: Dict[Tuple[int, int], bool], solves: int = 1) -> List[Dict[str, Any]]:
+    """``missing_observations`` of a stage: per observation its spws without rows, start, ExecBlock and reason."""
+    out = []
+    for d in _observation_labels(vis, sorted({o for o, _ in missing})):
+        spws = sorted(w for o, w in missing if o == d["observation"])
+        if any(missing[d["observation"], w] for w in spws):
+            why = "no row of the table belongs to these data" + (f" after {solves} solves" if solves > 1 else "")
+        else:
+            why = "too few baselines for a solution"
+        out.append({"observation": d["observation"], "spws": spws, "start": d["start"], "execblock": d["execblock"],
+                    "reason": why})
+    return out
+
+
+def _warn_missing(what: str, record: List[Dict[str, Any]]) -> None:
+    """One warning for all data of a stage that keep the previous stage's correction."""
+    text = "; ".join(f"observation {r['observation']} ("
+                     + ", ".join([x for x in (r["execblock"], r["start"]) if x]
+                                 + ["spw " + ",".join(map(str, r["spws"]))]) + f"): {r['reason']}" for r in record)
+    warnings.warn(f"[AJISAI] {what}: the gain table has no solution of {text}. These data are left as they were")
+
+
+def _applycal_selections(vis, observations=None, leave=()) -> List[Tuple[Dict[str, str], Optional[int]]]:
+    """The applycal calls of one stage: (selection arguments, observation or None for all).
+
+    ``observations``: one call per observation listed, or None when one spwmap serves all. ``leave``: pairs
+    (observation, spw) that must not be corrected; then every call names its observation, and its spws where some of
+    that observation's are left out."""
+    if not leave:
+        if observations is None:
+            return [({}, None)]
+        return [({"observation": str(int(o))}, int(o)) for o in sorted(observations)]
+    pairs, leave = _data_pairs(vis), set(leave)
+    out: List[Tuple[Dict[str, str], Optional[int]]] = []
+    for o in sorted({o for o, _ in pairs}):
+        if observations is not None and o not in {int(x) for x in observations}:
+            continue
+        spws = sorted(w for x, w in pairs if x == o)
+        apply = [w for w in spws if (o, w) not in leave]
+        if apply:
+            chosen = {"observation": str(o)}
+            if apply != spws:
+                chosen["spw"] = ",".join(map(str, apply))
+            out.append((chosen, o))
+    return out
+
+
 def _make_amplitude_skeleton(recv, table, fid, combine, gc, expected, reference):
     """Keep the CASA solve mode and the correction written to this table together."""
     spec = {"path": table, "kind": "antenna_amplitude", "calmode_solved": "ap",
             "applied": "amplitude only", "gaintype": "T", "solint": "inf", "combine": combine}
-    casatasks.gaincal(vis=str(recv), caltable=table, field="" if fid is None else str(fid), spw="",
-                      selectdata=True, solint=spec["solint"], combine=combine,
-                      refant=reference["gaincal_refant"], minblperant=int(gc.minblperant), minsnr=0.0,
-                      gaintype=spec["gaintype"], calmode=spec["calmode_solved"], solnorm=False, append=False)
+    solve = gaincal_every_observation(
+        vis=str(recv), caltable=table, field="" if fid is None else str(fid), spw="", selectdata=True,
+        solint=spec["solint"], combine=combine, refant=reference["gaincal_refant"], minblperant=int(gc.minblperant),
+        minsnr=0.0, gaintype=spec["gaintype"], calmode=spec["calmode_solved"], solnorm=False, append=False)
     _audit_amplitude_skeleton(spec, expected, reference)
+    reference["casa_references"]["solves"] = [solve]
     return spec
 
 
@@ -9118,14 +9719,14 @@ def _audit_amplitude_skeleton(spec, expected, reference):
 
 
 def write_amplitude_caltable(table, state, sol: Dict[str, Any], int_time: Dict[int, float],
-                             history=None) -> Dict[str, Any]:
+                             history=None, gaps: bool = False) -> Dict[str, Any]:
     """Write an amplitude solution into the gaincal skeleton ``table`` and check it.
 
     ``table``: the skeleton gaincal made with the solution's solint and combine (calmode 'ap', gaintype 'T', minsnr
     0); ``sol``: ``ampstage.solve_amplitudes`` on the summary ``state`` of the same data. Each row is matched to its
     unit (``mlphase.match_rows``); ``ampstage.table_columns`` gives CPARAM (the applied amplitude, phase 0), FLAG (not
     applied), SNR (predicted) and PARAMERR; the columns are read back and checked (``ampstage.write_checks``); ``pass``
-    False means the table must not be applied. A direct edit of a table AJISAI just wrote, recorded.
+    False means the table must not be applied. ``gaps``: as in :func:`write_ml_caltable`. A direct edit of a table AJISAI just wrote, recorded.
     """
     tb = casatools.table()
     tb.open(str(table), nomodify=False)
@@ -9155,7 +9756,8 @@ def write_amplitude_caltable(table, state, sol: Dict[str, Any], int_time: Dict[i
         fl2 = tb.getcol("FLAG")
     finally:
         tb.close()
-    chk = _ampstage.write_checks(j, ok, ant, cp2, fl2, sol["amplitude"], sol["good"], sol["valid"], cols["FLAG"])
+    chk = _ampstage.write_checks(j, ok, ant, cp2, fl2, sol["amplitude"], sol["good"], sol["valid"], cols["FLAG"],
+                                 left=_mlphase.units_of_missing_groups(sol["units"], j, ok) if gaps else None)
     chk.update({"table": str(table), "n_unflagged_rows": int((~fl2).any(axis=(0, 1)).sum())})
     return chk
 
@@ -9199,21 +9801,21 @@ def _fields_with_rows(vis) -> int:
         tb.close()
 
 
-def _apply_amplitude_table(vis, table, spwmap_rec: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def _apply_amplitude_table(vis, table, spwmap_rec: Optional[Dict[str, Any]], leave=()) -> Dict[str, Any]:
     """applycal of the amplitude table on the receiving copy: calonly, calwt False, 'linearperobs'; one applycal per
-    observation when no single spwmap serves every observation. Returns the spwmap(s) applied."""
+    observation when no single spwmap serves every observation. ``leave``: pairs (observation, spw) without rows in
+    the table, not selected (see :meth:`AJISAI._applycal`). Returns the spwmap(s) applied."""
     kw = dict(vis=str(vis), gaintable=[str(table)], interp=[AMP_APPLYCAL_INTERP], calwt=[False],
               applymode="calonly")
-    if spwmap_rec is not None and spwmap_rec.get("global") is None:
-        po = {int(o): [int(x) for x in m] for o, m in spwmap_rec["per_observation"].items()}
-        for o in sorted(po):
-            casatasks.applycal(observation=str(o), spwmap=[po[o]], **kw)
-        return {"spwmap": None, "spwmap_per_observation": {str(o): m for o, m in sorted(po.items())}}
-    m = [] if spwmap_rec is None else [int(x) for x in spwmap_rec["global"]]
-    casatasks.applycal(spwmap=[m] if m else [], **kw)
-    po = None if spwmap_rec is None else {str(o): [int(x) for x in v]
-                                          for o, v in sorted(spwmap_rec["per_observation"].items())}
-    return {"spwmap": m, "spwmap_per_observation": po}
+    po = None if spwmap_rec is None else {int(o): [int(x) for x in m]
+                                          for o, m in sorted(spwmap_rec["per_observation"].items())}
+    single = spwmap_rec is None or spwmap_rec.get("global") is not None
+    one = [] if spwmap_rec is None or not single else [int(x) for x in spwmap_rec["global"]]
+    for chosen, o in _applycal_selections(vis, None if single else po, leave):
+        m = one if single else po[o]
+        casatasks.applycal(spwmap=[m] if m else [], **chosen, **kw)
+    return {"spwmap": one if single else None,
+            "spwmap_per_observation": None if po is None else {str(o): m for o, m in po.items()}}
 
 
 def _save_summary(path: str, vs, s_map: Dict[int, Dict[str, Any]]) -> None:
@@ -9462,7 +10064,7 @@ def selfcal_amplitude(
             try:
                 spec = _make_amplitude_skeleton(recv, table, fid, combine, gc, expected, reference)
                 history = FlagHistory()
-                chk = write_amplitude_caltable(table, vs, sol, geom.int_time, history)
+                chk = write_amplitude_caltable(table, vs, sol, geom.int_time, history, gaps=True)
             except Exception as ex:  # noqa: BLE001 -- no table is no stage; a full or read-only disk is an error
                 if is_io_failure(ex):
                     raise
@@ -9475,7 +10077,13 @@ def selfcal_amplitude(
                 maps = _amplitude_spwmap(table, vs, ccand["mode"], history)
                 _stage_diagnostics(engine["selection"], recv, fid, [(table, maps)], AMP_APPLYCAL_INTERP,
                                    {table: history}, summary=vs)
-                applied = _apply_amplitude_table(recv, table, maps)
+                combined = _solint.spw_mode(ccand["mode"]) == "all"
+                missing = _missing_solutions(str(vis), [table], lambda o, w: None if combined else [w],
+                                             lambda w: "all" if combined else w, fid, gc.minblperant)
+                if missing:
+                    engine["selection"]["missing_observations"] = _missing_record(vis, missing)
+                    _warn_missing("amplitude stage", engine["selection"]["missing_observations"])
+                applied = _apply_amplitude_table(recv, table, maps, leave=missing)
                 casatasks.split(vis=str(recv), outputvis=paths["stage_ms"], datacolumn="corrected")
                 result.update({"stage_ms": paths["stage_ms"], "table": table})
                 products["ms_after"] = paths["stage_ms"]
@@ -9919,11 +10527,12 @@ def phase_resolve(vis: str, *, stage: int, solve: Dict[str, Any], selection: Dic
         elif cmp_rec["decision"] == "apply":
             table = paths["table"]
             selector = _resolve_gaincal_refant(refant, ref_idx, shared, names)
-            casatasks.gaincal(vis=recv, caltable=table, field="" if fid is None else str(fid), spw="*",
-                              selectdata=True, combine=_amplitude_combine(recv, fid, str(solve.get("combine", ""))),
-                              solint=str(solve.get("solint", "inf")), refant=selector, minblperant=mbl,
-                              minsnr=float(solve.get("minsnr", 3.0)), gaintype=str(solve.get("gaintype", "G")),
-                              calmode="p", solnorm=bool(solve.get("solnorm", False)), append=False)
+            rec["solves"] = [gaincal_every_observation(
+                vis=recv, caltable=table, field="" if fid is None else str(fid), spw="*", selectdata=True,
+                combine=_amplitude_combine(recv, fid, str(solve.get("combine", ""))),
+                solint=str(solve.get("solint", "inf")), refant=selector, minblperant=mbl,
+                minsnr=float(solve.get("minsnr", 3.0)), gaintype=str(solve.get("gaintype", "G")), calmode="p",
+                solnorm=bool(solve.get("solnorm", False)), append=False)]
             rec["gaincal_refant"] = selector
             if not os.path.exists(table):
                 rec["decision"] = "keep"
@@ -10087,8 +10696,189 @@ def _casa_log_path() -> Optional[str]:
 
 
 def _copy_ms(src, dst) -> None:
-    """Exact copy of an MS directory (all columns and subtables, no reindexing)."""
-    shutil.copytree(str(src), str(dst), symlinks=True)
+    """Exact copy of an MS directory (all columns and subtables, no reindexing).
+
+    The names and sizes of the files are compared afterwards: casacore reads a truncated data file as zeros without an
+    error, and gaincal then returns fewer solutions or none. :class:`MSCopyError` when the copy fails or differs. A
+    file of the right size with wrong contents is not found here (:func:`compare_ms_copy`)."""
+    try:
+        shutil.copytree(str(src), str(dst), symlinks=True)
+    except OSError as e:
+        number = e.errno
+        if number is None:                 # copytree collects the errors of the files as text
+            found = _ERRNO_IN_TEXT.search(str(e))
+            number = int(found.group(1)) if found else errno.EIO
+        raise MSCopyError(number, f"[AJISAI] {src} could not be copied to {dst}: {e}") from e
+    a, b = _file_sizes(src), _file_sizes(dst)
+    wrong = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+    if wrong:
+        text = "; ".join(f"{k}: {a.get(k, 'missing')} in the source, {b.get(k, 'missing')} in the copy"
+                         for k in wrong[:5])
+        more = f"; and {len(wrong) - 5} more" if len(wrong) > 5 else ""
+        raise MSCopyError(errno.EIO, f"[AJISAI] the copy {dst} of {src} differs from it: {text}{more}")
+
+
+def _file_sizes(folder) -> Dict[str, str]:
+    """Relative path -> size of a file, target of a link or "folder"; the lock files of casacore are left out."""
+    out: Dict[str, str] = {}
+    for base, dirs, files in os.walk(str(folder)):
+        for name in dirs + files:
+            path = os.path.join(base, name)
+            if name == "table.lock":
+                continue
+            if os.path.islink(path):
+                what = f"link to {os.readlink(path)}"
+            elif name in dirs:
+                what = "folder"
+            else:
+                what = f"{os.path.getsize(path)} bytes"
+            out[os.path.relpath(path, str(folder))] = what
+    return out
+
+
+#: Columns whose unusable values are counted when a solve loses solutions that were predicted. gaincal takes the
+#: weights from SIGMA_SPECTRUM or SIGMA, the prediction from WEIGHT_SPECTRUM or WEIGHT.
+_CHECKED_COLUMNS = ("DATA", "MODEL_DATA", "WEIGHT", "WEIGHT_SPECTRUM", "SIGMA", "SIGMA_SPECTRUM")
+#: Array elements read at once by the comparison of a copy with its source.
+_COMPARE_BLOCK = 4_000_000
+
+
+def _row_blocks(tb, columns) -> List[Tuple[int, int]]:
+    """(first row, number of rows) of blocks whose rows have one shape in every array column of ``columns``."""
+    n = tb.nrows()
+    edges, size = {0, n}, 1
+    for c in columns:
+        if tb.isscalarcol(c) or not n:
+            continue
+        try:
+            shapes = tb.getcolshapestring(c)
+        except RuntimeError:               # cells without a value
+            shapes = [tb.getcolshapestring(c, i, 1)[0] if tb.iscelldefined(c, i) else "" for i in range(n)]
+        edges.update(i for i in range(1, len(shapes)) if shapes[i] != shapes[i - 1])
+        for x in set(shapes):
+            size = max(size, int(np.prod([int(v) for v in re.findall(r"\d+", x)] or [1])))
+    step = max(1, _COMPARE_BLOCK // size)
+    edges = sorted(edges)
+    return [(i, min(step, b - i)) for a, b in zip(edges, edges[1:]) for i in range(a, b, step)]
+
+
+def _cells(tb, column: str, start: int, n: int):
+    """The values of a block of rows; None where the cells are undefined."""
+    if not tb.iscelldefined(column, start):
+        return None
+    return np.asarray(tb.getcol(column, start, n))
+
+
+def _same_values(x: np.ndarray, y: np.ndarray) -> bool:
+    """Equal shapes and values; NaN equals NaN, for complex values in each part. Pure."""
+    if x.shape != y.shape:
+        return False
+    if x.dtype.kind not in "fc":
+        return bool(np.array_equal(x, y))
+    return all(bool(np.all((p == q) | (np.isnan(p) & np.isnan(q)))) for p, q in ((x.real, y.real), (x.imag, y.imag)))
+
+
+def _differing_columns(src, dst, skip=()) -> List[str]:
+    """Columns of two tables that do not hold the same values. NaN equals NaN; a column that cannot be read differs."""
+    a, b = casatools.table(), casatools.table()
+    a.open(str(src))
+    try:
+        b.open(str(dst))
+    except RuntimeError:
+        columns = [c for c in a.colnames() if c not in skip]
+        a.close()
+        return sorted(columns)
+    try:
+        ca, cb = set(a.colnames()) - set(skip), set(b.colnames()) - set(skip)
+        if a.nrows() != b.nrows():
+            return sorted(ca | cb)
+        out = ca ^ cb
+        for c in sorted(ca & cb):
+            try:
+                for start, n in _row_blocks(a, [c]):
+                    x, y = _cells(a, c, start, n), _cells(b, c, start, n)
+                    if not (y is None if x is None else y is not None and _same_values(x, y)):
+                        out.add(c)
+                        break
+            except RuntimeError:
+                out.add(c)
+        return sorted(out)
+    finally:
+        a.close()
+        b.close()
+
+
+def compare_ms_copy(src, dst, skip: Sequence[str] = ()) -> Dict[str, Any]:
+    """Compare the values of a copied measurement set with those of its source.
+
+    Reads every column of the main table and of the subtables. HISTORY (each CASA task that writes to an MS adds rows
+    to it), lock files and time stamps do not count, and NaN equals NaN. The system may answer from its file cache, so
+    that this does not test the disk itself.
+
+    Parameters
+    ----------
+    src, dst : str
+        The source and its copy; both are only read.
+    skip : sequence of str, optional
+        Columns of the main table left out (e.g. MODEL_DATA when the model was written into the copy).
+
+    Returns
+    -------
+    dict
+        ``same`` (bool), ``columns`` (columns of the main table that differ or cannot be read) and ``subtables``
+        (names of the subtables that differ, are missing or were added).
+    """
+    _require_casa()
+    columns = _differing_columns(src, dst, skip)
+
+    def subtables(ms):
+        return {n for n in os.listdir(str(ms))
+                if n != "HISTORY" and os.path.exists(os.path.join(str(ms), n, "table.dat"))}
+
+    a, b = subtables(src), subtables(dst)
+    changed = sorted((a ^ b) | {n for n in a & b
+                                if _differing_columns(os.path.join(str(src), n), os.path.join(str(dst), n))})
+    return {"same": not columns and not changed, "columns": columns, "subtables": changed}
+
+
+def _usable_values(vis, field_id=None) -> Dict[str, Any]:
+    """What a gaincal could use of an MS: ``usable_rows`` (cross-correlations with an unflagged sample) and, per
+    column, the fractions of the values that are zero or not finite."""
+    tb = casatools.table()
+    tb.open(str(vis))
+    query = None
+    try:
+        t = tb
+        if field_id not in (None, ""):
+            query = t = tb.query(f"FIELD_ID=={int(field_id)}")
+        present = [c for c in _CHECKED_COLUMNS if c in t.colnames()]
+        rows, sums = 0, {c: [0, 0, 0] for c in present}
+        unreadable = set()
+        for start, n in _row_blocks(t, ["FLAG"]):
+            use = ~np.asarray(t.getcol("FLAG", start, n), bool).reshape(-1, n).all(axis=0)
+            use &= ~np.asarray(t.getcol("FLAG_ROW", start, n), bool)
+            use &= np.asarray(t.getcol("ANTENNA1", start, n)) != np.asarray(t.getcol("ANTENNA2", start, n))
+            rows += int(use.sum())
+            for c in present:
+                try:
+                    x = _cells(t, c, start, n)
+                except RuntimeError:
+                    x = None
+                if x is None:
+                    unreadable.add(c)
+                    continue
+                sums[c][0] += x.size
+                sums[c][1] += int((x == 0).sum())
+                sums[c][2] += int((~np.isfinite(x)).sum())
+    finally:
+        if query is not None:
+            query.close()
+        tb.close()
+    columns = {c: {"zero": z / n if n else None, "not_finite": bad / n if n else None}
+               for c, (n, z, bad) in sums.items()}
+    for c in unreadable:
+        columns[c]["unreadable"] = True
+    return {"usable_rows": rows, "columns": columns}
 
 
 def _ms_needs_relabel(msfile: str) -> bool:

@@ -923,7 +923,7 @@ def stokes_i_weight_sum(vis: str, field: Optional[str] = None,
 
 
 def read_vis_summary(vis: str, field: Optional[str] = None, band_halves: bool = False,
-                     chunk_samples: int = _CHUNK_SAMPLES):
+                     chunk_samples: int = _CHUNK_SAMPLES, per_hand: bool = False):
     """Read DATA, MODEL_DATA, WEIGHT and FLAG of a field once into an ``ajisai.solint.VisSummary``.
 
     The held-out evaluation uses the four columns from this single pass to solve in NumPy.
@@ -934,7 +934,10 @@ def read_vis_summary(vis: str, field: Optional[str] = None, band_halves: bool = 
     :func:`weight_column_queries`), the UV
     distance (m), the INTERVAL, the row's weight in gaincal's solution time
     (``W`` of the reduction) and, with ``band_halves=True``, the sums over
-    the lower and upper half of each spw's channels. Rows without any valid
+    the lower and upper half of each spw's channels. ``per_hand=True`` adds the
+    sums of each parallel hand (``S_hand``, ``y_hand``, ``y_half_hand``), with
+    which :meth:`ajisai.solint.VisSummary.track_phase` brings the data back
+    after a gain table per polarisation. Rows without any valid
     sample are dropped; the first and last TIME of every (observation, scan)
     are taken over all its rows before that, fully flagged rows included
     (``VisSummary.scan_bounds``: gaincal's time grid starts at the first row of the scan). The table is opened
@@ -964,7 +967,7 @@ def read_vis_summary(vis: str, field: Optional[str] = None, band_halves: bool = 
     finally:
         tb.close()
     parts: Dict[str, List[np.ndarray]] = {k: [] for k in (
-        "time", "obs", "scan", "spw", "a1", "a2", "y", "P", "S", "uv", "yh", "Ph", "iv", "w", "field")}
+        "time", "obs", "scan", "spw", "a1", "a2", "y", "P", "S", "uv", "yh", "Ph", "iv", "w", "field", "Sp", "yp", "yhp")}
     bounds: Dict[Tuple[int, int], Tuple[float, float]] = {}
     tb.open(vis)
     try:
@@ -992,7 +995,7 @@ def read_vis_summary(vis: str, field: Optional[str] = None, band_halves: bool = 
                         sub.getcol("DATA", start, nr), sub.getcol("MODEL_DATA", start, nr),
                         sub.getcol("FLAG", start, nr), sub.getcol(wcol, start, nr),
                         sub.getcol("FLAG_ROW", start, nr), ctypes,
-                        halves=band_halves and nchan >= 2)
+                        halves=band_halves and nchan >= 2, per_hand=per_hand)
                     keep = red["n_valid"] > 0
                     uvw = sub.getcol("UVW", start, nr)
                     t_all = sub.getcol("TIME", start, nr)
@@ -1018,6 +1021,11 @@ def read_vis_summary(vis: str, field: Optional[str] = None, band_halves: bool = 
                                                f"the band cannot be split into halves")
                         parts["yh"].append(red["y_half"][:, keep])
                         parts["Ph"].append(red["P_half"][:, keep])
+                    if per_hand:
+                        parts["Sp"].append(red["S_hand"][:, keep])
+                        parts["yp"].append(red["y_hand"][:, keep])
+                        if band_halves:
+                            parts["yhp"].append(red["y_half_hand"][..., keep])
             finally:
                 sub.close()
     finally:
@@ -1032,7 +1040,7 @@ def read_vis_summary(vis: str, field: Optional[str] = None, band_halves: bool = 
     order = np.lexsort((keys["time"], keys["a2"], keys["a1"], keys["spw"], keys["obs"]))
 
     def pick(x, dtype=None):
-        x = x[..., order] if x.ndim == 2 else x[order]
+        x = x[..., order] if x.ndim >= 2 else x[order]
         return x if dtype is None else x.astype(dtype, copy=False)
 
     out = {"time": pick(keys.pop("time"))}
@@ -1049,6 +1057,10 @@ def read_vis_summary(vis: str, field: Optional[str] = None, band_halves: bool = 
     del yh
     out["Ph"] = pick(ph) if band_halves else None
     del ph
+    for k in ("Sp", "yp", "yhp"):
+        x = column(k)
+        out[k] = pick(x) if per_hand and (k != "yhp" or band_halves) else None
+        del x
 
     return VisSummary(
         time=out.pop("time"), obs=out.pop("obs"), scan=out.pop("scan"),
@@ -1057,7 +1069,7 @@ def read_vis_summary(vis: str, field: Optional[str] = None, band_halves: bool = 
         y_half=out.pop("yh"), P_half=out.pop("Ph"), source=str(vis),
         interval=out.pop("iv"), w=out.pop("w"), scan_bounds=bounds,
         spw_freq_hz=spw_freq, spw_baseband=spw_bb, spw_bandwidth_hz=spw_bw,
-        field=out.pop("field"))
+        field=out.pop("field"), S_hand=out.pop("Sp"), y_hand=out.pop("yp"), y_half_hand=out.pop("yhp"))
 
 
 def spectral_window_info(vis: str) -> Tuple[Dict[int, float], Dict[int, Optional[int]]]:
