@@ -8,10 +8,8 @@ the [design policy](#design-policy) below before proposing new features.
 
 Please use [GitHub Issues](https://github.com/Y-Masayuki/AJISAI/issues). For
 bug reports, use the issue template and attach `justification.json` from
-the affected run. Before posting, check
-that it is the record of that run, and remove paths, target names and
-coordinates that you do not want to publish. The record helps trace decisions.
-Recomputing them may require the original visibilities and models.
+the affected run. This helps trace decisions. Recomputing them may
+require the original visibilities and models.
 
 ## Development setup
 
@@ -47,7 +45,7 @@ pytest
 Useful variations:
 
 ```bash
-pytest tests/test_config.py       # a single file
+pytest tests/test_<module>.py     # a single file
 pytest -m "not slow"              # skip slow tests
 pytest --cov=ajisai               # with coverage
 ```

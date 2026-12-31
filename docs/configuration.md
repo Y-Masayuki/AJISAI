@@ -290,8 +290,7 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
     unconverged. See `final_image.stall`.
 
 `stall_window: int = 6`
-:   Number of consecutive qualifying increments in total model flux
-    (at least 2).
+:   Number of consecutive qualifying increments in total model flux.
     With the default, six increments from seven samples must alternate
     in sign. Each must reach 12% of the largest absolute flux in the window.
 
@@ -318,8 +317,7 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
     `"image_rms"` uses `threshold_factor` times the previous image RMS.
 
 `threshold_nsigma: float = 3.0`
-:   Multiple of sigma_th for `threshold_mode="pure_noise"`. It must be
-    positive in either mode. CLEANing the
+:   Multiple of sigma_th for `threshold_mode="pure_noise"`. CLEANing the
     self-calibration models deeper puts noise into the model, which the next
     gain solve then fits.
 
@@ -361,8 +359,7 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
     not removed. `"none"` uses the raw MAD estimate of dirty Q or V.
 
 `final_depth: Tuple[float, ...] = (3.0, 2.0, 1.0, 0.5)`
-:   Final CLEAN thresholds in units of `sigma_th`, positive and strictly
-    decreasing. The first final image
+:   Final CLEAN thresholds in units of `sigma_th`. The first final image
     uses `final_selfcal.ms`. Conditional amplitude calibration can trigger
     another final CLEAN on the amplitude-stage MS. An empty tuple disables
     final imaging and uses the selected stage image for `final.*`.
@@ -453,8 +450,7 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
 :   Number of pixels per synthesized beam for `cell_rule="percentile"`.
 
 `scales: Optional[Tuple[int, ...]] = None`
-:   Scales in pixels for `"multiscale"` or `"mtmfs"`, not empty and not
-    negative. Other configured
+:   Scales in pixels for `"multiscale"` or `"mtmfs"`. Other configured
     deconvolvers use `[0]` when forced to multi-term CLEAN. `None` selects
     `[0, 1, 3] x b` with `b` the dirty-image beam FWHM in pixels. Which
     scales serve a source best depends on its structure; a caller that knows
@@ -580,8 +576,8 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
 
 `mask_growth_search_detached_at_level: bool = False`
 :   A component at 3σ may touch the mask while a part at the higher
-    threshold does not. Set this option to test that part as detached
-    (it needs `mask_growth_search`). It must pass the peak and floor tests.
+    threshold does not. Set this option to test that part as detached.
+    It must pass the peak and floor tests.
     A detached part has no minimum size at this step. The record identifies
     the rule as `attached`, `detached` or `detached_at_level` and gives
     totals in `taken_by_rule`.
@@ -693,10 +689,9 @@ follow the ALMA pipeline recommendations for continuum imaging.
 `combine: str = "scan"`
 :   Fixed mode uses this combination in `gaincal`. Data mode combines
     scans for a solution per execution block (EB) and keeps them separate
-    for scan and shorter intervals. Data mode accepts only `scan` and `spw`
-    here. Including `"spw"` forces combined spectral windows and overrides
-    `spw_mode`. In both modes AJISAI appends `field` when solving
-    several fields jointly.
+    for scan and shorter intervals. Including `"spw"` forces combined
+    spectral windows and overrides `spw_mode`. In both modes AJISAI appends
+    `field` when solving several fields jointly.
 
     One call solves all EBs. gaincal can flag every solution of an EB
     that shares its window numbers but no antenna with the previous EB
