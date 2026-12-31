@@ -38,7 +38,7 @@ def common_phase(ph: np.ndarray, use: np.ndarray) -> np.ndarray:
 
 
 def centered(ph: np.ndarray, use: np.ndarray) -> np.ndarray:
-    """The phases (n_units, n_ant) with the common phase of the antennas ``use`` removed, in (-pi, pi]."""
+    """The phases (n_units, n_ant) with the common phase of the antennas ``use`` removed, in [-pi, pi]."""
     return np.angle(np.exp(1j * (ph - common_phase(ph, use)[:, None])))
 
 
@@ -214,7 +214,7 @@ def unit_keys(vs, units) -> np.ndarray:
 
 
 def has_cross_hands(vis) -> bool:
-    """True when the measurement set holds XY and YX (or RL and LR): the phase between the hands then matters."""
+    """True when the measurement set holds a cross hand (XY, YX, RL or LR): the phase between the hands then matters."""
     import casatools
 
     tb = casatools.table()

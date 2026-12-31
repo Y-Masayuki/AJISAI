@@ -70,7 +70,8 @@ Rules
 
 .. py:data:: UV_TREND_ALPHA
 
-   The thermal false rejection probability for the baseline trend is 0.001 per EB.
+   The nominal thermal false rejection probability for the baseline trend is
+   0.001 per EB.
 
 .. py:data:: UV_TREND_TEST
 

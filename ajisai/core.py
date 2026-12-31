@@ -147,7 +147,7 @@ from .stage_growth import StageHalfReader
 
 # Version is defined in ajisai/__init__.py. This local copy is used for
 # the justification log and for the standalone __main__ smoke test.
-__version__ = "0.3.4"
+__version__ = "0.4.0"
 # The interface it numbers: the entry points (selfcal_measurement, selfcal_amplitude, amplitude_closure_after,
 # AJISAI(cfg).run() with schedule mode "data"), the configuration fields a calling pipeline sets (ImagingConfig:
 # cell, imsize, scales, user mask, final_depth, startmodel, stall_*; GainCalConfig: minsnr, applymode, the spw
@@ -259,10 +259,13 @@ def _scalars(d: Any) -> Dict[str, Any]:
 class ImagingConfig:
     """Settings of the CLEAN images (CASA ``tclean``) of a run.
 
-    Every tclean call of a run (dirty image, initial CLEAN, each self-cal
-    iteration, the final image) uses the same ``cell``, ``imsize``,
-    ``nterms``, ``reffreq``, ``scales`` and mask. ``None`` means "derived
-    from the data" (the derivation is recorded in ``justification.json``).
+    The dirty image and the science CLEANs of a run share ``cell`` and ``imsize``
+    (the test image of the reference antenna can be smaller). The
+    science CLEANs (initial CLEAN, each self-cal iteration, the final image)
+    share ``nterms``, ``reffreq`` and ``scales``; their mask can grow during
+    the run. The dirty images use one Taylor term and no CLEAN mask.
+    ``None`` means "derived from the data" (the derivation is recorded in
+    ``justification.json``).
     The one-line descriptions below are summaries; the configuration page
     of the documentation describes each field in full.
     """
@@ -288,7 +291,8 @@ class ImagingConfig:
     parallel: bool = False
     #: tclean ``uvtaper``, e.g. ``("1arcsec",)``; ``()`` — no taper.
     uvtaper: Tuple[str, ...] = ()
-    #: Number of Taylor terms of the science CLEANs; ``> 1`` selects ``"mtmfs"`` (the scales are kept).
+    #: Number of Taylor terms of the science CLEANs; ``> 1`` selects ``"mtmfs"``, with the scales of a
+    #: multiscale or mtmfs ``deconvolver`` and point sources only for the others.
     nterms: int = 1
     # --- Image geometry (None = derived from the data) ---
     #: Pixel size, a tclean cell string such as ``"0.0062arcsec"`` or ``"6.2mas"``; ``None`` — derived by ``cell_rule``.
@@ -306,19 +310,19 @@ class ImagingConfig:
     #: Taylor-expansion reference frequency for ``"mtmfs"``, e.g. ``"227.0GHz"``; ``None`` — CASA's default
     #: (the middle of the frequency range). The value used is read back from the image and recorded.
     reffreq: Optional[str] = None
-    #: Multiscale scales in pixels; ``None`` — ``(0, b, 3b)`` from the measured beam ``b``. Scales that the
-    #: uv coverage cannot support (checked on the PSF) are dropped and recorded.
+    #: Multiscale scales in pixels; ``None`` — ``(0, b, 3b)`` from the measured beam ``b``. Scales at which
+    #: the smoothed PSF does not peak at its centre are dropped and recorded.
     scales: Optional[Tuple[int, ...]] = None
     # --- CLEAN depth of the self-cal loop ---
-    #: ``"pure_noise"`` — threshold ``threshold_nsigma x sigma_th``, with ``sigma_th`` measured once on a
-    #: signal-free dirty image ((XX-YY)/2 or (RR-LL)/2); ``"image_rms"``: ``threshold_factor`` x the
-    #: off-source RMS of the previous image.
+    #: ``"pure_noise"`` — threshold ``threshold_nsigma x sigma_th``, with ``sigma_th`` measured once on the
+    #: dirty image of the difference of the parallel hands ((XX-YY)/2 or (RR-LL)/2), or on the dirty Stokes I
+    #: image when the windows share no such pair; ``"image_rms"``: ``threshold_factor`` x the RMS of the previous image.
     threshold_mode: str = "pure_noise"
     #: Multiple of ``sigma_th`` for ``threshold_mode="pure_noise"``.
     threshold_nsigma: float = 3.0
     #: Multiple of the previous image's RMS for ``threshold_mode="image_rms"``.
     threshold_factor: float = 1.0
-    #: Stokes I leakage in the signal-free image of ``sigma_th`` (:func:`leakage_corrected_noise`) —
+    #: Copy of Stokes I in the difference image of ``sigma_th`` (:func:`leakage_corrected_noise`) —
     #: ``"subtract_i"`` fits and removes the copy of I; ``"none"`` uses the MAD of the Q (or V) dirty image.
     noise_leakage: str = "subtract_i"
     # --- Final image (made once, on the selected iteration's data) ---
@@ -339,9 +343,11 @@ class ImagingConfig:
     #: Number of consecutive alternating increments of the model flux that make a limit cycle.
     stall_window: int = 6
     #: Model images (one per Taylor term) the first CLEAN starts from (tclean ``startmodel``); ignored, with
-    #: the reason recorded, when they do not match the run's image geometry; ``()``: none.
+    #: the reason recorded, when their number or their size in pixels does not match the run (the pixel size and
+    #: the sky position are not checked); ``()``: none.
     startmodel: Tuple[str, ...] = ()
-    #: Noise floor of the convergence watch — the probability that noise alone exceeds the peak in the mask.
+    #: Noise floor of the convergence watch — an upper bound of the probability that noise alone exceeds the floor
+    #: somewhere in the mask (:func:`ajisai.convergence.noise_floor`).
     stall_false_rate: float = 0.01
     #: Mask strategy — ``"auto-multithresh"`` (CASA's automatic masking), ``"interactive"`` (drawn in the
     #: CASA viewer; CASA <= 6.6, refused when ``AJISAIConfig.caller="asebi"``), ``"user"`` (``user_mask``)
@@ -394,15 +400,18 @@ class GainCalConfig:
     minsnr: float = 3.0
     #: gaincal gain type — ``"T"`` (parallel hands averaged) or ``"G"``; ``mode="data"`` requires ``"T"``.
     gaintype: str = "T"
-    #: gaincal ``combine`` of ``mode="fixed"`` (``mode="data"`` chooses its own per stage).
+    #: gaincal ``combine`` of ``mode="fixed"``. ``mode="data"`` chooses its own per stage, but a ``combine`` with
+    #: ``spw`` makes it solve all spws together, whatever ``spw_mode`` says.
     combine: str = "scan"
-    #: gaincal ``interp`` (time, frequency).
+    #: gaincal ``interp`` (time, frequency) of a solve without prior tables. The residual solves of
+    #: ``stage1_rule="common_first"`` apply the common table with ``applycal_interp``.
     gaincal_interp: str = "linear,linear"
     #: applycal ``interp``; ``perobs`` keeps the time interpolation from crossing an observation (execution
     #: block) boundary of a concatenated MS.
     applycal_interp: str = "linearPDperobs"
-    #: applycal ``applymode``; ``"calonly"`` (required by ``mode="data"``) leaves the data of flagged
-    #: solutions unflagged and uncorrected.
+    #: applycal ``applymode``; ``"calonly"`` (required by ``mode="data"``) keeps the data of an
+    #: antenna without a solution. That antenna gets no correction; a solution at the other end of the baseline is
+    #: still applied.
     applymode: str = "calonly"
     #: applycal ``calwt``; ``False`` — the self-calibration tables never change WEIGHT (an amplitude step
     #: with ``calwt=True`` would rescale the weights by ``|g|^2``).
@@ -437,7 +446,7 @@ class GainCalConfig:
     #: interpolation depends on the CASA version) or ``"expanded"`` (one row per data spw, phase scaled by
     #: ``nu_s / nu_ref``, the same on every CASA version; :func:`expand_combined_phase_table`).
     phase_apply: str = "linearPD"
-    #: Stage 1 rule — ``"per_part"`` (each spw and polarisation solved on its own) or ``"common_first"`` (one
+    #: Stage 1 rule — ``"per_part"`` (each group of spws solved directly) or ``"common_first"`` (one
     #: common EB phase with spws and polarisations combined first, the parts solved on top of it).
     stage1_rule: str = "per_part"
 
@@ -450,11 +459,11 @@ class SelfcalStep:
     (N times the integration time), ``solnorm`` normalises amplitude solutions and ``label``
     names the step in the justification log.
     """
-    #: gaincal calmode — ``"p"`` (phase) or ``"a"`` (amplitude; the phase is solved as well).
+    #: gaincal calmode — ``"p"`` (phase), ``"a"`` (amplitude only) or ``"ap"`` (both).
     calmode: str
     #: CASA solution interval, or ``"N*IT"`` with IT the integration time.
     solint: str
-    #: Normalise the gain solutions (set it for amplitude steps to keep the flux scale).
+    #: Normalise the gain solutions (set it for amplitude steps to limit a drift of the flux scale).
     solnorm: bool = False
     #: Name of the step in the justification log and the output file names.
     label: Optional[str] = None
@@ -606,9 +615,9 @@ class AJISAIConfig:
     #: ``"sigma_clip_excl"`` — minimum area outside the exclusion circle in beam areas, below which the
     #: residual image is measured instead; ``None``: a minimum of 100 pixels (below it, the MAD of every pixel).
     rms_min_beams: Optional[float] = None
-    #: Best iteration of ``schedule.mode="fixed"`` — ``"dynamic_range"`` or ``"peak_snr"``; both are the peak
-    #: divided by the off-source RMS (:func:`compute_image_stats`), so they pick the same iteration. Any other
-    #: value is refused. With ``mode="data"`` the best stage is the last accepted one.
+    #: Best iteration of ``schedule.mode="fixed"`` — ``"dynamic_range"``, ``"peak_snr"`` or ``"snr"``; all are
+    #: the peak divided by the RMS (:func:`compute_image_stats`), so they pick the same iteration. Any
+    #: other value is refused. With ``mode="data"`` the best stage is the last accepted one.
     quality_metric: str = "dynamic_range"
     #: Handling of an iteration anomaly (e.g. a large dynamic-range drop) — ``"log_only"`` records it in
     #: the justification without changing the pipeline flow.
@@ -618,7 +627,8 @@ class AJISAIConfig:
     # AJISAI never writes to the input MS (``vis``): every MODEL/CORRECTED column and every relabelling lives in
     # copies under results_dir.
     #: Relabel the J2000 frame code of ALMA data observed before Cycle 3 (ICRS numbers labelled J2000) as
-    #: ICRS in a copy (``intermediate/input_icrs.ms``); any other J2000 label is kept, with a warning.
+    #: ICRS in a copy (``intermediate/input_icrs.ms``); any other J2000 label is kept, with a warning. The earliest
+    #: observation decides for the whole MS, so check a concatenation of different Cycles yourself.
     relabel_j2000_to_icrs: bool = True
     #: Who drives the run — ``"user"`` (standalone) or ``"asebi"`` (a calling pipeline; interactive masking
     #: is then refused).
@@ -658,7 +668,7 @@ def load_fits_image(fitsfile: str) -> Dict[str, Any]:
           axes remain, whatever their length).
         - ``cdelt_arcsec``: pixel size along x in arcsec (positive).
         - ``bmaj_arcsec``, ``bmin_arcsec``: restoring-beam axes in arcsec, or
-          None without BMAJ/BMIN in the header.
+          None when the header has neither BMAJ nor BMIN.
         - ``beam_pix``: geometric-mean beam FWHM in pixels, or None.
         - ``crpix``: (x, y) reference pixel, 0-indexed.
         - ``shape``: (ny, nx).
@@ -795,9 +805,10 @@ def compute_rms(
     The factor is recorded as ``justification["clip_correction"]``. Without it,
     the estimate would be 1.5 % low at 3 sigma. The decisions that use this
     rms compare it with itself (the DR veto, the anomaly flag, the best
-    iteration, same_data_snr), so the factor cancels in them; it moves the
-    CLEAN threshold only where this rms stands in for sigma_th (no
-    parallel-hand pair) or sets it (threshold_mode="image_rms"). The
+    iteration, same_data_snr), so the factor cancels in them. It does change
+    the peak SNR that the amplitude stage requires, and the CLEAN threshold
+    where this rms stands in for sigma_th (no parallel-hand pair) or sets
+    it (threshold_mode="image_rms"). The
     minimum of ``RMS_EXCL_MIN_PIXELS`` (100) pixels outside the exclusion
     circle counts pixels, not beams: the noise is correlated over a beam, so a
     few hundred pixels can hold about one independent sample; ``min_beams``
@@ -989,13 +1000,13 @@ def residual_image_rms(data, beam_pix: float, sigma: float = 3.0, maxiters: int 
     return out
 
 
-#: Rules for the Stokes I leakage in the signal-free noise image (``ImagingConfig.noise_leakage``).
+#: Rules for the copy of Stokes I in the difference image that measures the noise (``ImagingConfig.noise_leakage``).
 NOISE_LEAKAGE_RULES = ("subtract_i", "none")
 
 
 #: Pixels with ``|I|`` above this many MAD-based stds of the Stokes I dirty image carry the fit of the copy of I in Q
-#: (``leakage_corrected_noise``): there the source dominates, so the noise of the two hands (correlated when the
-#: hands' scales or noise differ) cannot set a_hat.
+#: (``leakage_corrected_noise``): there the source dominates, so the noise of I and Q (correlated when the hands'
+#: scales or noise differ) has little weight in a_hat.
 LEAKAGE_SOURCE_NSIGMA = 5.0
 #: Fewer such pixels than this and the copy is not measured (the MAD of the difference image is kept).
 LEAKAGE_MIN_FIT_PIX = 50
@@ -1013,7 +1024,7 @@ def leakage_corrected_noise(q, i=None, source_nsigma: float = LEAKAGE_SOURCE_NSI
 
     The copy is measured as ``a_hat = sum(Q I) / sum(I^2)`` over the pixels where the Stokes I dirty image (same grid
     and weighting) exceeds ``source_nsigma`` times its own MAD-based std: there the source dominates, so the noise of
-    I and Q, which is correlated when the hands' scales or system temperatures differ, does not set a_hat (fitted over
+    I and Q, which is correlated when the hands' scales or system temperatures differ, has little weight in a_hat (fitted over
     every pixel, two hands with system temperatures 1.24 apart and no source give a_hat about 0.2 from the noise
     alone). With fewer than ``min_fit_pix`` such pixels the copy is not measured and the MAD of Q is kept
     (``measured`` False; a weak source leaves too little copy to matter).
@@ -1022,8 +1033,9 @@ def leakage_corrected_noise(q, i=None, source_nsigma: float = LEAKAGE_SOURCE_NSI
     Stokes I. That scale depends on what the hands' difference is: a difference of the signal only (independent equal
     noise per hand) gives ``d / sqrt(1 + a^2)``; a difference of the hands' gains, which scales their noise too
     (correlation 2a/(1 + a^2) between the noise of I and Q), gives ``d sqrt(1 + a^2)/(1 - a^2)``. The value is the
-    larger, the gain form (the safe side: a higher sigma_th CLEANs less deep), recorded with both ends of the band, and
-    never above the MAD of Q itself. Without leakage a_hat is near 0 and the value is the MAD of Q (two observed data sets: a_hat 0.0040 and 0.0084 on 13,748 and 2,032 pixels, -0.039 % and 0.000 %). What this does not remove: a leakage that differs between antennas or
+    larger, the gain form (a higher sigma_th CLEANs less deep), and never above the MAD of Q itself. Both estimates
+    are recorded. They hold for these two noise models and are not bounds: another noise ratio of the hands can put
+    the true noise outside. Without leakage a_hat is near 0 and the value is the MAD of Q (two observed data sets: a_hat 0.0040 and 0.0084 on 13,748 and 2,032 pixels, -0.039 % and 0.000 %). What this does not remove: a leakage that differs between antennas or
     with time, a difference image made by per-hand flags (rows flagged in one hand only), and polarised emission of
     another shape than I (they stay in the value, as before).
 
@@ -1032,8 +1044,9 @@ def leakage_corrected_noise(q, i=None, source_nsigma: float = LEAKAGE_SOURCE_NSI
     value), ``measured`` (a_hat was fitted), ``raw_jy_beam`` (the MAD-based std of every finite pixel of q),
     ``a_hat``, ``explained_fraction`` (the fraction of ``sum(Q^2)`` over the fit pixels that ``a_hat I`` explains,
     ``(sum Q I)^2 / (sum Q^2 sum I^2)``), ``corrected_equal_noise_jy_beam`` and ``corrected_gain_scale_jy_beam``
-    (the two ends of the band), ``corrected_jy_beam`` (the value used when measured), ``n_pix`` (pixels finite in
-    both), ``n_fit_pix``, ``source_nsigma`` and ``fallback_reason`` (None when measured; why not, otherwise). Every key
+    (the estimates of the two noise models), ``corrected_jy_beam`` (the gain-scale estimate, at most the raw value; None when
+    it cannot be used), ``n_pix`` (pixels finite in both), ``n_fit_pix``, ``source_nsigma`` and ``fallback_reason``
+    (why there is no corrected value; None when there is one). Every key
     is present in every case (None when it does not apply). Pure.
     """
     from astropy.stats import mad_std
@@ -1117,7 +1130,7 @@ def compute_image_stats(
     Returns
     -------
     dict
-        ``peak_jy_beam`` (largest finite pixel), ``rms_jy_beam``, ``snr`` and
+        ``peak_jy_beam`` (largest pixel; NaN is ignored), ``rms_jy_beam``, ``snr`` and
         ``dynamic_range`` (both peak / RMS; NaN unless the RMS is positive),
         ``bmaj_arcsec`` and ``bmin_arcsec`` (None without a beam in the
         header), ``bpa_deg`` (NaN without BPA) and ``rms_info`` (the record
@@ -1241,8 +1254,9 @@ def _imsize_list(imsize) -> List[int]:
 def scale_ladder(beam_pix: float, max_scale_pix: float, ratio: float = 3.0) -> List[int]:
     """Multiscale scales ``0, b, ratio*b, ratio^2*b, ...`` not larger than ``max_scale_pix``.
 
-    ``b`` is the beam FWHM in pixels. Scales are rounded to whole pixels and
-    duplicates removed; 0 (the point component) is always first.
+    ``b`` is the beam FWHM in pixels and ``ratio`` must be larger than 1.
+    The limit is applied before the scales are rounded to whole pixels.
+    Duplicates are removed; 0 (the point component) is always first.
     """
     if not (beam_pix > 0 and math.isfinite(beam_pix)):
         return [0]
@@ -1296,7 +1310,8 @@ def multiscale_scales(
     whose support (radius = scale) fits inside the region, i.e. half the
     region size for a round region. Larger scales would be ignored by CASA
     ("Ignoring scale ... too large to fit within the mask").
-    Without a region: ``0, b, 3b`` (``[0, 1, 3] x beam``).
+    Without a region the ladder ends at ``3b``: ``0, b, 3b`` for the default
+    ``ratio`` of 3. ``ratio`` must be larger than 1.
 
     Returns ``(scales, reason)``.
     """
@@ -1386,8 +1401,9 @@ def scale_psf_response(psf, scales) -> List[Dict[str, Any]]:
     magnitude anywhere, with its sign, and its pixel ``max_abs_at``;
     ``ok``: the scale-PSF has its largest magnitude at the centre.
 
-    A scale is not ``ok`` when its sampled power falls below the smoothed
-    sidelobes of the PSF, i.e. no baseline is short enough to see it.
+    A scale is not ``ok`` when its central response falls below the smoothed
+    sidelobes of the PSF, as can happen for a scale larger than the baselines
+    measure. An ``ok`` scale is not proven to be well measured.
     CASA normalises each scale by ``max_abs`` and its ``MatrixCleaner::clean``
     refuses to start when ``max_abs`` of any scale is negative ("As Peak of
     PSF is negative, you should setscales again with a smaller scale size"):
@@ -1804,8 +1820,9 @@ def model_zero_channels(absmax_by_chan, n_unflagged_by_chan) -> List[int]:
     """Channels with unflagged data whose MODEL is zero (or not finite) everywhere.
 
     After ``ft`` (or a tclean model prediction) every unflagged channel must
-    carry a non-zero model; zeros mean the channel fell outside the model's
-    band and would be dropped from the gain solve.
+    carry a non-zero model, otherwise it would be dropped from the gain solve.
+    Causes are an empty model, a channel outside the model's band, or a model
+    that is zero at every observed UV point.
     """
     a = np.asarray(absmax_by_chan, dtype=float)
     n = np.asarray(n_unflagged_by_chan)
@@ -2632,9 +2649,9 @@ def aperture_flux_terms(
     - A part is measured when ``Omega_R,k`` exceeds
       ``APERTURE_OMEGA_R_MIN_FRAC`` (1/2) of ``Omega_clean,k``, a CLEAN beam
       of the same volume summed over the part about the same centre. Below
-      it the dirty beam's negative sidelobes cancel more than half of the
-      main lobe there (``Omega_R,k <= 0`` included): the part's residual is
-      no flux, the part is left out of ``F_unc``, ``sigma_F`` and the
+      it (``Omega_R,k <= 0`` included), often because negative sidelobes
+      cancel the main lobe, the residual cannot be converted to a flux. This
+      does not mean that no flux is left. The part is left out of ``F_unc``, ``sigma_F`` and the
       restored-flux bias, recorded with the sign of ``Omega_R,k`` and warned
       (``aperture_warnings``). Nothing is raised for it.
     - ``F_unc = sum_k S_k / Omega_R,k`` over the measured parts (``S_k`` the
@@ -9190,7 +9207,7 @@ def write_ml_caltable(table: str, state, sol: Dict[str, Any], mode, int_time: Di
 def model_column_problems(vis, field_id: Optional[int]) -> List[str]:
     """MODEL_DATA must be non-zero on an unflagged parallel hand of a cross-correlation in each usable channel of ``field_id``
     (None: every field). Returns
-    the problems found (empty: the prediction is complete). The pipeline runs this check after every model
+    the problems found (empty: every channel has a model value somewhere; single rows are not checked). The pipeline runs this check after every model
     prediction (:func:`predict_model_column`)."""
     fid = field_id
     tb = casatools.table()

@@ -88,16 +88,16 @@ _PEAK = re.compile(r"Absolute Peak residual within mask\s*:\s*(?P<p>" + _NUM + r
 
 
 def noise_floor(sigma_jy: float, n_beams: float, false_rate: float = 0.01) -> float:
-    """The largest ``|noise|`` expected in a mask of ``n_beams`` independent beams.
+    """The level that ``|noise|`` rarely exceeds in a mask of ``n_beams`` independent beams.
 
-    It is the value that pure Gaussian noise of rms ``sigma_jy`` exceeds somewhere in the mask with probability
-    ``false_rate`` (two-sided, independent beams): ``sigma * Phi^-1(1 - false_rate / (2 N))``. N = 1e4 beams
+    Pure Gaussian noise of rms ``sigma_jy`` exceeds it somewhere in the mask with a probability of at most
+    ``false_rate`` (two-sided, Bonferroni): ``sigma * Phi^-1(1 - false_rate / (2 N))``. N = 1e4 beams
     gives 4.9 sigma, 100 beams 3.9 sigma.
 
     Args:
         sigma_jy: image rms (Jy/beam).
         n_beams: number of independent beams in the mask (values below 1 count as 1).
-        false_rate: probability that pure noise exceeds the floor anywhere in the mask.
+        false_rate: upper bound of the probability that pure noise exceeds the floor anywhere in the mask.
 
     Returns:
         The noise floor in Jy/beam.
@@ -236,7 +236,7 @@ RUNAWAY_PEAK_FACTOR = 10.0
 #: A restored image whose peak is more than this many times the dirty image's peak ran away (the image test of
 #: :mod:`ajisai.core`; also the bound of a residual after the last major cycle when no minor cycle of the CLEAN was
 #: read). Self-calibration can raise an image's peak over the dirty image's by the coherence it restores; a factor
-#: of 100 would need a coherence of 1 % (a phase rms of 3 rad), at which there is no peak to calibrate on. 1000
+#: of 100 would need a coherence of 1 % (a phase-difference rms of 3 rad), which hardly leaves a peak. 1000
 #: leaves another factor of 10 and is 18 orders of magnitude below the runaway example (2.6e20 Jy/beam on a
 #: dirty peak of 0.257 Jy/beam).
 IMAGE_RUNAWAY_FACTOR = 1000.0

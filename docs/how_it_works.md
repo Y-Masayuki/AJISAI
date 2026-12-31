@@ -10,7 +10,8 @@ One round of self-calibration is a *stage*.
 
 1. The initial CLEAN (stage 0) gives the first sky model. Stage 1 then
    corrects one constant phase offset per antenna in each execution block
-   (EB). This carries little risk, so a small loss is allowed.
+   (EB), separately for each spectral window and polarisation when the
+   signal allows it. This carries little risk, so a small loss is allowed.
 2. Stages 2 and 3 follow faster changes. AJISAI measures how fast the
    phase changes and how strong the source is. From these it predicts
    which solution intervals can work.
@@ -50,7 +51,8 @@ using the true sky model (right). Both use the same colour scale.
 
 Only phase differences matter. An array of $N$ antennas has $N-1$
 unknown phases at a time, but up to $N(N-1)/2$ baselines. With enough
-signal, the phases can therefore be solved for if $M$ is known.
+signal, the phases can therefore be solved for if $M$ is known and the
+baselines connect all the antennas.
 Self-calibration takes $M$ from the current CLEAN model. The corrected
 data give a better image, the better image gives a better model, and the
 procedure is repeated.
@@ -88,11 +90,11 @@ $1/\mathrm{SNR}^2$, where SNR is the signal-to-noise ratio of the
 solution. The factors $a$ and $\kappa$ describe the interpolation between
 solutions. For example, linear interpolation gives $\kappa=2/3$ on
 average. The first term grows with $T$ and the second falls, so the sum
-has a minimum, which is often broad. AJISAI evaluates both terms at the
+usually has a minimum, which is often broad. AJISAI evaluates both terms at the
 actual times of your data, with a table of $L$ for each solver.
 
-A phase variance $\sigma_\phi^2$ per antenna leaves the fraction
-$e^{-\sigma_\phi^2}$ of the signal on a baseline. This fraction is the
+Independent Gaussian phase errors of variance $\sigma_\phi^2$ per antenna leave,
+on average, the fraction $e^{-\sigma_\phi^2}$ of the signal on a baseline. This fraction is the
 *coherence*. At $\sigma_\phi^2=0.01$ rad² (6° per antenna) the loss is about 1%. At $0.1$ rad² (18°) it is about
 10%.
 
@@ -104,8 +106,10 @@ and the current model, before it solves for any gain.
 **Noise.** Neighbouring integrations see almost the same sky and
 atmosphere, so their difference gives the noise. AJISAI compares it with
 the noise that the data weights promise. The ratio of the two variances is
-the noise scale $s$ of each spectral window. With $s=1$ the weights are
-right. Any other value rescales the noise in the steps below. The weights
+the noise scale $s$ of each spectral window. A value near 1
+means that the noise agrees with the weights. Any other value rescales the
+noise in the steps below. Without neighbouring integrations to compare,
+AJISAI assumes $s=1$. The weights
 in your data are not changed.
 
 **Strength of a solution.** For steady coverage the predicted SNR grows
@@ -120,16 +124,17 @@ Here $r_i$ is the SNR rate per square root second, $w$ the visibility
 weight and $t_i$ the time with data for antenna $i$. Combined windows
 count simultaneous integrations once.
 
-An interval is a candidate only if the median predicted SNR of its
-solutions is at least **5**. This is the **SNR gate**, called G1 in the
+An interval is a candidate only if the median of the positive predicted SNRs
+of its solutions is at least **5**. This is the **SNR gate**, called G1 in the
 record. It uses the data that really fall into each interval, so gaps
 count. In a mosaic each field must also pass. Single solutions
 below 5 are not used. Those antennas keep their previous correction.
 
 **Speed of the phase changes.** AJISAI divides the data by the model,
 which leaves the phase errors, and compares integrations separated by a
-time $\tau$. If the phase has not changed, the two agree on average and
-$D=0$. The more it has changed, the larger $D$ becomes.
+time $\tau$. If nothing has changed, the two agree on average and
+$D=0$. The less they agree, the larger $D$ becomes. The usual cause is the
+phase, but a change of the amplitude also adds to $D$.
 
 $$
 D(\tau) = -\ln \frac{\big\langle {\rm Re}\,[\,z(t+\tau)\,z^{*}(t)\,]\big\rangle}
@@ -138,8 +143,9 @@ D(\tau) = -\ln \frac{\big\langle {\rm Re}\,[\,z(t+\tau)\,z^{*}(t)\,]\big\rangle}
 $$
 
 Here $z=\sum w\,V M^*/P$ is the ratio of data and model in one integration
-of one baseline, with $P=\sum w|M|^2$. The brackets are weighted means
-over baselines and times, and $2s/P$ is the noise power of $z$. This is the
+of one baseline, with $P=\sum w|M|^2$. The brackets are weighted means over
+the pairs of integrations, with $|z|^2$ averaged over both members of a
+pair, and $2s/P$ is the noise power of $z$. This is the
 *structure function* used to describe the atmosphere, measured here on
 your own target. AJISAI fits a time scale $\tau_0$ and a slope $\beta$.
 Without a significant fit it assumes that the atmosphere costs nothing.
@@ -165,9 +171,10 @@ It is easy to fool oneself here. Phases solved from some data make *the
 same data* agree better with the model, even if they fit only noise.
 AJISAI therefore solves on every other integration, scores on the
 integrations in between, and then swaps the halves. An interval of a
-single integration cannot be split and is not tested. If scans are
-shorter than four integrations, AJISAI uses the two halves of the
-frequency band instead, when available.
+single integration cannot be split this way and is not tested. If the
+median scan has fewer than four integrations, AJISAI splits the channels
+of each spectral window into two halves instead, when it can. A single
+integration can then be tested too.
 
 ```{figure} _static/how_held_out.png
 :alt: Alternating integrations and a simulation comparing fitted, held-out and true loss
@@ -180,9 +187,9 @@ simulation. Scoring on the fitted data (dark, circles) favours
 36 s.
 ```
 
-The score is the coherence of the unseen data with the current model,
-after the trial phases $\hat\phi$ are removed. $H_1$ and $H_2$ are the two
-unseen halves.
+The score is the coherent signal of the unseen data relative to the
+current model, after the trial phases $\hat\phi$ are removed. $H_1$ and $H_2$
+are the two unseen halves.
 
 $$
 C = \frac{\sum_h\big|\sum_{H_h} w\,V M^*\,e^{-\mathrm{i}(\hat\phi_i-\hat\phi_j)}\big|}
@@ -191,7 +198,8 @@ C = \frac{\sum_h\big|\sum_{H_h} w\,V M^*\,e^{-\mathrm{i}(\hat\phi_i-\hat\phi_j)}
 $$
 
 $L_{\rm held}$ is the *loss*. A smaller loss means that the data add up
-better. This is the **held-out test**, called G2 in the record. The
+better. It is negative when the data hold more signal than the model. This is
+the **held-out test**, called G2 in the record. The
 *improvement* compares the loss with and without the new correction.
 
 $$
@@ -232,14 +240,18 @@ hand.
 **Which interval?** Two rules propose one each. Rule A takes the interval
 with the largest $\Delta$. Rule B takes the interval with the lowest
 $L_{\rm held}$ and goes one step shorter if it can. If the two disagree,
-the longer interval wins, because its solutions have less noise.
+the longer interval wins, because its solutions have less noise. An
+interval has no usable $\Delta$ when its half-data solutions are too noisy
+for a reliable $c_{\rm cand}$. It is then never applied.
 
 **Accept stage 1?** Yes, unless it is clearly harmful:
-$\Delta\ge-2\sigma$. This stage lines up the EBs, spectral windows and
-polarisations with each other. If it is rejected, AJISAI skips it and
-still tries stage 2.
+$\Delta\ge-2\sigma$. This stage removes constant offsets between EBs
+and, where they are solved separately, between spectral windows and
+polarisations. If it fails this test, AJISAI skips it and still tries
+stage 2. If no interval passes the SNR gate, the main loop stops.
 
-**Accept stage 2 or 3?** Only if $\Delta>\sigma$. Otherwise the main loop
+**Accept stage 2 or 3?** Only if $\Delta>\sigma$, with both values
+finite and $\sigma\ge10^{-10}$. Otherwise the main loop
 ends with the last accepted stage.
 
 **Apply.** After a pass, AJISAI solves again on *all* the data and applies
@@ -298,10 +310,12 @@ keep the error of the reference antenna (38°) or of the average antenna
 
 ## How deep the final image is cleaned
 
-During the stages, CLEAN stops at three times the expected thermal noise
-$\sigma_{\rm th}$. This keeps noise out of the model. The final image goes
-deeper in steps of 3, 2, 1 and 0.5 $\sigma_{\rm th}$. After each step
-AJISAI measures the flux density inside the CLEAN mask,
+During the stages, CLEAN goes down to three times the estimated thermal
+noise $\sigma_{\rm th}$ by default, unless an iteration or convergence
+limit ends it earlier. This keeps most of the noise out of the model. The final
+image goes deeper in steps of 3, 2, 1 and 0.5 $\sigma_{\rm th}$. After each step
+AJISAI measures the flux density inside the CLEAN mask (or in a circle, if
+you set one or there is no mask),
 
 $$
 F_{\rm corr}=F_{\rm model}+F_{\rm unc},

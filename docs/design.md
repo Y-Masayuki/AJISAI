@@ -48,9 +48,10 @@ row counts, including duplicates, and effective natural weights in each
 input and the combined MS. A calling pipeline can do this check.
 
 AJISAI defaults to the lowest populated field ID. Select one field by
-ID or name. Use `field="*"` to solve jointly across all populated fields.
-Joint runs with multiple fields require `phase_shift=False`. For multiple
-pointings use a primary-beam-aware gridder such as `"mosaic"`.
+ID or name. Use the ID if names repeat. Use `field="*"` to solve jointly across
+all populated fields. Joint runs with multiple fields require
+`phase_shift=False`. For multiple pointings use a primary-beam-aware gridder
+such as `"mosaic"`.
 
 (three-design-principles)=
 ## What AJISAI sets for you
@@ -60,8 +61,9 @@ pointings use a primary-beam-aware gridder such as `"mosaic"`.
 
 Only `vis` is required. AJISAI validates the configuration and creates a
 work directory. It reads the mean integration time from metadata or uses
-the median applicable `INTERVAL` as a fallback. It can relabel a copy of
-eligible pre-Cycle-3 ALMA data on request.
+the median applicable `INTERVAL` as a fallback. For ALMA data observed
+before Cycle 3 it changes a J2000 frame label to ICRS on a working copy by
+default. The coordinate values stay the same.
 
 (antenna-rows-and-the-reference)=
 ### Which antenna sets phase zero?
@@ -75,9 +77,10 @@ solution. Check the row ID when names repeat.
 
 ### What sets the resolution and CLEAN depth?
 
-The default cell is `1/(5 u_max)` radians. Here `u_max` is the longest
-usable projected baseline in wavelengths across windows. The smallest
-dish sets the image size through its 20% primary-beam response. AJISAI
+The default cell is `1/(5 u_max)` radians. For each window AJISAI
+multiplies the longest usable projected baseline by the highest usable
+frequency and divides by the speed of light. The largest result is `u_max`. The
+smallest dish sets the image size through its 20% primary-beam response. AJISAI
 checks the predicted beam against the dirty beam. You can request a
 phase-centre shift for a single field.
 
@@ -121,7 +124,7 @@ $$
 Here $a$ weights atmospheric changes and $\kappa$ weights solution noise.
 Both depend on sampling and interpolation. The solver loss $L$ is minus
 the natural log of coherence. Long-baseline coherence is roughly $e^{-\sigma_\phi^2}$.
-An inverse-square loss gives an
+If the atmospheric term grows with $T$, an inverse-square loss gives an
 [analytic minimum](implementation_notes.md#interpret-the-analytic-optimum).
 Its value, `T_star_closed_s`, is a diagnostic. AJISAI ranks candidates
 by `V_pred` using sampled times, interpolation and tabulated solver loss.
@@ -281,12 +284,13 @@ or times do not match. See [common phase](implementation_notes.md#common-phase).
 
 With optional growth enabled, the attached-growth rule looks for
 persistent emission touching the mask even without a search. AJISAI
-can also test supplied candidates. It ranks candidates by local
-significance and subtracts accepted detached parts, then accepted
-attached parts if candidates remain. It uses a common peak for a point
-and a shared fitted shape convolved with each image's PSF for resolved
-emission. Discovery and validation repeat on updated full and split
-residuals. See [stage-growth validation](configuration.md#stage-growth-validation).
+can also test supplied candidates. It ranks attached and detached candidates
+together by local significance. It subtracts an accepted detached part, or an
+accepted attached part if more candidates remain, and repeats discovery
+and validation on the updated full and split residuals. A point has one
+position and a separate amplitude in each image. Resolved emission has a
+shared fitted shape convolved with each image's PSF. See [stage-growth
+validation](configuration.md#stage-growth-validation).
 
 ### Final CLEAN and optional amplitude calibration
 

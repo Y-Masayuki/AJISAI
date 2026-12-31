@@ -1,6 +1,6 @@
 # Installation
 
-Install AJISAI 0.3.4 from PyPI or from the public repository. Use the
+Install AJISAI 0.4.0 from PyPI or from the public repository. Use the
 Python interpreter that will run your analysis.
 
 ## Requirements
@@ -43,17 +43,17 @@ by default or supply a mask with `mask_mode="user"`.
 See the [configuration reference](configuration.md).
 :::
 
-## Install AJISAI 0.3.4
+## Install AJISAI 0.4.0
 
 In a Python environment with CASA already available, run
 
 ```bash
-python -m pip install ajisai
+python -m pip install "ajisai==0.4.0"
 ```
 
 For monolithic CASA, replace `python` with the Python interpreter from
 that distribution. To install modular CASA along with AJISAI, use
-`python -m pip install "ajisai[casa]"`.
+`python -m pip install "ajisai[casa]==0.4.0"`.
 
 For modular CASA, prepare the [runtime data](#runtime-data-of-modular-casa)
 before importing CASA. Then [verify the installation](#verifying-the-installation)
@@ -63,7 +63,7 @@ To work from the source, for example to run the tests, clone the tagged
 release and install it in editable mode:
 
 ```bash
-git clone --branch v0.3.4 https://github.com/Y-Masayuki/AJISAI
+git clone --branch v0.4.0 https://github.com/Y-Masayuki/AJISAI
 cd AJISAI
 python -m pip install -e .
 ```
@@ -104,7 +104,8 @@ python -m pip install -e ".[dev]"
 ```
 
 This installs AJISAI in editable mode along with development tools (`pytest`,
-`ruff`). Tests that need CASA are skipped. To run them as well, install
+`ruff`). Tests that need CASA are skipped when `casatools` or
+`casatasks` is not installed. To run them as well, install
 modular CASA with the development tools, fetch its runtime data (see above)
 and select the CASA tests; they build small simulated measurement sets and
 take a few minutes:
@@ -142,6 +143,8 @@ python -c "import casatools, casatasks"
 For an end-to-end check, run the demo from the repository root with CASA
 and enough disk space for the data and outputs. It downloads the public
 TW Hya dataset if needed and reuses cached data and the prepared MS.
+It does not check that an MS already there is complete, so start in a fresh
+directory if an earlier download was interrupted.
 
 ```bash
 python examples/run_twhya_demo.py
@@ -152,8 +155,9 @@ See the [TW Hya tutorial](tutorials/twhya.md) for a full walkthrough.
 ## Troubleshooting
 
 **Missing `casatools` or `casatasks`**
-:   AJISAI can import without CASA. Operations that need it raise
-    `RuntimeError` if the modules are unavailable. Use the same Python
+:   AJISAI can import without CASA. A run and the main functions raise
+    `RuntimeError` if the modules are unavailable. Low-level helpers that
+    call CASA directly can raise other errors. Use the same Python
     environment for the install and the run.
 
 **CASA present but not usable**

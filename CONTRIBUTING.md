@@ -14,7 +14,7 @@ require the original visibilities and models.
 ## Development setup
 
 ```bash
-git clone --branch v0.3.4 https://github.com/Y-Masayuki/AJISAI
+git clone --branch v0.4.0 https://github.com/Y-Masayuki/AJISAI
 cd AJISAI
 python -m pip install -e ".[dev]"
 ```
@@ -26,7 +26,8 @@ Python 3.10, 3.11 and 3.12.
 ### Is CASA required?
 
 - **Unit tests** run without CASA in CI. Pytest skips tests marked
-  `@pytest.mark.casa` when the CASA modules are unavailable.
+  `@pytest.mark.casa` when `casatools` or `casatasks` is not
+  installed.
 - **For running the pipeline on real data: yes.** AJISAI needs CASA at
   runtime, either a monolithic CASA distribution or modular CASA
   (`pip install -e ".[casa]"`, which installs `casatools` and `casatasks`).

@@ -10,7 +10,8 @@ set (MS) stays unchanged. Accepted stages keep their MSs. Rejected
 attempts keep the diagnostics available at rejection.
 
 Import the main classes from ``ajisai``. For independent fields include
-the ID in each project name because names can repeat.
+the ID in each project name because names can repeat. Check the returned
+fields before the loop (see :func:`~ajisai.core.list_target_fields`).
 
 .. code-block:: python
 
@@ -22,17 +23,17 @@ the ID in each project name because names can repeat.
                           projname=f"run_{f['id']}_{f['name']}")
        AJISAI(cfg).run()
 
-The names listed in ``ajisai.__all__`` are the usual entry points. The
-other public functions of :mod:`ajisai.core` (documented below as
-``ajisai.core.<name>``) expose the individual calculations and checks of a
-run for advanced use; names that start with an underscore are internal.
+The names listed in ``ajisai.__all__`` are the usual entry points. Selected
+helper functions of :mod:`ajisai.core` (documented below as
+``ajisai.core.<name>``) expose individual calculations and checks of a run
+for advanced use; names that start with an underscore are internal.
 Until version 1.0 the interface may change between minor versions (see
 :doc:`../versioning`).
 
 .. py:data:: __version__
    :type: str
 
-   The AJISAI version string (e.g. ``"0.3.4"``).
+   The AJISAI version string (e.g. ``"0.4.0"``).
 
 .. py:data:: ASEBI_API
    :type: int
@@ -57,8 +58,10 @@ Main class and configuration
    Prepare a run with an :class:`AJISAIConfig`; no data are read or files
    written until :meth:`run`. An optional ``progress`` callback receives a
    dictionary for each event (``start``, ``noise``, ``stage``, ``best``,
-   ``final_image``, ``end``); the same events are appended to
-   ``progress.jsonl`` in the work directory. The ``halves`` callback (a
+   ``final_image``, ``amplitude_stage``, ``end``). Once the work directory
+   exists, the events are also appended to ``progress.jsonl`` when it can be
+   written. ``final_image`` comes before an optional amplitude stage, which
+   can still replace the image. The ``halves`` callback (a
    :data:`StageHalfReader`) supplies split residuals and PSFs for candidate
    validation.
 
@@ -310,16 +313,19 @@ Solve records and gain tables
    observation, antenna and mapped window. Scale the common phase from
    the table reference frequency to the data window centre.
 
-.. py:function:: write_ml_caltable(table, state, sol, mode, int_time, refant_idx, keep=None, history=None)
+.. py:function:: write_ml_caltable(table, state, sol, mode, int_time, refant_idx, keep=None, history=None, gaps=False)
 
-   Write and verify ML phases, flags and cross-validated SNR in a CASA
-   table. For per-antenna interval tables, ``keep`` restricts the rows
-   that may remain unflagged. A failed check makes the table unusable.
+   Write ML phases, flags and cross-validated SNR to a CASA table, then
+   read the phases and flags back. For per-antenna interval tables, ``keep``
+   restricts the rows that may remain unflagged. A failed check makes the
+   table unusable. With ``gaps=True`` the table may lack the rows of an
+   observation or window group. Do not apply it to those data.
 
-.. py:function:: write_amplitude_caltable(table, state, sol, int_time, history=None)
+.. py:function:: write_amplitude_caltable(table, state, sol, int_time, history=None, gaps=False)
 
    Populate a CASA table with amplitudes at zero phase and verify the
-   written values and flags.
+   written values and flags. ``gaps`` is that of
+   :func:`~ajisai.core.write_ml_caltable`.
 
 .. py:function:: run_stop_reason(loop, stages, resolve_stages=None)
 
@@ -347,7 +353,8 @@ calculations and checks.
 
    Estimate thermal noise from dirty Q or V. Fit the copy of I where
    ``abs(I)`` exceeds ``source_nsigma`` times the MAD-based standard deviation.
-   With too few usable pixels, use the raw Q or V MAD estimate.
+   With too few usable pixels, or without a usable corrected value, use the
+   raw Q or V MAD-based estimate.
 
 .. autofunction:: ajisai.core.spectral_cover_increment
 

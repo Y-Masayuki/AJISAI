@@ -6,8 +6,7 @@ public ALMA dataset of the protoplanetary disk TW Hya, observed at Band 7
 [Project 2011.0.00340.S](https://almascience.eso.org/aq/?result_view=observation).
 
 ```{note}
-The reference run uses the `main` branch (the next release, 0.3.5),
-CASA 6.7.6.14 and the default
+The reference run uses AJISAI 0.4.0, CASA 6.7.6.14 and the default
 [data-driven phase schedule](../design.md). See
 [Compare your run with the reference](#compare-your-run-with-the-reference)
 for other CASA versions.
@@ -136,7 +135,7 @@ print(f"Working directory: {aj.workdir}")
 ```
 
 While AJISAI runs, you will see a banner, then progress messages. The
-reference run (AJISAI 0.3.5, CASA 6.7.6.14) printed the following (abridged:
+reference run (AJISAI 0.4.0, CASA 6.7.6.14) printed the following (abridged:
 `...` stands for omitted lines, among them the lines of the other candidate
 intervals of stages 2 and 3). This run used a cell of 1/(5 u_max) and
 a self-calibration CLEAN threshold of 3 sigma_th. All three phase
@@ -210,21 +209,23 @@ sidelobes. AJISAI measures the copy where the source dominates, on the 189
 pixels where the absolute Stokes I value exceeds five times its MAD-based
 standard deviation. The fitted `a_hat` is 0.1071. The scaled copy of I
 explains 99.0% of the Q sum of squares there. The amplitude scales of
-the two hands in the public MS differ by a
+the two hands in the public MS appear to differ by a
 factor of about 1.24, `(1 + a_hat)/(1 - a_hat)`; where this difference comes
-from is not established. The raw MAD of the Q image, 2331.238 uJy/beam, is
+from is not established. The raw MAD-based
+estimate from the Q image, 2331.238 uJy/beam, is
 therefore 1.47 times the value without the copy, and taken as sigma_th it
-would put every CLEAN threshold 1.47 times too high (3 sigma_th = 6.99 mJy
-instead of 4.76 mJy). AJISAI removes the copy (the default
-`ImagingConfig.noise_leakage="subtract_i"`). With `d` the MAD of
-`Q - a_hat I`, the noise lies between 1549.415 uJy/beam,
-`d/sqrt(1 + a_hat^2)`, if the hands differ in their signal only, and
-1585.399 uJy/beam, `d sqrt(1 + a_hat^2)/(1 - a_hat^2)`, if their gains
-differ and scale their noise too. sigma_th is the second, the safe end (a
-higher sigma_th CLEANs less deep); the thermal noise estimated from a
-time-differenced copy of the data is 1.41-1.48 mJy/beam. The raw value,
-`a_hat`, the number of pixels it was fitted on and both ends are recorded in
-`justification.json` under `derived.sigma_th.leakage` (see the excerpt in
+would put every CLEAN threshold 1.47 times too high (3 sigma_th = 6.99 mJy/beam
+instead of 4.76 mJy/beam). AJISAI removes the copy (the default
+`ImagingConfig.noise_leakage="subtract_i"`). With `d` the MAD-based standard
+deviation of `Q - a_hat I`, the noise is estimated as 1549.415 uJy/beam,
+`d/sqrt(1 + a_hat^2)`, if the hands differ in their signal only and have
+equal noise, and as 1585.399 uJy/beam,
+`d sqrt(1 + a_hat^2)/(1 - a_hat^2)`, if their gains differ and scale their
+noise too. sigma_th is the second, the larger one (a higher sigma_th CLEANs
+less deep). These estimates rest on their noise models and are not limits:
+a time-differenced copy of the data gives 1.41-1.48 mJy/beam. The raw value,
+`a_hat`, the number of pixels it was fitted on and both estimates are recorded
+in `justification.json` under `derived.sigma_th.leakage` (see the excerpt in
 Step 4).
 
 ### Step 4: Inspect the results
@@ -242,7 +243,7 @@ ajisai_TWHya_demo/
 ├── final.image  / final.fits       ← the final image (made from the best stage's data)
 ├── final_selfcal.ms                ← the best stage's self-calibrated visibilities (DATA only)
 ├── intermediate/                   ← retained MSs, images and tables
-└── diagnostics/                    ← optional gain plots (casaplotms and X display)
+└── diagnostics/                    ← optional gain plots (casaplotms and a graphical display)
 ```
 
 Open `selfcal_summary.png` first: it shows how dynamic range, peak, RMS,
@@ -271,7 +272,7 @@ The frame marks stage 3, the last accepted stage.
 
 Full per-stage metrics:
 
-| stage | label        | calmode | solint  | peak [mJy/bm] | RMS [uJy/bm] | DR       | gain solutions |
+| stage | label        | calmode | solint  | peak [mJy/bm] | RMS [uJy/bm] | DR       | gain table rows with a solution |
 | ----- | ------------ | ------- | ------- | ------------- | ------------ | -------- | -------------- |
 | 0     | no_selfcal   | -       | -       | 322.41        | 3381.38      |  95.35   | -              |
 | 1     | phase_EB     | p       | EB      | 335.00        | 2252.79      | 148.71   | 19             |
@@ -299,10 +300,11 @@ by less than 1% (2086.9 to 2106.6 mJy). No mask component had measurable
 residual flux. The final dynamic range was 218.03, with peak 347.41 mJy/beam
 and RMS 1593.44 uJy/beam.
 
-The reference-antenna selection picked `DA42`, the antenna nearest to the
-geometric center of the array (3-D distance) among the 19 antennas (out of
-26) that passed the flag-fraction threshold (<25%). The seven excluded
-antennas are crossed out in grey:
+The reference-antenna selection picked `DA42`, the antenna nearest (3-D
+distance) to the geometric center of the 19 antennas with data for this
+field. All 19 passed the flag-fraction threshold (<25%). The other seven
+of the 26 antennas in the table have no data here. They count as fully
+flagged and are crossed out in grey:
 
 ```{image} ../_static/ajisai_refant_selection.png
 :alt: TW Hya reference antenna selection
@@ -317,7 +319,7 @@ reader.
 
 ```text
 {
-  "ajisai_version": "0.3.5",
+  "ajisai_version": "0.4.0",
   "casa_version": "6.7.6.14",
   ...
   "derived": {

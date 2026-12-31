@@ -1,6 +1,6 @@
 # Quickstart
 
-[Install AJISAI 0.3.4](installation.md) in your CASA environment.
+[Install AJISAI 0.4.0](installation.md) in your CASA environment.
 For a worked example with public ALMA data, see the
 [TW Hya tutorial](tutorials/twhya.md).
 
@@ -33,13 +33,14 @@ aj  = AJISAI(cfg).run()
 With these defaults, AJISAI works on copies and leaves the input MS intact.
 
 - It selects a reference antenna from the flag statistics and array geometry.
-  The cell size is `1/(5 u_max)` radians, where `u_max` is the largest
-  usable projected UV distance in wavelengths across spectral windows.
-  The smallest dish sets the primary beam used for image sizing.
+  The cell size is `1/(5 u_max)` radians, where `u_max` combines the
+  longest usable projected baseline and the highest usable frequency of
+  each spectral window. The smallest dish sets the primary beam used for
+  image sizing (12 m if the MS gives no diameter).
 - It estimates thermal noise from dirty Q or V, correcting for leakage
-  of Stokes I when possible. Without a parallel-hand pair it uses the
-  off-source RMS of dirty I. Each self-calibration CLEAN targets three
-  times this noise estimate.
+  of Stokes I when possible. Unless every window has XX and YY, or every
+  window RR and LL, it uses the RMS of dirty I. Each
+  self-calibration CLEAN targets three times this noise estimate.
 - The initial CLEAN is stage 0. AJISAI tries up to three main phase
   stages. Stage 1 fits offsets per execution block (EB). Later stages
   can track variations within an EB.
@@ -83,8 +84,8 @@ print(aj.justification)         # settings, measurements and key decisions
 
 For the delivered products, check `final_ms` and `final_image` in
 [the run record](outputs.md#trace-a-decision-in-justificationjson). For a separate final
-CLEAN, `made` reports delivery and `converged` reports the depth test.
-Look for these files in a successful run.
+CLEAN, `made` says that its image was selected for delivery and `converged`
+reports the depth test. In a fresh directory, look for these files.
 
 - `<workdir>/metrics.csv` — one row per iteration
 - `<workdir>/selfcal_summary.png` — 4-panel diagnostic plot

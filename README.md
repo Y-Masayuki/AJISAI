@@ -6,7 +6,7 @@
 [![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
 [![DOI](https://zenodo.org/badge/1248874800.svg)](https://doi.org/10.5281/zenodo.23053992)
 
-**AJISAI 0.3.4** automates self-calibration and imaging of ALMA continuum
+**AJISAI 0.4.0** automates self-calibration and imaging of ALMA continuum
 data in CASA. Its name comes from the Japanese word for hydrangea (紫陽花).
 
 ## Design principles
@@ -56,7 +56,7 @@ python -m pip install "ajisai[casa]"     # with modular CASA from PyPI
 ```
 
 To install from the source, clone the tagged release
-(`git clone --branch v0.3.4 https://github.com/Y-Masayuki/AJISAI`) and run
+(`git clone --branch v0.4.0 https://github.com/Y-Masayuki/AJISAI`) and run
 `python -m pip install -e ./AJISAI`.
 
 See the [installation guide](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/installation.md) for CASA requirements,
@@ -78,8 +78,8 @@ and [output records](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/outputs
 The demo uses the public
 [ALMA TW Hya Band 7 dataset](https://casaguides.nrao.edu/index.php?title=First_Look_at_Imaging_CASA_6)
 (Project 2011.0.00340.S) and the default data schedule.
-Run `examples/run_twhya_demo.py` with the `main` branch (the next
-release, 0.3.5) and CASA 6.7.6.14 to reproduce the example.
+Run `examples/run_twhya_demo.py` with AJISAI 0.4.0 and CASA 6.7.6.14
+to reproduce the example.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Y-Masayuki/AJISAI/main/docs/_static/selfcal_summary.png" alt="TW Hya self-cal summary" width="500"/>
@@ -88,7 +88,7 @@ release, 0.3.5) and CASA 6.7.6.14 to reproduce the example.
 | metric           | no self-cal   | stage 3 (best) | change                    |
 | ---------------- | ------------- | -------------- | ------------------------- |
 | Dynamic range    | 95.35         | 209.72         | **2.20x up**              |
-| Peak [mJy/beam]  | 322.41        | 347.90         | +25.50 mJy (+7.9%)        |
+| Peak [mJy/beam]  | 322.41        | 347.90         | +25.50 mJy/beam (+7.9%)   |
 | RMS  [uJy/beam]  | 3381.38       | 1658.93        | **2.04x down**            |
 | Beam [arcsec]    | 0.559 x 0.415 | 0.559 x 0.415  | unchanged                 |
 
@@ -116,8 +116,9 @@ row uses a gamma of 0.3 to show the noise pattern. The frame marks stage 3.
 </p>
 
 AJISAI's hybrid reference-antenna selection chose `DA42`, the antenna
-nearest to the geometric center of the array (3-D distance) among the 19
-antennas (out of 26) that passed the flag-fraction threshold (<25%):
+nearest (3-D distance) to the geometric center of the 19 antennas with data
+for this field, all below the flag-fraction threshold (<25%). The other
+seven antennas have no data here and are crossed out:
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Y-Masayuki/AJISAI/main/docs/_static/ajisai_refant_selection.png" alt="TW Hya refant selection" width="500"/>
@@ -169,11 +170,13 @@ ajisai_<projname>/
 
 The final CLEAN can converge at its first threshold or continue deeper.
 If it is disabled or runs away, `final.*` uses the selected stage image.
-Gain plots require `casaplotms` and a working X display.
+Gain plots require `casaplotms` and, on Linux, a working X display.
 
 ## Multi-field workflow
 
-For measurement sets containing several target fields:
+For measurement sets containing several target fields, check the list
+first. If the intents cannot be read it holds every field with scans,
+calibrators included.
 
 ```python
 from ajisai import AJISAI, AJISAIConfig, list_target_fields
@@ -266,13 +269,12 @@ If AJISAI helps your work, please cite both the paper describing the method and 
 **Paper** (the self-calibration procedure is described in Appendix B):
 Yamaguchi, M., Machida, M. N., Tominaga, R. T., et al. 2026, ApJ, 1006, 232, [doi:10.3847/1538-4357/ae819b](https://doi.org/10.3847/1538-4357/ae819b)
 
-**Software**: Yamaguchi, M. 2026, AJISAI 0.3.4, Zenodo,
-[doi:10.5281/zenodo.25376918](https://doi.org/10.5281/zenodo.25376918) (see also [CITATION.cff](https://github.com/Y-Masayuki/AJISAI/blob/main/CITATION.cff)).
+**Software**: Yamaguchi, M. 2026, AJISAI 0.4.0, Zenodo,
+[doi:10.5281/zenodo.23053992](https://doi.org/10.5281/zenodo.23053992) (see also [CITATION.cff](https://github.com/Y-Masayuki/AJISAI/blob/main/CITATION.cff)).
 
-For another release, cite its version-specific Zenodo DOI (for
+This DOI covers all archived releases, and its page lists the DOI of
+each one. Cite the version-specific DOI of the release you used (for
 example, [v0.2.1](https://doi.org/10.5281/zenodo.23094438)).
-The [AJISAI concept DOI](https://doi.org/10.5281/zenodo.23053992)
-identifies the software across its archived releases.
 
 
 ## Author
