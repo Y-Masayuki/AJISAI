@@ -1549,7 +1549,8 @@ def solution_units(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], combine
     """Assign rows to the solution intervals gaincal makes for a candidate.
 
     gaincal restarts the grid at each scan boundary, so the last interval may be
-    fractional. Match table and data times by nearest time.
+    fractional. The rows of a gain table are matched to the units by
+    :func:`match_solution_units`.
 
     "eb": one interval per observation (``combine='scan'``); "scan": one
     per scan; "int": gaincal's fixed time grid inside each scan,
@@ -4077,6 +4078,8 @@ class GateTable:
     snr: np.ndarray         # (n_units, n_ant)
     n_times: Optional[np.ndarray] = None   # integrations per unit (matching tolerance)
     int_time: Dict[int, float] = field(default_factory=dict)
+    coverage: Optional[Tuple[np.ndarray, np.ndarray]] = None   # first and last time (s) of each unit's rows
+    spws: Optional[np.ndarray] = None      # (n_units, n_spw): the spws with rows in each unit
 
 
 def gate_table(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], s_rows: np.ndarray,
@@ -4088,27 +4091,115 @@ def gate_table(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], s_rows: np.
     units = solution_units(vs, geom, cand, combine_spw)
     return GateTable(time=units.time, obs=units.obs, group=units.group,
                      snr=unit_snr(vs, units, s_rows), n_times=units.n_times,
-                     int_time=dict(geom.int_time))
+                     int_time=dict(geom.int_time), coverage=unit_coverage(vs, units)[:2],
+                     spws=unit_spws(vs, units))
 
 
-def caltable_gate(gt: GateTable, cal_time, cal_obs, cal_spw, cal_ant,
-                  threshold: float = G1_SNR_MIN, spw_baseband: Optional[Dict[int, int]] = None) -> Dict[str, Any]:
-    """Rows of a gaincal table to flag because their predicted SNR is below G1.
+def unit_spws(vs: VisSummary, units: Units) -> np.ndarray:
+    """The spws with rows in each unit, as a bool array of shape (n_units, max spw id + 1)."""
+    nu = units.time.size
+    ns = int(vs.spw.max()) + 1 if vs.n_rows else 1
+    out = np.zeros((nu, ns), bool)
+    ok = units.of_row >= 0
+    out[units.of_row[ok], vs.spw[ok]] = True
+    return out
 
-    With applymode 'calonly', antennas and solutions below the gate keep the previous
-    stage's correction. Match table and data times by nearest time. A table row farther from the nearest predicted solution than
-    half its length (at least half an integration) is left alone and counted
-    as ``unmatched``.
+
+def unit_coverage(vs: VisSummary, units: Units) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per unit: the first and last time of its rows (s) and whether it spans more than one scan.
+
+    Returns (tmin, tmax, multi_scan); a unit without rows has tmin = inf and tmax = -inf.
+    """
+    nu = units.time.size
+    ok = units.of_row >= 0
+    tmin = np.full(nu, np.inf)
+    tmax = np.full(nu, -np.inf)
+    np.minimum.at(tmin, units.of_row[ok], vs.time[ok])
+    np.maximum.at(tmax, units.of_row[ok], vs.time[ok])
+    smin = np.full(nu, np.iinfo(np.int64).max)
+    smax = np.full(nu, -1)
+    np.minimum.at(smin, units.of_row[ok], vs.scan[ok])
+    np.maximum.at(smax, units.of_row[ok], vs.scan[ok])
+    return tmin, tmax, smax > smin
+
+
+def _unit_of_times(t: np.ndarray, cand: np.ndarray, unit_time: np.ndarray, tol: np.ndarray,
+                   coverage: Optional[Tuple[np.ndarray, np.ndarray]], half: float) -> Tuple[np.ndarray, np.ndarray]:
+    """For every time ``t`` one of the units ``cand`` and whether it is matched (:func:`match_solution_units`).
+
+    With ``coverage`` (first, last) by the units that cover the time, without it by the nearest predicted time.
+    ``unit_time``, ``tol`` and ``coverage`` are per unit, ``half`` is half an integration (s).
+    """
+    cand = cand[np.argsort(unit_time[cand])]
+    ut = unit_time[cand]
+    k = np.clip(np.searchsorted(ut, t), 0, ut.size - 1)
+    km = np.clip(k - 1, 0, ut.size - 1)
+    pick = np.where(np.abs(ut[km] - t) < np.abs(ut[k] - t), km, k)
+    ok = np.abs(ut[pick] - t) <= tol[cand[pick]]
+    if coverage is not None:
+        first, last = coverage[0][cand], coverage[1][cand]
+        ux, inv = np.unique(np.stack([t, pick.astype(float)]), axis=1, return_inverse=True)
+        inv = np.asarray(inv).ravel()
+        got = ux[1].astype(np.int64)
+        n_cover = np.zeros(got.size, np.int64)
+        for i in range(0, got.size, 1024):       # blocks: thousands of times against as many units
+            x, near = ux[0, i:i + 1024, None], got[i:i + 1024]
+            inside = (x >= first - half) & (x <= last + half)
+            strict = (x >= first) & (x <= last)
+            inside = np.where((np.count_nonzero(strict, axis=1) == 1)[:, None], strict, inside)
+            n_in = np.count_nonzero(inside, axis=1)
+            # the nearest unit of all when it covers the time, else the nearest of those that do
+            move = (n_in > 0) & ~inside[np.arange(near.size), near]
+            got[i:i + 1024] = np.where(move, np.argmin(np.where(inside, np.abs(x - ut), np.inf), axis=1), near)
+            n_cover[i:i + 1024] = n_in
+        pick, n_cover = got[inv], n_cover[inv]
+        ok = (n_cover == 1) | ((n_cover > 1) & (np.abs(ut[pick] - t) <= tol[cand[pick]]))
+    return cand[pick], ok
+
+
+def match_solution_units(unit_time, unit_obs, unit_group, n_times, int_time: Dict[int, float], cal_time, cal_obs,
+                         cal_spw, spw_baseband: Optional[Dict[int, int]] = None,
+                         spws_of_unit: Optional[np.ndarray] = None,
+                         coverage: Optional[Tuple[np.ndarray, np.ndarray]] = None
+                         ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Find the solution unit of every gaincal table row by observation, spw group and time.
+
+    A row belongs to the unit whose data cover its TIME: ``coverage`` holds the first and last time of each unit's
+    rows (:func:`unit_coverage`), widened by half an integration at both ends. gaincal's TIME of a solution over
+    several scans is a mean in which a scan with a fainter model weighs less, so it can lie far from the time
+    predicted here, but never outside the data. Where several units cover the TIME, the one whose first and last time
+    enclose it is taken when it is the only one, and otherwise the one with the nearest predicted time, when that is
+    within half the unit's integration time on source, ``0.5 it max(n_times, 1)``. A row that no unit covers, and
+    every row when ``coverage`` is None, belongs to the unit with the nearest predicted time within the same limit.
+
+    ``unit_time``, ``unit_obs``, ``unit_group``, ``n_times``: per unit the predicted time (s), the observation, the
+    spw, baseband code or -1 (spws combined) and the integrations (None: 1); ``int_time``: the integration time (s)
+    of each observation. ``cal_time``, ``cal_obs``, ``cal_spw``: the table's TIME (s), OBSERVATION_ID and
+    SPECTRAL_WINDOW_ID. ``spw_baseband`` maps spw ids to basebands for a per-baseband table. ``spws_of_unit``
+    (:func:`unit_spws`): the row is matched among the units that hold its label spw (gaincal labels a combined
+    solution with a spw of its data), which tells units of the same times in different scans apart. gaincal also uses
+    a spw as label that is fully flagged in the unit: a row that no unit with its label takes is matched among the
+    units that no other row has reached.
+
+    Returns the unit per row (-1 or any unit where the row is not matched), whether it is matched, and the distance
+    (s) of the row's TIME from the unit's predicted time (NaN for -1).
     """
     cal_time = np.asarray(cal_time, dtype=float)
     cal_obs = np.asarray(cal_obs, dtype=np.int64)
     cal_spw = np.asarray(cal_spw, dtype=np.int64)
-    cal_ant = np.asarray(cal_ant, dtype=np.int64)
-    flag = np.zeros(cal_time.size, bool)
-    matched = np.zeros(cal_time.size, bool)
-    combined = bool(np.all(gt.group == -1))
-    if combined:
-        grp = np.full(cal_time.size, -1, np.int64)
+    unit_time = np.asarray(unit_time, dtype=float)
+    unit_obs = np.asarray(unit_obs)
+    unit_group = np.asarray(unit_group)
+    count = np.ones(unit_time.size) if n_times is None else np.maximum(np.asarray(n_times), 1)
+    if coverage is not None:
+        coverage = (np.asarray(coverage[0], dtype=float), np.asarray(coverage[1], dtype=float))
+    if spws_of_unit is not None:
+        spws_of_unit = np.asarray(spws_of_unit, dtype=bool)
+    n = cal_time.size
+    unit = np.full(n, -1, np.int64)
+    matched = np.zeros(n, bool)
+    if bool(np.all(unit_group == -1)):
+        grp = np.full(n, -1, np.int64)
     elif spw_baseband is not None:
         # a per-baseband table: its rows are labelled with one spw of each baseband
         grp = cal_obs * 10000 + np.array([int(spw_baseband.get(int(x), -1)) for x in cal_spw], dtype=np.int64)
@@ -4116,22 +4207,44 @@ def caltable_gate(gt: GateTable, cal_time, cal_obs, cal_spw, cal_ant,
         grp = cal_spw
     for o, g in set(zip(cal_obs.tolist(), grp.tolist())):
         rows = np.flatnonzero((cal_obs == o) & (grp == g))
-        cand = np.flatnonzero((gt.obs == o) & (gt.group == g) & np.isfinite(gt.time))
-        if cand.size == 0:
-            continue
-        cand = cand[np.argsort(gt.time[cand])]
-        ut = gt.time[cand]
-        k = np.clip(np.searchsorted(ut, cal_time[rows]), 0, ut.size - 1)
-        km = np.clip(k - 1, 0, ut.size - 1)
-        pick = np.where(np.abs(ut[km] - cal_time[rows]) < np.abs(ut[k] - cal_time[rows]), km, k)
-        j = cand[pick]
-        it = gt.int_time.get(int(o), 1.0)
-        nt = gt.n_times[j] if gt.n_times is not None else np.ones(j.size)
-        tol = 0.5 * it * np.maximum(nt, 1)
-        ant = cal_ant[rows]
-        ok = (np.abs(gt.time[j] - cal_time[rows]) <= tol) & (ant >= 0) & (ant < gt.snr.shape[1])
-        matched[rows] = ok
-        snr = gt.snr[j, np.clip(ant, 0, gt.snr.shape[1] - 1)]
-        flag[rows] = ok & (snr < threshold)
-    return {"flag": flag, "n_flagged": int(flag.sum()), "n_rows": int(cal_time.size),
-            "unmatched": int((~matched).sum())}
+        cand = np.flatnonzero((unit_obs == o) & (unit_group == g) & np.isfinite(unit_time))
+        half = 0.5 * int_time.get(int(o), 1.0)
+        for cover in ([coverage, None] if coverage is not None else [None]):
+            rule = (unit_time, half * count, cover, half)
+            rows = rows[~matched[rows]]
+            for sl in np.unique(cal_spw[rows]) if spws_of_unit is not None else ():
+                has = cand[spws_of_unit[cand, sl]] if 0 <= sl < spws_of_unit.shape[1] else cand[:0]
+                if has.size:
+                    r = rows[cal_spw[rows] == sl]
+                    unit[r], matched[r] = _unit_of_times(cal_time[r], has, *rule)
+            left, free = rows[~matched[rows]], cand
+            if spws_of_unit is not None:
+                free = np.setdiff1d(cand, unit[matched & (cal_obs == o) & (grp == g)])
+            if free.size and left.size:
+                unit[left], matched[left] = _unit_of_times(cal_time[left], free, *rule)
+    dt = np.full(n, np.nan)
+    known = unit >= 0
+    dt[known] = np.abs(unit_time[unit[known]] - cal_time[known])
+    return unit, matched, dt
+
+
+def caltable_gate(gt: GateTable, cal_time, cal_obs, cal_spw, cal_ant,
+                  threshold: float = G1_SNR_MIN, spw_baseband: Optional[Dict[int, int]] = None) -> Dict[str, Any]:
+    """Rows of a gaincal table to flag because their predicted SNR is below G1.
+
+    With applymode 'calonly', antennas and solutions below the gate keep the previous
+    stage's correction. Each row is matched to its predicted solution by :func:`match_solution_units`. A row that
+    matches none is left alone and counted as ``unmatched`` (per observation in ``unmatched_per_observation``);
+    ``matched`` is the mask of the matched rows.
+    """
+    cal_obs = np.asarray(cal_obs, dtype=np.int64)
+    ant = np.asarray(cal_ant, dtype=np.int64)
+    j, matched, _ = match_solution_units(gt.time, gt.obs, gt.group, gt.n_times, gt.int_time, cal_time, cal_obs, cal_spw,
+                                         spw_baseband=spw_baseband, spws_of_unit=gt.spws, coverage=gt.coverage)
+    matched &= (ant >= 0) & (ant < gt.snr.shape[1])
+    flag = np.zeros(matched.size, bool)
+    flag[matched] = gt.snr[j[matched], ant[matched]] < threshold
+    lost, n_lost = np.unique(cal_obs[~matched], return_counts=True)
+    return {"flag": flag, "n_flagged": int(flag.sum()), "n_rows": int(matched.size),
+            "unmatched": int((~matched).sum()), "matched": matched,
+            "unmatched_per_observation": {str(int(o)): int(c) for o, c in zip(lost, n_lost)}}

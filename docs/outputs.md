@@ -371,8 +371,10 @@ The main keys are listed below.
       `rule_B`, `chosen`, `chosen_reason`, `decision` (`apply`, `skip` for
       stage 1, `stop`), `reason`, `threshold`, `sigma_unusable` (true when the held-out sigma was
       not finite: the gate did not use it and the stage was not applied);
-    - `g1_gate_applied` records table flags. `same_data_diagnostics`
-      contains peak, RMS and dynamic range. A finite decline in dynamic
+    - `g1_gate_applied` records table flags; `unmatched` counts the rows that
+      match no predicted solution, which the gate leaves alone, and
+      `unmatched_per_observation` gives them per observation.
+      `same_data_diagnostics` contains peak, RMS and dynamic range. A finite decline in dynamic
       range can veto the stage from stage 2 onward. See `dr_veto`.
     - Phase `g3` compares the data/model flux ratio on the shortest 20%
       of baselines before and after calibration. This is diagnostic for

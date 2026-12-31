@@ -6642,7 +6642,8 @@ Infrastructure
                     cp = tb.getcol("CPARAM")
                     times = sc["geom"].int_time
                     j, ok, _ = _mlphase.match_rows(sol["units"], times, trow, obs, spw, ant, state.n_ant,
-                                                   spws_of_unit=_mlphase.unit_spws(state, sol["units"]))
+                                                   spws_of_unit=_mlphase.unit_spws(state, sol["units"]),
+                                                   coverage=_mlphase.unit_coverage(state, sol["units"])[:2])
                     final = _mlphase.write_checks(j, ok, ant, trow, sol["ph"], sol["good"], sol["valid"], cp,
                                                   fl, state, sol["units"], times, refant_idx, expected_flag=expected)
                     if not final["pass"] or not np.array_equal(fl, expected):
@@ -6672,6 +6673,7 @@ Infrastructure
         snr_casa = _mlphase.casa_snr_summary(snr_parts)
         gate_info = {"table": str(caltable), "n_rows": n_rows, "n_flagged": n_flag,
                      "unmatched": int(chk["unmatched_rows"]),
+                     "unmatched_per_observation": {},    # a table with an unmatched row fails its check and is not used
                      "per_antenna": {nm: v for nm, v in mrec["flagged_fraction_per_antenna"].items() if v > 0},
                      "per_antenna_id": [v["flagged_fraction"] for v in mrec["counts_by_id"]],
                      "per_antenna_is": "flagged fraction of the antenna's valid solutions (ML gate)",
@@ -6722,6 +6724,7 @@ Infrastructure
             ant = tb.getcol("ANTENNA1")
             already = flag.reshape(-1, flag.shape[-1]).all(axis=0)
             new = res["flag"] & ~already
+            ungated = int((~res["matched"] & ~already).sum())
             if new.any():
                 flag[:, :, new] = True
                 tb.putcol("FLAG", flag)
@@ -6729,6 +6732,11 @@ Infrastructure
                 history.snapshot("g1", flag)
         finally:
             tb.close()
+        if res["unmatched"]:
+            where = ", ".join(f"observation {o}: {n}" for o, n in res["unmatched_per_observation"].items())
+            warnings.warn(f"[AJISAI] {res['unmatched']} of {res['n_rows']} rows of the gain table {caltable} match no "
+                          f"solution interval of the data ({where}). Their predicted SNR is unknown and G1 was not "
+                          f"applied to them: {ungated} hold an unflagged solution, which is kept.")
         names = state.antenna_names
         per_ant: Dict[str, int] = {}
         for a in ant[new]:
@@ -6736,7 +6744,8 @@ Infrastructure
             per_ant[nm] = per_ant.get(nm, 0) + 1
         return {
             "table": caltable, "n_rows": res["n_rows"], "n_flagged": int(new.sum()),
-            "unmatched": res["unmatched"], "per_antenna": per_ant,
+            "unmatched": res["unmatched"], "unmatched_per_observation": res["unmatched_per_observation"],
+            "per_antenna": per_ant,
             "per_antenna_id": np.bincount(ant[new], minlength=len(names)).tolist(),
             "rule": (f"solutions with a predicted SNR below {_solint.G1_SNR_MIN:g} are flagged; "
                      f"with applymode='{self.cfg.gaincal.applymode}' those antennas keep the "
@@ -8863,7 +8872,7 @@ def write_ml_caltable(table: str, state, sol: Dict[str, Any], mode, int_time: Di
 
     ``table`` is the skeleton gaincal made with the solution's solint and combine (minsnr 0); ``sol`` comes from
     ``mlphase.solve_candidate`` on the summary ``state`` of the same data. Each row is matched to its solution unit
-    (``mlphase.match_rows``: ``solint.caltable_gate``'s rule); CPARAM e^{i phi}, FLAG = not (valid and G1 and
+    (``mlphase.match_rows``, the G1 gate's rule); CPARAM e^{i phi}, FLAG = not (valid and G1 and
     z_cv >= 2), SNR = z_cv, PARAMERR = 1/max(SNR, 1e-6) on the rows of valid solutions, CASA's placeholder elsewhere
     (``mlphase.table_columns``). ``keep``: only these antennas stay unflagged (the per-antenna tables). The
     columns are read back and checked (``mlphase.write_checks``); ``pass`` False means the table must not be used.
@@ -8880,7 +8889,8 @@ def write_ml_caltable(table: str, state, sol: Dict[str, Any], mode, int_time: Di
         j, ok, _ = _mlphase.match_rows(sol["units"], int_time, t, obs, spw, ant, state.n_ant,
                                        spw_baseband=(state.spw_baseband if _solint.spw_mode(mode) == "bb"
                                                      else None),
-                                       spws_of_unit=_mlphase.unit_spws(state, sol["units"]))
+                                       spws_of_unit=_mlphase.unit_spws(state, sol["units"]),
+                                       coverage=_mlphase.unit_coverage(state, sol["units"])[:2])
         cols = _mlphase.table_columns(j, ok, ant, sol["ph"], sol["good"], sol["valid"], sol["z"], shape)
         if history is not None:
             # The replacement solution discards the skeleton's flags. Both
@@ -9125,7 +9135,8 @@ def write_amplitude_caltable(table, state, sol: Dict[str, Any], int_time: Dict[i
         ant = tb.getcol("ANTENNA1")
         shape = tb.getcol("CPARAM").shape
         j, ok, _ = _mlphase.match_rows(sol["units"], int_time, t, obs, spw, ant, state.n_ant,
-                                       spws_of_unit=_mlphase.unit_spws(state, sol["units"]))
+                                       spws_of_unit=_mlphase.unit_spws(state, sol["units"]),
+                                       coverage=_mlphase.unit_coverage(state, sol["units"])[:2])
         cols = _ampstage.table_columns(j, ok, ant, sol["amplitude"], sol["good"], sol["valid"], sol["snr"], shape)
         if history is not None:
             history.snapshot("other", lambda: ~cols["solution"])
@@ -9166,9 +9177,7 @@ def _amplitude_spwmap(caltable, state, mode: str, history=None) -> Optional[Dict
 def _amplitude_combine(vis, field_id: Optional[int], combine: str) -> str:
     """The gaincal ``combine`` of an amplitude table: the candidate's, with 'field' added when the selection holds rows
     of more than one field (a mosaic's pointings), as the phase stages do (:meth:`AJISAI._combine_for_fields`). gaincal never combines fields by itself: on a mosaic observed one pointing per scan the skeleton of the EB
-    candidate had one row per scan, the first and last rows matched no unit (:func:`ajisai.mlphase.match_rows`, more
-    than half the EB's span from its middle) and stayed flagged, and applycal (calonly) left half of the integrations
-    uncorrected while the record said every antenna was applied (measured against injected amplitudes)."""
+    candidate has one row per scan instead of one per EB, which is not the solution AJISAI solved for."""
     if field_id is not None or _fields_with_rows(vis) <= 1:
         return combine
     parts = [x.strip() for x in str(combine or "").split(",") if x.strip()]
@@ -9622,7 +9631,8 @@ def amplitude_resolve(vis: str, *, engine_table: str, candidate: str, model_imag
         finally:
             tb.close()
         j, ok, _ = _mlphase.match_rows(units, geom.int_time, t, obs, spw, ant, vs.n_ant,
-                                       spws_of_unit=_mlphase.unit_spws(vs, units))
+                                       spws_of_unit=_mlphase.unit_spws(vs, units),
+                                       coverage=_mlphase.unit_coverage(vs, units)[:2])
         good_e, gate_rec = _ampstage.engine_gate_mask(j, ok, ant, flag.all(axis=(0, 1)), units.time.size, vs.n_ant)
         sol = _ampstage.resolve_amplitudes(vs, geom, ccand["cand"], ccand["mode"], good_e, s_rows, gc.minblperant,
                                            units=units)
