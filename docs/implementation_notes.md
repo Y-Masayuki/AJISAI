@@ -212,7 +212,7 @@ For a power-law structure function and inverse-square solution loss,
 the smooth per-antenna approximation and its stationary point are
 
 $$
-V(T) = a(T/\tau_0)^\beta + \frac{\kappa}{r^2 T},
+\sigma_\phi^2(T) = a(T/\tau_0)^\beta + \frac{\kappa}{r^2 T},
 \qquad
 T_* = \left(\frac{\kappa \tau_0^\beta}{a\beta r^2}\right)^{1/(\beta+1)}.
 $$
