@@ -32,7 +32,7 @@ Until version 1.0 the interface may change between minor versions (see
 .. py:data:: __version__
    :type: str
 
-   The AJISAI version string (e.g. ``"0.3.4"``).
+   The AJISAI version string (e.g. ``"0.3.5"``).
 
 .. py:data:: ASEBI_API
    :type: int

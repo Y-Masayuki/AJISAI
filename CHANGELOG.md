@@ -4,7 +4,7 @@ All notable changes to AJISAI are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.5] - 2026-12-31
 
 Less memory, a better phase correction on the baselines of antennas without a solution, a fix in how the rows of a gain
 table are matched to the solutions of the data, and fixes in the held-out test. Per-antenna solution intervals can
@@ -537,6 +537,7 @@ Initial public release.
 - `imdata` runtime dependency. FITS image loading is implemented
   directly on top of astropy.
 
+[0.3.5]: https://github.com/Y-Masayuki/AJISAI/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/Y-Masayuki/AJISAI/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/Y-Masayuki/AJISAI/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/Y-Masayuki/AJISAI/compare/v0.2.1...v0.3.2

@@ -14,7 +14,7 @@ require the original visibilities and models.
 ## Development setup
 
 ```bash
-git clone --branch v0.3.4 https://github.com/Y-Masayuki/AJISAI
+git clone --branch v0.3.5 https://github.com/Y-Masayuki/AJISAI
 cd AJISAI
 python -m pip install -e ".[dev]"
 ```

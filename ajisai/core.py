@@ -147,7 +147,7 @@ from .stage_growth import StageHalfReader
 
 # Version is defined in ajisai/__init__.py. This local copy is used for
 # the justification log and for the standalone __main__ smoke test.
-__version__ = "0.3.4"
+__version__ = "0.3.5"
 # The interface it numbers: the entry points (selfcal_measurement, selfcal_amplitude, amplitude_closure_after,
 # AJISAI(cfg).run() with schedule mode "data"), the configuration fields a calling pipeline sets (ImagingConfig:
 # cell, imsize, scales, user mask, final_depth, startmodel, stall_*; GainCalConfig: minsnr, applymode, the spw

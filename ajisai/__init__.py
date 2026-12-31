@@ -117,7 +117,7 @@ from .ms_utils import (
 )
 
 #: The AJISAI version string.
-__version__ = "0.3.4"
+__version__ = "0.3.5"
 # ASEBI_API: the compatibility number of the interface an external calling pipeline (ASEBI) checks (see core.py).
 from .core import ASEBI_API  # noqa: E402
 

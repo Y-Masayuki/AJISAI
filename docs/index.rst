@@ -3,7 +3,7 @@ AJISAI
 
 **Automated Justification-based Imaging and Self-calibration for ALMA Infrastructure**
 
-AJISAI 0.3.4 automates imaging and self-calibration of ALMA continuum
+AJISAI 0.3.5 automates imaging and self-calibration of ALMA continuum
 data with CASA. See :doc:`installation` for setup and :doc:`quickstart`
 for a first run.
 
@@ -85,13 +85,12 @@ and the specific version of the software you used.
 Yamaguchi, M., Machida, M. N., Tominaga, R. T., et al. 2026, ApJ, 1006, 232,
 `doi:10.3847/1538-4357/ae819b <https://doi.org/10.3847/1538-4357/ae819b>`_
 
-**Software**: Yamaguchi, M. 2026, AJISAI 0.3.4, Zenodo,
-`doi:10.5281/zenodo.25376918 <https://doi.org/10.5281/zenodo.25376918>`_ (see also ``CITATION.cff``).
+**Software**: Yamaguchi, M. 2026, AJISAI 0.3.5, Zenodo,
+`doi:10.5281/zenodo.23053992 <https://doi.org/10.5281/zenodo.23053992>`_ (see also ``CITATION.cff``).
 
-For another release, cite its version-specific Zenodo DOI (for
+This DOI covers all archived releases, and its page lists the DOI of
+each one. Cite the version-specific DOI of the release you used (for
 example, `v0.2.1 <https://doi.org/10.5281/zenodo.23094438>`_).
-The `AJISAI concept DOI <https://doi.org/10.5281/zenodo.23053992>`_
-identifies the software across its archived releases.
 
 License
 -------

@@ -6,7 +6,7 @@
 [![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
 [![DOI](https://zenodo.org/badge/1248874800.svg)](https://doi.org/10.5281/zenodo.23053992)
 
-**AJISAI 0.3.4** automates self-calibration and imaging of ALMA continuum
+**AJISAI 0.3.5** automates self-calibration and imaging of ALMA continuum
 data in CASA. Its name comes from the Japanese word for hydrangea (紫陽花).
 
 ## Design principles
@@ -47,7 +47,7 @@ python -m pip install "ajisai[casa]"     # with modular CASA from PyPI
 ```
 
 To install from the source, clone the tagged release
-(`git clone --branch v0.3.4 https://github.com/Y-Masayuki/AJISAI`) and run
+(`git clone --branch v0.3.5 https://github.com/Y-Masayuki/AJISAI`) and run
 `python -m pip install -e ./AJISAI`.
 
 See the [installation guide](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/installation.md) for CASA requirements,
@@ -270,13 +270,12 @@ If AJISAI helps your work, please cite both the paper describing the method and 
 **Paper** (the self-calibration procedure is described in Appendix B):
 Yamaguchi, M., Machida, M. N., Tominaga, R. T., et al. 2026, ApJ, 1006, 232, [doi:10.3847/1538-4357/ae819b](https://doi.org/10.3847/1538-4357/ae819b)
 
-**Software**: Yamaguchi, M. 2026, AJISAI 0.3.4, Zenodo,
-[doi:10.5281/zenodo.25376918](https://doi.org/10.5281/zenodo.25376918) (see also [CITATION.cff](https://github.com/Y-Masayuki/AJISAI/blob/main/CITATION.cff)).
+**Software**: Yamaguchi, M. 2026, AJISAI 0.3.5, Zenodo,
+[doi:10.5281/zenodo.23053992](https://doi.org/10.5281/zenodo.23053992) (see also [CITATION.cff](https://github.com/Y-Masayuki/AJISAI/blob/main/CITATION.cff)).
 
-For another release, cite its version-specific Zenodo DOI (for
+This DOI covers all archived releases, and its page lists the DOI of
+each one. Cite the version-specific DOI of the release you used (for
 example, [v0.2.1](https://doi.org/10.5281/zenodo.23094438)).
-The [AJISAI concept DOI](https://doi.org/10.5281/zenodo.23053992)
-identifies the software across its archived releases.
 
 
 ## Author
