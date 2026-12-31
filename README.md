@@ -29,8 +29,14 @@ predicted signal-to-noise test (G1) fails, AJISAI combines the windows
 and tries G1 again. Shorter intervals start with combined windows.
 Held-out tests can favour separate windows or basebands.
 The automated rules are deterministic for fixed data, configuration,
-software versions and mask inputs. The [design guide](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/design.md)
-explains the rules.
+software versions and mask inputs.
+
+![One stage of AJISAI](https://raw.githubusercontent.com/Y-Masayuki/AJISAI/main/docs/_static/how_loop.png)
+
+[How AJISAI works](https://ajisai.readthedocs.io/en/latest/how_it_works.html)
+explains the method with figures and equations. The
+[design guide](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/design.md)
+lists the rules in full.
 
 AJISAI reads the input MS and works on copies. Accepted stages keep
 their MSs. The default phase product is `final_selfcal.ms` (DATA only).

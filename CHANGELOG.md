@@ -194,6 +194,7 @@ also change the correction of baselines with two corrected ends (see Changed).
   takes an interval of 72.58 s (42.34 s before). The final image has a dynamic range of 218.03 (217.79) and an RMS of
   1593.44 uJy/beam (1597.24).
 - The README shows only the default schedule.
+- A new page, "How AJISAI works", explains the method with figures and equations.
 - The example of a fixed schedule in the configuration guide runs as it stands, and the output guide shows how to read
   the record with a strict JSON reader.
 

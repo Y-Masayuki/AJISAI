@@ -4,8 +4,20 @@ AJISAI
 **Automated Justification-based Imaging and Self-calibration for ALMA Infrastructure**
 
 AJISAI 0.3.5 automates imaging and self-calibration of ALMA continuum
-data with CASA. See :doc:`installation` for setup and :doc:`quickstart`
-for a first run.
+data with CASA. It measures the solution intervals from your data, tests
+every correction on data that the solution has not seen, and stops when a
+round no longer helps.
+
+.. figure:: _static/how_loop.png
+   :alt: The steps of one self-calibration stage in AJISAI
+   :target: how_it_works.html
+   :width: 100%
+
+   One stage of AJISAI. :doc:`how_it_works` explains each step with
+   figures and equations.
+
+New here? Read :doc:`installation` for setup, :doc:`quickstart` for a
+first run and :doc:`how_it_works` for the method.
 
 1. Supply the measurement set path in ``vis``. AJISAI combines fixed
    defaults with settings derived from the data.
@@ -44,6 +56,7 @@ Minimal example
 
    installation
    quickstart
+   how_it_works
 
 .. toctree::
    :maxdepth: 2

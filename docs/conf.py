@@ -93,6 +93,7 @@ napoleon_use_rtype = True
 myst_enable_extensions = [
     "colon_fence",      # ::: code blocks (alternative to triple-backtick)
     "deflist",          # definition lists
+    "dollarmath",       # $...$ and $$...$$ equations
     "fieldlist",        # field lists
     "substitution",     # variable substitution
     "tasklist",         # GitHub-style task lists
