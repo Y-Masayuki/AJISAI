@@ -111,10 +111,10 @@ Yamaguchi, M., Machida, M. N., Tominaga, R. T., et al. 2026, ApJ, 1006, 232,
 `doi:10.3847/1538-4357/ae819b <https://doi.org/10.3847/1538-4357/ae819b>`_
 
 **Software**: Yamaguchi, M. 2026, AJISAI 0.4.0, Zenodo,
-`doi:10.5281/zenodo.23053992 <https://doi.org/10.5281/zenodo.23053992>`_ (see also ``CITATION.cff``).
+`doi:10.5281/zenodo.25829692 <https://doi.org/10.5281/zenodo.25829692>`_ (see also ``CITATION.cff``).
 
-This DOI covers all archived releases, and its page lists the DOI of
-each one. Cite the version-specific DOI of the release you used (for
+The `concept DOI <https://doi.org/10.5281/zenodo.23053992>`_ covers all archived
+releases, and its page lists the DOI of each one. Cite the version-specific DOI of the release you used (for
 example, `v0.2.1 <https://doi.org/10.5281/zenodo.23094438>`_).
 
 License
