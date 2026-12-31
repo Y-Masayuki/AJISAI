@@ -4009,6 +4009,8 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
                                + "); no self-calibration stage")})
         if passing:
             rec["reason"] = "Only single-integration candidates pass G1. The even/odd split cannot score them."
+        elif fallback is not None and fallback["combined"].get("reason"):
+            rec["reason"] = f"No candidate passes G1. With the spws combined: {fallback['combined']['reason']}"
         elif cands[-1]["g1"].get("reason"):
             rec["reason"] = f"No candidate passes G1. The EB candidate fails {cands[-1]['g1']['reason']}"
         rec["a2prime"] = a2prime_record(stage, None, pm_over_pn_held(state, splits, s_rows),

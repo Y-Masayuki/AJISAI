@@ -3160,6 +3160,12 @@ def _remove_before_write(path, reason=None):
         raise StorageError(errno.EIO, f"[AJISAI] previous output still present: {path}")
 
 
+def _split_ms(**kwargs):
+    """A failed split can leave a partial MS at the destination."""
+    if casatasks.split(**kwargs) is False:
+        raise StorageError(errno.EIO, f"[AJISAI] split failed: {kwargs['outputvis']}")
+
+
 def _safe_rmtree_glob(parent, pattern: str) -> None:
     """Remove paths matching ``pattern`` under ``parent`` (no path traversal)."""
     parent = Path(parent)
@@ -4357,7 +4363,7 @@ Infrastructure
         """Create a unique output directory per field/projname."""
         projname, workdir = self._output_paths()
         workdir.mkdir(parents=True, exist_ok=True)
-        old = [n for n in self._RUN_PRODUCTS if (workdir / n).exists()]
+        old = [n for n in self._RUN_PRODUCTS if os.path.lexists(workdir / n)]
         if old:
             self.justification["preexisting_products"] = old
             warnings.warn(f"[AJISAI] Earlier files in {workdir}: {', '.join(old)}. "
@@ -4416,8 +4422,7 @@ Infrastructure
 
         # --- On-source time from casatools ---
         try:
-            onsource_sec = get_on_source_time(cfg.vis, field=self._field_opt() if _is_mosaic_fields(cfg.field)
-                                              else cfg.field)
+            onsource_sec = get_on_source_time(cfg.vis, field=self._field_opt())
             self._derived["onsource_time_sec"] = onsource_sec
             self.justification["derived"]["onsource_time_sec"] = {
                 "value": onsource_sec,
@@ -5464,7 +5469,7 @@ Infrastructure
 
         # Cleanup any stale files from previous run (safe: only within workdir)
         _safe_rmtree_path(caltable)
-        _safe_rmtree_path(out_vis)
+        _remove_before_write(out_vis)
         _safe_rmtree_path(tmp_vis)
         _safe_rmtree_glob(interm, f"clean_sc{idx}.*")
 
@@ -5539,7 +5544,7 @@ Infrastructure
             _stage_diagnostics(selection, tmp_vis, field_id, [(str(caltable), {"global": cfg.gaincal.spwmap})],
                                cfg.gaincal.applycal_interp, {})
             self._applycal(tmp_vis, caltable, leave=missing)
-            casatasks.split(
+            _split_ms(
                 vis=str(tmp_vis),
                 outputvis=str(out_vis),
                 datacolumn="corrected",
@@ -6183,7 +6188,7 @@ Infrastructure
         clean_base = interm / f"clean_sc{k}"
         fits_path = interm / f"clean_sc{k}.fits"
         _safe_rmtree_path(caltable)
-        _safe_rmtree_path(out_vis)
+        _remove_before_write(out_vis)
         _safe_rmtree_path(tmp_vis)
         _safe_rmtree_glob(interm, f"clean_sc{k}.*")
 
@@ -6464,7 +6469,7 @@ Infrastructure
                         selection["phase_apply"] = {"mode": "expanded", "applied_as": "per-spw table (nothing to expand)"}
                     self._applycal(tmp_vis, caltable, spwmap=spwmap, interp=stage_interp,
                                    per_observation=per_obs, leave=missing)
-            casatasks.split(vis=str(tmp_vis), outputvis=str(out_vis), datacolumn="corrected")
+            _split_ms(vis=str(tmp_vis), outputvis=str(out_vis), datacolumn="corrected")
         finally:
             if copied:
                 _safe_rmtree_path(tmp_vis, "applycal receptacle of the stage, removed after its split")
@@ -8526,7 +8531,7 @@ Infrastructure
         src = stage["data_ms"]
         out = self.workdir / "final_selfcal.ms"
         _remove_before_write(out)
-        casatasks.split(vis=str(src), outputvis=str(out), datacolumn="data")
+        _split_ms(vis=str(src), outputvis=str(out), datacolumn="data")
         self.final_ms = str(out)
         self.justification["final_ms"] = {
             "path": str(out),
@@ -8813,7 +8818,7 @@ Infrastructure
         else:
             out = self.workdir / "final_selfcal_amplitude.ms"
             _remove_before_write(out)
-            casatasks.split(vis=stage_ms, outputvis=str(out), datacolumn="data")
+            _split_ms(vis=stage_ms, outputvis=str(out), datacolumn="data")
             before_ms = self.final_ms
             self.final_ms = str(out)
             self.final_image = after.get("image")
@@ -9020,7 +9025,7 @@ Infrastructure
         if src_fits is not None and os.path.exists(src_fits):
             try:
                 final_fits = self.workdir / "final.fits"
-                if final_fits.exists():
+                if os.path.lexists(final_fits):
                     final_fits.unlink()
                 shutil.copy2(src_fits, final_fits)
             except Exception as e:
@@ -9030,7 +9035,7 @@ Infrastructure
         if src_image is not None and os.path.exists(src_image):
             try:
                 final_image = self.workdir / "final.image"
-                if final_image.exists():
+                if os.path.lexists(final_image):
                     _remove_before_write(final_image, "final image of an earlier attempt, replaced by the copy of the stage image")
                 shutil.copytree(src_image, final_image)
             except Exception as e:
@@ -9979,7 +9984,7 @@ def _load_summary(path: str):
     return vs, s_map
 
 
-def _amplitude_reference(vis, names, refant, refant_id):
+def _amplitude_reference(vis, names, refant, refant_id, field=None):
     """Resolve only an external request. An inherited row must agree with its label."""
     if refant_id is None and isinstance(refant, (int, np.integer)):
         refant_id, refant = int(refant), None
@@ -9988,7 +9993,7 @@ def _amplitude_reference(vis, names, refant, refant_id):
         if not matches:
             raise ValueError(f"unknown reference antenna {refant!r}")
         if len(matches) > 1:
-            info = select_refant(str(vis), strategy="manual", manual=refant)
+            info = select_refant(str(vis), strategy="manual", manual=refant, field=field)
             refant_id = info["refant_id"]
             reason = info["reason"]
         else:
@@ -10154,7 +10159,7 @@ def selfcal_amplitude(
         geom = _solint.geometry(vs)
         s_map = _solint.noise_scale(vs, geom)
         s_rows = _solint._s_rows(vs, s_map)
-        reference = _amplitude_reference(recv, vs.antenna_names, refant, refant_id)
+        reference = _amplitude_reference(recv, vs.antenna_names, refant, refant_id, field=fid)
         engine["reference"] = reference
         _save_summary(paths["before"], vs, s_map)
         scatter = _ampstage.even_odd_scatter(vs, geom, s_rows, gc.minblperant)
@@ -10229,7 +10234,7 @@ def selfcal_amplitude(
                 _stage_diagnostics(engine["selection"], recv, fid, [(table, maps)], AMP_APPLYCAL_INTERP,
                                    {table: history}, summary=vs)
                 applied = _apply_amplitude_table(recv, table, maps, leave=missing, field=fid)
-                casatasks.split(vis=str(recv), outputvis=paths["stage_ms"], datacolumn="corrected")
+                _split_ms(vis=str(recv), outputvis=paths["stage_ms"], datacolumn="corrected")
                 result.update({"stage_ms": paths["stage_ms"], "table": table})
                 products["ms_after"] = paths["stage_ms"]
                 table_rec = {**spec, "interp": AMP_APPLYCAL_INTERP,
@@ -10397,7 +10402,7 @@ def amplitude_resolve(vis: str, *, engine_table: str, candidate: str, model_imag
         good_e, gate_rec = _ampstage.engine_gate_mask(j, ok, ant, flag.all(axis=(0, 1)), units.time.size, vs.n_ant)
         sol = _ampstage.resolve_amplitudes(vs, geom, ccand["cand"], ccand["mode"], good_e, s_rows, gc.minblperant,
                                            units=units)
-        reference = _amplitude_reference(recv, vs.antenna_names, refant, refant_id)
+        reference = _amplitude_reference(recv, vs.antenna_names, refant, refant_id, field=fid)
         out["record"] = {"reference": reference, "candidate": candidate, "spw_mode": ccand["mode"], "gates_from": str(engine_table),
                          "gate_rows": gate_rec,
                          "per_eb": {names.get(int(o), str(int(o))): dict(_ampstage.resolve_summary(sol, int(o)),
