@@ -29,7 +29,7 @@ and tries G1 again. Shorter intervals start with combined windows.
 Held-out tests can favour separate windows or basebands.
 The automated rules are deterministic for fixed data, configuration,
 software versions and mask inputs. The [design guide](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/design.md)
-also explains the fixed schedule and its image-quality metric.
+explains the rules.
 
 AJISAI reads the input MS and works on copies. Accepted stages keep
 their MSs. The default phase product is `final_selfcal.ms` (DATA only).
@@ -94,11 +94,6 @@ peak 347.86 mJy/beam, RMS 1597.24 uJy/beam. The thermal noise sigma_th
 the Stokes I image removed: in this dataset that image holds 0.107 times
 Stokes I (see the
 [tutorial](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/tutorials/twhya.md)).
-With the v0.2 fixed schedule
-(`SelfcalSchedule(mode="fixed")` with the settings listed in
-[CHANGELOG.md](https://github.com/Y-Masayuki/AJISAI/blob/main/CHANGELOG.md) as closest to v0.2.1), AJISAI 0.3.1 gives on
-the same data a dynamic range of 246.3 and an RMS of 1439 uJy/beam; the
-v0.2.1 documentation showed 246.49 and 1444 uJy/beam.
 
 In this run, `selfcal_images.png` shows the initial CLEAN and three
 phase images on a shared colour scale. The top row is linear. The bottom
@@ -189,7 +184,7 @@ only what you need. For example:
 ```python
 from ajisai import (
     AJISAI, AJISAIConfig, ImagingConfig, GainCalConfig,
-    SelfcalSchedule, SelfcalStep,
+    SelfcalSchedule,
 )
 
 cfg = AJISAIConfig(
@@ -214,16 +209,7 @@ AJISAI(cfg).run()
 
 For each numbered data-driven attempt, `stages[k]["selection"]` in
 `justification.json` records the decision and available evidence.
-Stage 0 is the initial CLEAN. To use the fixed schedule, set
-
-```python
-schedule = SelfcalSchedule(mode="fixed", steps=(
-    SelfcalStep("p", "inf",  label="phase_inf"),
-    SelfcalStep("p", "6*IT", label="phase_6IT"),
-    SelfcalStep("p", "3*IT", label="phase_3IT"),
-    SelfcalStep("a", "inf",  solnorm=True, label="amp_inf"),
-))
-```
+Stage 0 is the initial CLEAN.
 
 Copy [the configuration template](https://github.com/Y-Masayuki/AJISAI/blob/main/examples/full_config_template.py)
 and set `vis` to run with the defaults. Comments show optional growth
