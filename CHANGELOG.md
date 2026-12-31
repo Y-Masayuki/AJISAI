@@ -189,6 +189,11 @@ also change the correction of baselines with two corrected ends (see Changed).
 - The multi-field examples write each field to its own directory.
 - The installation guide lists which Python goes with which CASA version.
 - The paper's references give the author lists of Blackburn et al. (2019) and Pesce et al. (2024) as published.
+- The TW Hya example shows the output of this version with a CASA version that is on PyPI. The tutorial gives the run
+  time, memory and disk space, and how to compare a run with the reference. With the fixes of this version stage 2
+  takes an interval of 72.58 s (42.34 s before). The final image has a dynamic range of 218.03 (217.79) and an RMS of
+  1593.44 uJy/beam (1597.24).
+- The README shows only the default schedule.
 - The example of a fixed schedule in the configuration guide runs as it stands, and the output guide shows how to read
   the record with a strict JSON reader.
 

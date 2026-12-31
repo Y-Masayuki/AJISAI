@@ -69,8 +69,8 @@ and [output records](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/outputs
 To verify the pipeline end-to-end, AJISAI was run on the public
 [ALMA TW Hya Band 7 dataset](https://casaguides.nrao.edu/index.php?title=First_Look_at_Imaging_CASA_6)
 (Project 2011.0.00340.S) via `examples/run_twhya_demo.py`. The figures and
-numbers below come from AJISAI 0.3.1 with the default settings
-(`SelfcalSchedule(mode="data")`) and CASA 6.7.4.8.
+numbers below come from AJISAI 0.3.5 with the default settings
+(`SelfcalSchedule(mode="data")`) and CASA 6.7.6.14.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Y-Masayuki/AJISAI/main/docs/_static/selfcal_summary.png" alt="TW Hya self-cal summary" width="500"/>
@@ -78,23 +78,25 @@ numbers below come from AJISAI 0.3.1 with the default settings
 
 | metric           | no self-cal   | stage 3 (best) | change                    |
 | ---------------- | ------------- | -------------- | ------------------------- |
-| Dynamic range    | 95.35         | 209.11         | **2.19x up**              |
-| Peak [mJy/beam]  | 322.41        | 348.29         | +25.89 mJy (+8.0%)        |
-| RMS  [uJy/beam]  | 3381.38       | 1665.62        | **2.03x down**            |
+| Dynamic range    | 95.35         | 209.72         | **2.20x up**              |
+| Peak [mJy/beam]  | 322.41        | 347.90         | +25.50 mJy (+7.9%)        |
+| RMS  [uJy/beam]  | 3381.38       | 1658.93        | **2.04x down**            |
 | Beam [arcsec]    | 0.559 x 0.415 | 0.559 x 0.415  | unchanged                 |
 
 Three phase stages were applied: one solution per execution block
-(stage 1), then solution intervals of 42.34 s (stage 2) and 187.5 s
+(stage 1), then solution intervals of 72.58 s (stage 2) and 187.5 s
 (stage 3), both chosen from the data and accepted on the held-out
 integrations. This single-window dataset reached the main loop limit.
 There was no constants stage. Stage 3 was the last accepted stage.
 Amplitude calibration was off (`amplitude="never"`). The final CLEAN
-stopped at 2 sigma_th (3.17 mJy) with dynamic range 217.79,
-peak 347.86 mJy/beam, RMS 1597.24 uJy/beam. The thermal noise sigma_th
+stopped at 2 sigma_th (3.17 mJy) with dynamic range 218.03,
+peak 347.41 mJy/beam, RMS 1593.44 uJy/beam. The thermal noise sigma_th
 (1.585 mJy/beam) is measured on the `(XX-YY)/2` dirty image with its copy of
 the Stokes I image removed: in this dataset that image holds 0.107 times
 Stokes I (see the
 [tutorial](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/tutorials/twhya.md)).
+The [tutorial](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/tutorials/twhya.md#compare-your-run-with-the-reference)
+says how to compare your run with these numbers and what the run costs.
 
 In this run, `selfcal_images.png` shows the initial CLEAN and three
 phase images on a shared colour scale. The top row is linear. The bottom
