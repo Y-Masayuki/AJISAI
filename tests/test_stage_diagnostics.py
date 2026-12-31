@@ -501,6 +501,7 @@ def test_table_writer_separates_both_gates_before_assignment(monkeypatch):
                          putcol=cols.__setitem__)
     monkeypatch.setattr(core, "casatools", SimpleNamespace(table=lambda: tb))
     monkeypatch.setattr(mlphase, "unit_spws", lambda *a: None)
+    monkeypatch.setattr(mlphase, "unit_coverage", lambda *a: (None, None, None))
     monkeypatch.setattr(mlphase, "match_rows", lambda *a, **kw: (np.zeros(5, int), np.ones(5, bool), None))
     monkeypatch.setattr(mlphase, "write_checks", lambda *a, **kw: {"pass": True})
     history = FlagHistory()

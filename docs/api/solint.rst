@@ -115,6 +115,9 @@ Candidates and predicted variance
 .. autoclass:: ajisai.solint.GateTable
    :no-members:
 
+.. autofunction:: ajisai.solint.match_solution_units
+.. autofunction:: ajisai.solint.unit_spws
+.. autofunction:: ajisai.solint.unit_coverage
 .. autofunction:: ajisai.solint.caltable_gate
 
 .. autofunction:: ajisai.solint.predict_residual_variance

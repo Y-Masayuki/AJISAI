@@ -3047,8 +3047,8 @@ def _inputs_kept(paths: Sequence[Any]):
 
 def _keeps_inputs(what: str, files: Callable[[str], Sequence[str]], *names: str):
     """Decorator of a function with ``results_dir``: the arguments ``names`` (a path, or a sequence of paths) are its
-    inputs. They must not overlap ``files(results_dir)`` (ValueError before anything is written) and are not removed
-    while it runs."""
+    inputs (None or "": no input). They must not overlap ``files(results_dir)`` (ValueError before anything is
+    written) and are not removed while it runs."""
     def wrap(fn):
         sig = inspect.signature(fn)
 
@@ -3058,7 +3058,8 @@ def _keeps_inputs(what: str, files: Callable[[str], Sequence[str]], *names: str)
             inputs = []
             for n in names:
                 v = given.get(n)
-                inputs += [(n, str(x)) for x in ([] if v is None else [v] if isinstance(v, (str, os.PathLike)) else v)]
+                inputs += [(n, str(x)) for x in ([] if v is None else [v] if isinstance(v, (str, os.PathLike)) else v)
+                           if str(x)]
             _refuse_own_files(inputs, files(str(given["results_dir"])), what)
             with _inputs_kept([x for _, x in inputs]):
                 return fn(*args, **kwargs)
@@ -3573,7 +3574,7 @@ class AJISAI:
     **Design philosophy**
 
     - Fire-and-forget: user provides minimal input, AJISAI does the rest.
-    - Justification-based: every parameter choice is logged with rationale.
+    - Justification-based: the main decisions are logged with their reasons.
     - Subclassable: each strategy step is an overridable method.
 
     **Typical usage**
@@ -4248,15 +4249,15 @@ Infrastructure
 
     def _check_inputs_are_not_products(self) -> None:
         """ValueError when the run would delete or overwrite one of its inputs. The MS must not overlap any of
-        ``_RUN_PRODUCTS`` (so not lie in intermediate/ either); the other inputs may lie in intermediate/ under a name
-        that the run does not use."""
+        ``_RUN_PRODUCTS`` (so not lie in intermediate/ either) nor a name of the run in intermediate/ that is a link
+        into it; the other inputs may lie in intermediate/ under a name that the run does not use."""
         _, workdir = self._output_paths()
         _refuse_own_files([("vis", self.cfg.vis)], [workdir / n for n in self._RUN_PRODUCTS], "the run")
         interm = workdir / "intermediate"
         files = [workdir / n for n in self._RUN_PRODUCTS if n != "intermediate"]
         if interm.is_dir():
             files += [interm / n for n in sorted(os.listdir(interm)) if self._RUN_INTERMEDIATE.match(n)]
-        _refuse_own_files(self._other_inputs(), files, "the run")
+        _refuse_own_files([("vis", self.cfg.vis)] + self._other_inputs(), files, "the run")
 
     def _output_paths(self) -> Tuple[str, Path]:
         """The project name and the output directory (nothing is created)."""
@@ -6127,7 +6128,7 @@ Infrastructure
             if same_data:
                 # evaluation-only: the held-out test is measured and recorded, but the
                 # stage is accepted by the same-data image S/N below. With no chosen candidate (G1 failed: nothing
-                # can be solved) the held-out decision stands.
+                # can be solved), or one that cannot be scored, the held-out decision stands.
                 would = {"decision": rec["decision"], "reason": selection.get("reason"),
                          "improvement_corr": ((rec["_"].get("chosen") or {}).get("g2") or {}).get("improvement_corr"),
                          "sigma": ((rec["_"].get("chosen") or {}).get("g2") or {}).get("sigma"),
@@ -6137,7 +6138,8 @@ Infrastructure
                     "note": ("evaluation-only: the stage is accepted when the image S/N on the data the gains were "
                              "solved from rises (auto_selfcal's rule), not by the held-out test; the interval choice "
                              "(G2) and the per-antenna test still use held-out data")}
-                if rec["decision"] != "apply" and rec["_"].get("chosen") is not None:
+                chosen = rec["_"].get("chosen")
+                if rec["decision"] != "apply" and chosen is not None and "not_scored" not in (chosen.get("g2") or {}):
                     selection["decision"] = rec["decision"] = "apply"
                     selection["reason"] = (f"held-out acceptance off: the held-out test would have said "
                                            f"{would['decision']} ({would['reason']}); the chosen interval is solved "
@@ -6463,8 +6465,9 @@ Infrastructure
         sc["chain"].append(_solint.StageSolve(k, cand, state, rec["_"]["s_rows"],
                                               float(rec["_"]["chosen_corr"]), combine_spw=mode,
                                               per_antenna=per_antenna_assign))
-        sc["pending_g3"] = {"stage": k, "before": _solint.g3_short_baseline_ratio(state),
-                            "s": float(np.median(rec["_"]["s_rows"])) if state.n_rows else 1.0,
+        sc["pending_g3"] = {"stage": k,
+                            "before": _solint.g3_short_baseline_ratio(state, s_rows=rec["_"]["s_rows"]),
+                            "s": {int(w): v for w, v in rec["measured"]["s"].items()},
                             "vis": str(out_vis)}
         sc["best_iteration"] = len(self.metrics) - 1
         sc["spwmap"] = spwmap if spwmap else None      # None: a per-spw table (identity) or one map per observation
@@ -6642,7 +6645,8 @@ Infrastructure
                     cp = tb.getcol("CPARAM")
                     times = sc["geom"].int_time
                     j, ok, _ = _mlphase.match_rows(sol["units"], times, trow, obs, spw, ant, state.n_ant,
-                                                   spws_of_unit=_mlphase.unit_spws(state, sol["units"]))
+                                                   spws_of_unit=_mlphase.unit_spws(state, sol["units"]),
+                                                   coverage=_mlphase.unit_coverage(state, sol["units"])[:2])
                     final = _mlphase.write_checks(j, ok, ant, trow, sol["ph"], sol["good"], sol["valid"], cp,
                                                   fl, state, sol["units"], times, refant_idx, expected_flag=expected)
                     if not final["pass"] or not np.array_equal(fl, expected):
@@ -6672,6 +6676,7 @@ Infrastructure
         snr_casa = _mlphase.casa_snr_summary(snr_parts)
         gate_info = {"table": str(caltable), "n_rows": n_rows, "n_flagged": n_flag,
                      "unmatched": int(chk["unmatched_rows"]),
+                     "unmatched_per_observation": {},    # a table with an unmatched row fails its check and is not used
                      "per_antenna": {nm: v for nm, v in mrec["flagged_fraction_per_antenna"].items() if v > 0},
                      "per_antenna_id": [v["flagged_fraction"] for v in mrec["counts_by_id"]],
                      "per_antenna_is": "flagged fraction of the antenna's valid solutions (ML gate)",
@@ -6722,6 +6727,7 @@ Infrastructure
             ant = tb.getcol("ANTENNA1")
             already = flag.reshape(-1, flag.shape[-1]).all(axis=0)
             new = res["flag"] & ~already
+            ungated = int((~res["matched"] & ~already).sum())
             if new.any():
                 flag[:, :, new] = True
                 tb.putcol("FLAG", flag)
@@ -6729,6 +6735,11 @@ Infrastructure
                 history.snapshot("g1", flag)
         finally:
             tb.close()
+        if res["unmatched"]:
+            where = ", ".join(f"observation {o}: {n}" for o, n in res["unmatched_per_observation"].items())
+            warnings.warn(f"[AJISAI] {res['unmatched']} of {res['n_rows']} rows of the gain table {caltable} match no "
+                          f"solution interval of the data ({where}). Their predicted SNR is unknown and G1 was not "
+                          f"applied to them: {ungated} hold an unflagged solution, which is kept.")
         names = state.antenna_names
         per_ant: Dict[str, int] = {}
         for a in ant[new]:
@@ -6736,7 +6747,8 @@ Infrastructure
             per_ant[nm] = per_ant.get(nm, 0) + 1
         return {
             "table": caltable, "n_rows": res["n_rows"], "n_flagged": int(new.sum()),
-            "unmatched": res["unmatched"], "per_antenna": per_ant,
+            "unmatched": res["unmatched"], "unmatched_per_observation": res["unmatched_per_observation"],
+            "per_antenna": per_ant,
             "per_antenna_id": np.bincount(ant[new], minlength=len(names)).tolist(),
             "rule": (f"solutions with a predicted SNR below {_solint.G1_SNR_MIN:g} are flagged; "
                      f"with applymode='{self.cfg.gaincal.applymode}' those antennas keep the "
@@ -6883,8 +6895,8 @@ Infrastructure
         pend = self._sc.get("pending_g3")
         if not pend:
             return
-        after = _solint.g3_short_baseline_ratio(state)
-        cmp = _solint.g3_compare(pend["before"], after, pend["s"])
+        after = _solint.g3_short_baseline_ratio(state, s_rows=_solint._s_rows(state, pend["s"]))
+        cmp = _solint.g3_compare(pend["before"], after)
         st = self._stage(pend["stage"])
         if st is not None and st.get("selection") is not None:
             st["selection"]["g3"] = {
@@ -8863,7 +8875,7 @@ def write_ml_caltable(table: str, state, sol: Dict[str, Any], mode, int_time: Di
 
     ``table`` is the skeleton gaincal made with the solution's solint and combine (minsnr 0); ``sol`` comes from
     ``mlphase.solve_candidate`` on the summary ``state`` of the same data. Each row is matched to its solution unit
-    (``mlphase.match_rows``: ``solint.caltable_gate``'s rule); CPARAM e^{i phi}, FLAG = not (valid and G1 and
+    (``mlphase.match_rows``, the G1 gate's rule); CPARAM e^{i phi}, FLAG = not (valid and G1 and
     z_cv >= 2), SNR = z_cv, PARAMERR = 1/max(SNR, 1e-6) on the rows of valid solutions, CASA's placeholder elsewhere
     (``mlphase.table_columns``). ``keep``: only these antennas stay unflagged (the per-antenna tables). The
     columns are read back and checked (``mlphase.write_checks``); ``pass`` False means the table must not be used.
@@ -8880,7 +8892,8 @@ def write_ml_caltable(table: str, state, sol: Dict[str, Any], mode, int_time: Di
         j, ok, _ = _mlphase.match_rows(sol["units"], int_time, t, obs, spw, ant, state.n_ant,
                                        spw_baseband=(state.spw_baseband if _solint.spw_mode(mode) == "bb"
                                                      else None),
-                                       spws_of_unit=_mlphase.unit_spws(state, sol["units"]))
+                                       spws_of_unit=_mlphase.unit_spws(state, sol["units"]),
+                                       coverage=_mlphase.unit_coverage(state, sol["units"])[:2])
         cols = _mlphase.table_columns(j, ok, ant, sol["ph"], sol["good"], sol["valid"], sol["z"], shape)
         if history is not None:
             # The replacement solution discards the skeleton's flags. Both
@@ -9125,7 +9138,8 @@ def write_amplitude_caltable(table, state, sol: Dict[str, Any], int_time: Dict[i
         ant = tb.getcol("ANTENNA1")
         shape = tb.getcol("CPARAM").shape
         j, ok, _ = _mlphase.match_rows(sol["units"], int_time, t, obs, spw, ant, state.n_ant,
-                                       spws_of_unit=_mlphase.unit_spws(state, sol["units"]))
+                                       spws_of_unit=_mlphase.unit_spws(state, sol["units"]),
+                                       coverage=_mlphase.unit_coverage(state, sol["units"])[:2])
         cols = _ampstage.table_columns(j, ok, ant, sol["amplitude"], sol["good"], sol["valid"], sol["snr"], shape)
         if history is not None:
             history.snapshot("other", lambda: ~cols["solution"])
@@ -9166,9 +9180,7 @@ def _amplitude_spwmap(caltable, state, mode: str, history=None) -> Optional[Dict
 def _amplitude_combine(vis, field_id: Optional[int], combine: str) -> str:
     """The gaincal ``combine`` of an amplitude table: the candidate's, with 'field' added when the selection holds rows
     of more than one field (a mosaic's pointings), as the phase stages do (:meth:`AJISAI._combine_for_fields`). gaincal never combines fields by itself: on a mosaic observed one pointing per scan the skeleton of the EB
-    candidate had one row per scan, the first and last rows matched no unit (:func:`ajisai.mlphase.match_rows`, more
-    than half the EB's span from its middle) and stayed flagged, and applycal (calonly) left half of the integrations
-    uncorrected while the record said every antenna was applied (measured against injected amplitudes)."""
+    candidate has one row per scan instead of one per EB, which is not the solution AJISAI solved for."""
     if field_id is not None or _fields_with_rows(vis) <= 1:
         return combine
     parts = [x.strip() for x in str(combine or "").split(",") if x.strip()]
@@ -9436,8 +9448,13 @@ def selfcal_amplitude(
             if g3["exceeds"]:
                 bad = [eb for eb, v in g3["per_eb"].items() if v["exceeds"]]
                 decision = "reject"
-                reason = (f"{reason}; but G3: the short-baseline flux of {', '.join(bad)} moved by more than "
-                          f"max(3 sigma, 1 %) with the model held fixed: not applied")
+                unknown = [eb for eb in bad if not g3["per_eb"][eb].get("evaluable", True)]
+                moved = [eb for eb in bad if eb not in unknown]
+                what = "; ".join(x for x in (
+                    f"the short-baseline flux of {', '.join(moved)} moved by more than max(3 sigma, 1 %) with the "
+                    f"model held fixed" if moved else "",
+                    f"the short-baseline flux of {', '.join(unknown)} cannot be evaluated" if unknown else "") if x)
+                reason = f"{reason}; but G3: {what}: not applied"
         table_rec = None
         if decision == "apply":
             table = paths["table"]
@@ -9622,7 +9639,8 @@ def amplitude_resolve(vis: str, *, engine_table: str, candidate: str, model_imag
         finally:
             tb.close()
         j, ok, _ = _mlphase.match_rows(units, geom.int_time, t, obs, spw, ant, vs.n_ant,
-                                       spws_of_unit=_mlphase.unit_spws(vs, units))
+                                       spws_of_unit=_mlphase.unit_spws(vs, units),
+                                       coverage=_mlphase.unit_coverage(vs, units)[:2])
         good_e, gate_rec = _ampstage.engine_gate_mask(j, ok, ant, flag.all(axis=(0, 1)), units.time.size, vs.n_ant)
         sol = _ampstage.resolve_amplitudes(vs, geom, ccand["cand"], ccand["mode"], good_e, s_rows, gc.minblperant,
                                            units=units)

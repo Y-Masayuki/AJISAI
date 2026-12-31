@@ -57,11 +57,14 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
 `results_dir: Optional[str] = None`
 :   Output directory. If `None`, AJISAI uses
     `./ajisai_<projname>/` under the current working directory.
-    A run removes the products of an earlier run there. It raises
+    A run replaces the products of an earlier run there with its own;
+    those it does not make itself can stay (see `best` in
+    [Output artifacts](outputs.md)). It raises
     `ValueError`, before anything is written, when an input (`vis`,
     `startmodel`, `user_mask` or a file of `mask_growth_candidates`) is a
     file the run writes or removes, holds one or lies inside one; links are
-    followed. To self-calibrate the `final_selfcal.ms` of an earlier run,
+    followed. `vis` may not lie in `intermediate/`, `diagnostics/` or
+    `amplitude/` there, whatever its name. To self-calibrate the `final_selfcal.ms` of an earlier run,
     give another `results_dir`.
 
 ### Phase shift (off by default)
@@ -164,7 +167,8 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
 :   Fixed mode maximises `"dynamic_range"` (peak divided by off-source
     RMS) or `"peak_snr"` (also `"snr"`), the peak over the same RMS. When no
     stage has a finite value, AJISAI selects none, records the reason in
-    `best` and writes no final products. Data mode uses the last accepted stage, or
+    `best` and writes no final products; a schedule without steps
+    (`steps=()`) delivers its only image. Data mode uses the last accepted stage, or
     stage 0 if none pass. From stage 2, a strictly lower image dynamic
     range than the previous applied stage vetoes acceptance when both
     measurements are finite.
@@ -635,7 +639,9 @@ accepted, as described under `mask_growth`.
     valid solutions with predicted SNR ≥ 5 and `z_cv ≥ 2`. Flag fractions
     are available for measured solutions. An unsuccessful attempt can
     lack a solve record. With `applymode="calonly"`, flagged gains leave
-    the corresponding data uncorrected.
+    the corresponding data uncorrected: CASA then applies the solution of
+    the other antenna of the baseline alone. The held-out test treats a
+    baseline with one solved antenna the same way.
 
 `gaintype: str = "T"`
 :   gaincal gain type. `"T"` averages parallel-hand polarizations for
@@ -666,10 +672,12 @@ accepted, as described under `mask_growth`.
     Shorter stages start with the windows combined. At the chosen interval,
     AJISAI scores available per-window and per-baseband alternatives on
     the same held-out data. It skips the baseband test if the basebands
-    are unknown or there is only one. A replacement requires an increase
-    in corrected coherence greater than `max(2σ, 0.001)` with a finite
-    positive paired uncertainty. The separate phase acceptance rule
-    still applies.
+    are unknown or there is only one. Each alternative first has to pass
+    G1 with its own solutions. A replacement requires an increase
+    in corrected coherence over the combined solution greater than
+    `max(2σ, 0.001)` with a finite positive paired uncertainty; if both
+    alternatives pass, the larger increase is used. The separate phase
+    acceptance rule still applies.
 
     With multiple windows and an accepted short stage, automatic grouping
     tries one constants stage (one solution per EB per window). After an
@@ -695,7 +703,11 @@ accepted, as described under `mask_growth`.
 `phase_solver: str = "ml"`
 :   In data mode, eligible later short stages use ML phase solutions.
     The solver runs up to 200 iterations and stops early when its maximum
-    change falls below the tolerance. It uses the ML loss table and
+    change falls below the tolerance. A solution that reaches the limit is
+    used as it is. On extended sources, where few baselines link the inner
+    and the outer antennas, this can concern many solutions; in our tests
+    on held-out data they were no worse than solutions iterated to
+    convergence. The solver uses the ML loss table and
     writes unit phasors, flags and cross-validated SNR into a CASA table.
     Each band half is tested with phases from the other half. See `minsnr`
     for the gates. AJISAI checks the table against the solutions and
@@ -717,6 +729,10 @@ accepted, as described under `mask_growth`.
     the initial set. AJISAI takes the longer of the two rules' choices,
     or rule A if the split cannot score rule B's choice. See `selection.h3`.
     Acceptance requires a corrected gain greater than 1σ with finite σ ≥ 10⁻¹⁰.
+    The loss table starts at an SNR of 2. A candidate is not scored, and
+    not applied, when solutions of its training data below that SNR would
+    change the loss correction by more than 0.001. An antenna without a
+    solution is not corrected and does not count.
 
 `per_antenna: str = "on"`
 :   Later ML stages with combined windows can assign a different
@@ -782,8 +798,8 @@ accepted, as described under `mask_growth`.
 
     A value without `PD` applies the phase of a combined table unscaled to
     every window, while the held-out test assumes the scaling. AJISAI
-    raises `ValueError` before the run for a setting that would do so: use
-    `"linearPDperobs"`. Without `PD`, data mode with
+    raises `ValueError` before the run for a setting that can do so, also
+    when the data have one window: use `"linearPDperobs"`. Without `PD`, data mode with
     `stage1_rule="per_part"` runs with `phase_apply="expanded"`, or with
     `spw_mode="spw"` and no `"spw"` in `combine`. Fixed mode with phase
     steps runs without `"spw"` in `combine`.
@@ -874,7 +890,7 @@ accepted, as described under `mask_growth`.
     Solutions can span an EB, a scan or an EB and window. AJISAI normalises
     log amplitudes by model-power weights per EB and solved group. It
     applies only amplitudes, leaving the weights unchanged. The short-baseline
-    flux test (G3) and checks of closure, dynamic range and corrected flux
+    flux test (G3, with the noise of each window) and checks of closure, dynamic range and corrected flux
     after re-imaging determine whether to keep the result. See
     `selfcal.amplitude_stage` in [Output artifacts](outputs.md).
     For a scheduled amplitude step use `mode="fixed"`.

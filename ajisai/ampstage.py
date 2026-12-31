@@ -259,7 +259,8 @@ def _unit_keys(units: "_so.Units") -> Tuple[np.ndarray, List[Tuple[int, int]]]:
     return np.asarray(inv).ravel(), [(int(o), int(g)) for o, g in zip(uk[0], uk[1])]
 
 
-def normalise(amp: np.ndarray, applied: np.ndarray, W: np.ndarray, units: "_so.Units"
+def normalise(amp: np.ndarray, applied: np.ndarray, W: np.ndarray, units: "_so.Units",
+              on_rows: Optional[Tuple["_so.VisSummary", np.ndarray, np.ndarray]] = None
               ) -> Tuple[np.ndarray, np.ndarray, Dict[Tuple[int, int], Dict[str, Any]]]:
     """Normalise with one factor ``c`` per EB (observation) and solved spw group.
 
@@ -277,6 +278,11 @@ def normalise(amp: np.ndarray, applied: np.ndarray, W: np.ndarray, units: "_so.U
         applied: (n_units, n_ant) bool, the solutions to be applied (the others count as 1).
         W: (n_units, n_ant) information weights (:func:`information_weights`).
         units: the solution units (their ``obs`` and ``group``).
+        on_rows: (summary, row mask, P per row). When solutions are interpolated in time or partly not applied, the
+            corrections of the rows differ from the solutions; ``ln c`` is then the P-weighted mean of ``ln`` over
+            the ends of these rows that the applied table corrects (:func:`row_amplitudes`), so that the weighted
+            geometric mean of the corrections of the rows is exactly 1. The two agree when every row takes one
+            solution of its own unit.
 
     Returns:
         tuple: ``(values, ln_c, record)``. ``values`` (n_units, n_ant) is ``a / c`` where applied and 1
@@ -292,6 +298,8 @@ def normalise(amp: np.ndarray, applied: np.ndarray, W: np.ndarray, units: "_so.U
     nk = len(pairs)
     num = np.bincount(code, (wa * ln).sum(axis=1), nk) if nk else np.zeros(0)
     den = np.bincount(code, wa.sum(axis=1), nk) if nk else np.zeros(0)
+    if on_rows is not None and nk:
+        num, den = _row_log_sums(on_rows, units, np.where(ok, amp, 1.0), ok, code, nk)
     lnc_k = np.where(den > 0, num / np.where(den > 0, den, 1.0), 0.0)
     lnc_u = lnc_k[code] if nk else np.zeros(0)
     values = np.where(ok, amp * np.exp(-lnc_u)[:, None], 1.0)
@@ -309,21 +317,36 @@ def normalise(amp: np.ndarray, applied: np.ndarray, W: np.ndarray, units: "_so.U
     return values, lnc_u, rec
 
 
+def _row_log_sums(on_rows: Tuple["_so.VisSummary", np.ndarray, np.ndarray], units: "_so.Units", values: np.ndarray,
+                  good: np.ndarray, code: np.ndarray, nk: int) -> Tuple[np.ndarray, np.ndarray]:
+    """Per (EB, group) key ``code`` of the units: ``sum P ln a`` and ``sum P`` over the row ends that the applied
+    solutions correct (interpolated as in :func:`row_amplitudes`)."""
+    vs, rows, P = on_rows
+    use = np.asarray(rows, bool) & (units.of_row >= 0) & (np.asarray(P) > 0)
+    k = code[np.where(use, units.of_row, 0)]
+    num, den = np.zeros(nk), np.zeros(nk)
+    for a, ok, _ in _row_ends(vs, units, values, good):
+        w = np.where(use & ok, P, 0.0)
+        num += np.bincount(k, w * np.log(a), nk)
+        den += np.bincount(k, w, nk)
+    return num, den
+
+
 def correction_means(vs: "_so.VisSummary", units: "_so.Units", values: np.ndarray,
-                     rows: Optional[np.ndarray] = None, P: Optional[np.ndarray] = None
-                     ) -> Dict[Tuple[int, int], Dict[str, Optional[float]]]:
+                     rows: Optional[np.ndarray] = None, P: Optional[np.ndarray] = None,
+                     good: Optional[np.ndarray] = None) -> Dict[Tuple[int, int], Dict[str, Optional[float]]]:
     """P-weighted geometric and arithmetic means of the baseline corrections ``1/(a_i a_j)`` per (EB, group).
 
     Record both means. After normalisation the geometric mean is exactly 1 and the arithmetic
-    mean is ``1 + O(sigma_a^2)``. Each row takes its own unit's values (the solutions as normalised; interpolation in
-    time is the table's business). ``rows`` and ``P`` as in :func:`information_weights`.
+    mean is ``1 + O(sigma_a^2)``. Each row takes the values as the table applies them (:func:`row_amplitudes`; ``good``:
+    the applied solutions, every solution by default). ``rows`` and ``P`` as in :func:`information_weights`.
     """
     if units.time.size == 0:
         return {}
     P = vs.P if P is None else np.asarray(P, dtype=float)
     use = (np.ones(vs.n_rows, bool) if rows is None else np.asarray(rows, bool)) & (units.of_row >= 0) & (P > 0)
     u = np.where(use, units.of_row, 0)
-    corr = 1.0 / (values[u, vs.a1] * values[u, vs.a2])
+    corr = 1.0 / row_amplitudes(vs, units, values, np.ones(values.shape, bool) if good is None else good)[0]
     code, pairs = _unit_keys(units)
     rcode = np.where(use, code[u], -1)
     out: Dict[Tuple[int, int], Dict[str, Optional[float]]] = {}
@@ -408,8 +431,8 @@ def solve_amplitudes(vs: "_so.VisSummary", geom: "_so.Geometry", cand: Dict[str,
     sig_u = np.array([np.nan if sigma_a.get(int(o)) is None else float(sigma_a[int(o)]) for o in units.obs])
     prov, lnc0, _ = normalise(amp, valid, W, units)
     gates = gate_solutions(np.where(valid, prov, 1.0), valid, snr_gate, sig_u)
-    values, lnc, norm = normalise(amp, gates["good"], W, units)
-    means = correction_means(vs, units, values, use, P)
+    values, lnc, norm = normalise(amp, gates["good"], W, units, on_rows=(vs, use, P))
+    means = correction_means(vs, units, values, use, P, gates["good"])
     for key, m in means.items():
         norm.setdefault(key, {}).update(m)
     return {"units": units, "mode": mode, "cand": cand, "gains": g, "amp": amp, "valid": valid, "W": W,
@@ -465,8 +488,8 @@ def resolve_amplitudes(vs: "_so.VisSummary", geom: "_so.Geometry", cand: Dict[st
     if ge.shape != valid.shape:
         raise ValueError(f"the engine's gate mask has shape {ge.shape}, the units of the data {valid.shape}")
     good = ge & valid
-    values, lnc, norm = normalise(amp, good, W, units)
-    for key, m in correction_means(vs, units, values, use).items():
+    values, lnc, norm = normalise(amp, good, W, units, on_rows=(vs, use, vs.P))
+    for key, m in correction_means(vs, units, values, use, good=good).items():
         norm.setdefault(key, {}).update(m)
     if s_rows is None:
         s_rows = _so._s_rows(vs, _so.noise_scale(vs, geom))
@@ -1060,6 +1083,19 @@ def _half_data(vs: "_so.VisSummary", half: Optional[int]) -> Tuple[np.ndarray, n
     return vs.y_half[half], vs.P_half[half]
 
 
+def _row_ends(vs: "_so.VisSummary", units: "_so.Units", values: np.ndarray, good: np.ndarray,
+              var: Optional[np.ndarray] = None):
+    """For the first and the second antenna of every row: the amplitude applied (1 where the end is not corrected),
+    whether the end is corrected and the noise variance of the value (0 without ``var``)."""
+    lo, hi, f = _so._row_weights(vs, units, "linear")
+    has = lo >= 0
+    lo_, hi_ = np.where(has, lo, 0), np.where(has, hi, 0)
+    for ant in (vs.a1, vs.a2):
+        ok = good[lo_, ant] & has & ((f == 0) | good[hi_, ant])
+        v = 0.0 if var is None else np.where(ok, (1.0 - f) ** 2 * var[lo_, ant] + f ** 2 * var[hi_, ant], 0.0)
+        yield np.where(ok, (1.0 - f) * values[lo_, ant] + f * values[hi_, ant], 1.0), ok, v
+
+
 def row_amplitudes(vs: "_so.VisSummary", units: "_so.Units", values: np.ndarray, good: np.ndarray,
                    var: Optional[np.ndarray] = None) -> Tuple[np.ndarray, np.ndarray]:
     """Per-row baseline correction ``a_1 a_2`` of interpolated amplitude solutions and its noise variance.
@@ -1074,15 +1110,9 @@ def row_amplitudes(vs: "_so.VisSummary", units: "_so.Units", values: np.ndarray,
     v = np.zeros(n)
     if units.time.size == 0 or n == 0:
         return corr, v
-    lo, hi, f = _so._row_weights(vs, units, "linear")
-    has = lo >= 0
-    lo_ = np.where(has, lo, 0)
-    hi_ = np.where(has, hi, 0)
-    for ant in (vs.a1, vs.a2):
-        ok = good[lo_, ant] & has & ((f == 0) | good[hi_, ant])
-        corr = corr * np.where(ok, (1.0 - f) * values[lo_, ant] + f * values[hi_, ant], 1.0)
-        if var is not None:
-            v = v + np.where(ok, (1.0 - f) ** 2 * var[lo_, ant] + f ** 2 * var[hi_, ant], 0.0)
+    for a, _, va in _row_ends(vs, units, values, good, var):
+        corr = corr * a
+        v = v + va
     return corr, v
 
 
@@ -1722,13 +1752,21 @@ def g3_stage(vs: "_so.VisSummary", sol: Dict[str, Any], s_rows: Optional[np.ndar
     that absorbed missing extended flux; the remade model would follow the corrected data and hide it.
     The after-stage data are the solution applied as the table is (:func:`corrected_summary`). An EB whose ratio
     moves by more than max(3 sigma, 1 %) fails (``ajisai.solint.g3_compare``; its sigma treats the two ratios
-    as independent, conservative here). Returns ``per_eb``, ``exceeds`` (any EB) and the rule.
+    as independent, conservative here). An EB that the solution corrects and whose ratio cannot be evaluated (no
+    baseline lengths, no model power on the shortest baselines, a ratio of 0) fails too. Returns ``per_eb``,
+    ``exceeds`` (any EB) and the rule.
     """
     names = {int(k): str(v) for k, v in (eb_names or {}).items()}
-    before = _so.g3_short_baseline_ratio(vs)
-    after = _so.g3_short_baseline_ratio(corrected_summary(vs, sol))
-    s = float(np.median(s_rows)) if s_rows is not None and np.size(s_rows) else 1.0
-    cmp = _so.g3_compare(before, after, s)
+    before = _so.g3_short_baseline_ratio(vs, s_rows=s_rows)
+    after = _so.g3_short_baseline_ratio(corrected_summary(vs, sol), s_rows=s_rows)
+    cmp = _so.g3_compare(before, after)
+    corrected = set(int(o) for o in np.unique(np.asarray(sol["units"].obs)[np.asarray(sol["good"]).any(axis=1)]))
+    for o in sorted(corrected - set(cmp)):
+        cmp[o] = {"before": None, "after": None, "relative_change": None, "limit": None, "exceeds": True,
+                  "evaluable": False}
+    for o, v in cmp.items():
+        if not v.get("evaluable", True):
+            v["exceeds"] = o in corrected
     per = {names.get(int(o), str(int(o))): dict(v, observation_id=int(o)) for o, v in cmp.items()}
     return {"per_eb": per, "exceeds": bool(any(v["exceeds"] for v in cmp.values())),
             "model": "the final image's model before the stage, held fixed",

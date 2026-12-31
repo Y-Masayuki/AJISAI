@@ -38,10 +38,12 @@ image was made, or to know whether a correction helped or merely fitted noise.
 `AJISAI` (*Automated Justification-based Imaging and Self-calibration for ALMA
 Infrastructure*) is a Python package that self-calibrates ALMA continuum data
 on top of CASA [@casa2022]. Its only required input is the location of the
-data. It derives its calibration and imaging settings from measured properties
-of the data, accepts each self-calibration stage only after testing it on data
-that were not used to solve it, never modifies its input, and writes every choice, with the reason and the
-numbers behind it, to one machine-readable file, `justification.json`.
+data. It derives the solution intervals, the cleaning depth and the image
+geometry from measured properties of the data. By default it accepts each
+self-calibration stage only after testing it on data that were not used to
+solve it. It never modifies its input, and it writes its main decisions, with
+the reasons and the numbers behind them, to one machine-readable file,
+`justification.json`.
 
 # Statement of need
 
@@ -58,8 +60,9 @@ held-out data, so a short-interval stage is accepted only if it improves data
 it was not fitted to.
 
 Second, **auditability**. A reader with the same measurement set and the
-`justification.json` file can trace every decision, from the measured noise and
-phase structure to the reasons each candidate interval was accepted or
+`justification.json` file can trace the main decisions: the measured noise and
+phase structure, the predicted performance of each candidate interval, the
+held-out tests that were made, and the reason each stage was accepted or
 rejected.
 
 Third, **use as an engine**. The data-combination tool `ASEBI`, which aligns
@@ -117,43 +120,53 @@ median predicted solution signal-to-noise ratio is at least 5 (gate G1, about
 are flagged, so those antennas keep the previous correction. The promising
 candidates are tested by gate G2: gains are solved on the even integrations
 and applied to the odd ones and vice versa (or on the two halves of the band
-when scans are short), and the coherence of the held-out data is measured with
+when scans are short; the halves are then not fully independent after a stage
+solved per polarisation), and the coherence of the held-out data is measured with
 a delete-one-antenna jackknife error. Testing on half of the data costs
 signal-to-noise ratio and run time; `AJISAI` accepts that cost because a step
 judged on the data it was fitted to cannot separate a real improvement from
 fitted noise. The first stage, which solves once per execution, is applied unless it degrades the
 held-out data by more than two standard errors; each later stage must improve
 them by more than one standard error and must not lower the image dynamic
-range. At most three such phase stages are run. An optional amplitude stage is kept only when it passes the
+range where it can be measured. At most three main phase stages, the first
+included, are run. If a shorter interval was accepted and the data have several
+spectral windows, one more stage solves the constant phase offset of each
+window, and it can be repeated up to five times against the improved model. An
+optional amplitude stage is kept only when it passes the
 held-out test and checks of the short-baseline flux (gate G3), the closure
 quantities and the dynamic range. The number of stages therefore depends on the
-data, but the rule does not: in a fixed software environment the same data and
-configuration give the same result. The final image is the one made
-after the last accepted stage. Mosaics are solved with their fields combined
+data, but the rule does not: for the same data, configuration, masks and
+software versions it makes the same decisions. The final image is made from
+the data of the last accepted stage. Mosaics are solved with their fields combined
 and imaged with a primary-beam gridder.
 
 **The input is never modified.** Each stage works on a copy of the previous
-stage's data and keeps its own measurement set; the product is a data-only
-measurement set of the selected stage, so the input can be shared between
-tools.
+stage's data, and each accepted stage keeps its own measurement set; the
+product is a data-only measurement set of the selected stage. A run whose
+products would overwrite its input, also through a link, is refused, so the input can be shared
+between tools.
 
 **Imaging rules from the data.** The pixel size is one fifth of the finest
 fringe spacing of the unflagged data, the image covers the primary beam of the
 smallest dish, the scales of multi-scale deconvolution follow from the beam,
 multi-term multi-frequency synthesis [@cornwell2008; @rau2011] can be chosen,
 and masks can be supplied as text region files. Inside the loop the image is
-cleaned to three times a noise level measured on a source-free polarization
-image where the data allow one; the final image is cleaned in steps until the
-flux left in the residual, counted in the units of the dirty beam
-[@jorsater1995], or its change between steps falls within its noise. Weighting is Briggs [@briggs1995]. Optionally, the mask grows between
+cleaned to three times a noise level measured on the Stokes $Q$ or $V$ image,
+corrected for leakage from Stokes $I$, or on Stokes $I$ away from the source
+where the data lack two parallel hands. The final image is cleaned in steps
+until the flux left in the residual, or the change of the total flux corrected
+for the units of the dirty beam [@jorsater1995], is at most three times the
+noise of that flux or 1% of it, whichever is larger. Weighting is Briggs [@briggs1995]. Optionally, the mask grows between
 stages, but only with emission that is significant against the local noise
 and, if detached from the mask, confirmed in two independent halves of the
 data.
 
-**One structured record.** Each measured quantity, candidate, gate result,
-decision and reason is stored in `justification.json`, together with the
-solution settings, the reasons for flagged solutions and the share of the
-data each stage corrected. `AJISAI` adds orchestration, measurement and decision rules on
+**One structured record.** The measured quantities, the candidates with the
+tests made on them, the decisions and their reasons are stored in
+`justification.json`, together with the solution settings, the reasons for
+flagged solutions and the share of the data each stage corrected at both ends
+of the baseline. If a run
+fails after it has started, the error is recorded there too. `AJISAI` adds orchestration, measurement and decision rules on
 top of CASA rather than new imaging algorithms.
 
 # Research impact statement

@@ -94,7 +94,8 @@ Main class and configuration
 
       Return the index (into :attr:`metrics`) with the largest finite
       configured metric, or -1 when no iteration has a finite value.
-      Fixed mode uses this method; -1 leaves the run without final products.
+      Fixed mode uses this method; -1 leaves the run without final products,
+      unless the schedule has no step: its only image is then delivered.
       Data mode selects the last accepted
       stage or the initial CLEAN.
 

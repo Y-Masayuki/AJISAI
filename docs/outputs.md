@@ -366,18 +366,33 @@ The main keys are listed below.
       `g2`: `V_held` and `V_ref` (held-out `-ln C` of the candidate and the
       reference), `dV_raw` and its paired jackknife `sigma`, the loss
       correction (`thermal_held`, `thermal_full`, `corr`, `kappa_held`),
-      `improvement_corr`, `two_sided`, `correction_cand`, `correction_ref`;
+      `improvement_corr`, `two_sided`, `correction_cand`, `correction_ref`.
+      `held_extrapolated` is the part of the correction that comes from
+      training solutions below the range of the loss table; it is present
+      only when there are such solutions;
+    - `spw_mode`: the default and the chosen grouping of the spectral
+      windows and, under `alternatives`, the test of each other grouping:
+      `scored`, `g1_snr_median`, the corrected difference `delta_corr` from
+      the default, its `sigma_delta`, and the `reason` when it was not
+      scored. If an alternative is chosen, `g1` and `g2` of the candidate
+      are its values and `g1_default_mode` and `g2_default_mode` those of
+      the default;
     - `previous` (the stage the correction refers to), `T_pred`, `rule_A`,
       `rule_B`, `chosen`, `chosen_reason`, `decision` (`apply`, `skip` for
       stage 1, `stop`), `reason`, `threshold`, `sigma_unusable` (true when the held-out sigma was
       not finite: the gate did not use it and the stage was not applied);
-    - `g1_gate_applied` records table flags. `same_data_diagnostics`
-      contains peak, RMS and dynamic range. A finite decline in dynamic
+    - `g1_gate_applied` records table flags; `unmatched` counts the rows that
+      match no predicted solution, which the gate leaves alone, and
+      `unmatched_per_observation` gives them per observation.
+      `same_data_diagnostics` contains peak, RMS and dynamic range. A finite decline in dynamic
       range can veto the stage from stage 2 onward. See `dr_veto`.
     - Phase `g3` compares the data/model flux ratio on the shortest 20%
       of baselines before and after calibration. This is diagnostic for
       phase. For amplitude, a relative change whose magnitude exceeds
-      `max(3 × relative σ, 1%)` rejects the correction.
+      `max(3 × relative σ, 1%)` in any EB rejects the correction. σ uses
+      the noise scale of the rows of that EB, measured per spectral window
+      (EBs that share a window number are measured together). A ratio that cannot be
+      evaluated (`evaluable` false) also rejects the correction of that EB.
 
 `checks`
 :   Applicable `tclean` checks cover frequency range and positive `sumwt`.
@@ -401,7 +416,8 @@ The main keys are listed below.
     `metric_key` is `dynamic_range` or `snr`. The corresponding `value`
     can be missing or nonfinite. With `mode="fixed"` and no stage with a
     finite metric, `iteration` is `null` and `reason` says why; the run
-    then makes no final MS and no final image, and
+    then makes no final MS and no final image (a schedule without steps
+    delivers its only image), and
     `products_of_an_earlier_run` lists those already in the directory.
 
 `final_ms`

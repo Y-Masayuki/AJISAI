@@ -225,6 +225,10 @@ the loss table of the selected solver.
    weighted visibility–model cross sum and `D_h` the weighted model
    power on the held-out rows. Coherence is `sum_h abs(N_h) / sum_h D_h`.
    A paired antenna jackknife estimates the uncertainty.
+   With the frequency halves, a stage after one solved per polarisation
+   is not fully held out: where the X and Y phases differ, the phase the
+   stage works on is taken from both halves of a row together, and a
+   little of the held-out noise reaches the solving half.
 5. **Choose the interval.** Rule A optimises the loss-corrected score.
    Rule B chooses one step shorter than the raw optimum, or the shortest
    candidate if already there. Keep the longer answer. The default
@@ -239,7 +243,9 @@ the loss table of the selected solver.
    require a corrected improvement strictly greater than 1σ. There is no
    absolute improvement floor. Nonfinite σ or σ below 10⁻¹⁰ stops the
    attempt. The loss correction includes the previous stage's term when
-   the new interval is no longer than the previous one.
+   the new interval is no longer than the previous one. An antenna
+   without a solution is not corrected, gets no solution noise and has
+   no part in the loss correction.
 7. **Apply and check.** NumPy scores candidates from the stage visibility
    summary. A second read may be needed for frequency halves. Common-first
    solving or writing per-antenna tables can require several `gaincal`
@@ -376,7 +382,8 @@ after re-imaging. See [Configuration](configuration.md#selfcalschedule).
 
 **Fixed mode** attempts each configured step. A step without usable
 solutions can be skipped. AJISAI selects the highest available
-`quality_metric`, and no stage when none has a finite value. In either mode
+`quality_metric`, and no stage when none has a finite value (a schedule
+without steps delivers its only image). In either mode
 an iteration anomaly is recorded and warned about (`on_iter_anomaly`).
 The data-driven stop and veto rules operate separately. For benchmarks,
 `acceptance="same_data_snr"` uses an increase in same-data image SNR for

@@ -276,88 +276,28 @@ def gate_counts(units: "_so.Units", parts: Dict[str, np.ndarray], z: np.ndarray,
 # The gaincal skeleton: rows <-> units, the columns to write, the checks
 # ============================================================================
 
-def unit_spws(vs: "_so.VisSummary", units: "_so.Units") -> np.ndarray:
-    """The spws with rows in each unit, as a bool array of shape (n_units, max spw id + 1)."""
-    nu = units.time.size
-    ns = int(vs.spw.max()) + 1 if vs.n_rows else 1
-    out = np.zeros((nu, ns), bool)
-    ok = units.of_row >= 0
-    out[units.of_row[ok], vs.spw[ok]] = True
-    return out
+unit_spws = _so.unit_spws
+unit_coverage = _so.unit_coverage
 
 
 def match_rows(units: "_so.Units", int_time: Dict[int, float], cal_time, cal_obs, cal_spw, cal_ant, n_ant: int,
-               spw_baseband: Optional[Dict[int, int]] = None, spws_of_unit: Optional[np.ndarray] = None
+               spw_baseband: Optional[Dict[int, int]] = None, spws_of_unit: Optional[np.ndarray] = None,
+               coverage: Optional[Tuple[np.ndarray, np.ndarray]] = None
                ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Find the solution unit of every gaincal table row.
 
-    :func:`ajisai.solint.caltable_gate`'s rule: per observation and group the nearest unit time, matched within
-    ``0.5 it max(n_times, 1)`` with ``it`` the observation's integration time (``int_time``, s). ``cal_*`` are the
-    table's TIME (s), OBSERVATION_ID, SPECTRAL_WINDOW_ID and ANTENNA1 columns; ``spw_baseband`` maps spw ids to
-    basebands for a per-baseband table. Returns (unit index per row or -1, matched, ``|dt|`` per row in s).
-
-    ``spws_of_unit`` (``unit_spws``): a row of a combined-spw table is matched only among the units that hold
-    its label spw (gaincal labels a combined solution with a spw of its data), so that units of the same times in
-    different scans (spws observed in separate scans at the same times) are told apart; when no unit holds the
-    label, among all units of the group."""
-    cal_time = np.asarray(cal_time, float)
-    cal_obs = np.asarray(cal_obs, np.int64)
-    cal_spw = np.asarray(cal_spw, np.int64)
-    cal_ant = np.asarray(cal_ant, np.int64)
-    jrow = np.full(cal_time.size, -1, np.int64)
-    matched = np.zeros(cal_time.size, bool)
-    dt = np.full(cal_time.size, np.nan)
-    combined = bool(np.all(units.group == -1))
-    if combined:
-        grp = np.full(cal_time.size, -1, np.int64)
-    elif spw_baseband is not None:
-        grp = cal_obs * 10000 + np.array([int(spw_baseband.get(int(x), -1)) for x in cal_spw], dtype=np.int64)
-    else:
-        grp = cal_spw
-    lab = cal_spw if spws_of_unit is not None else np.full(cal_time.size, -1, np.int64)
-    for o, g, sl in set(zip(cal_obs.tolist(), grp.tolist(), lab.tolist())):
-        rows = np.flatnonzero((cal_obs == o) & (grp == g) & (lab == sl))
-        cand = np.flatnonzero((units.obs == o) & (units.group == g) & np.isfinite(units.time))
-        if spws_of_unit is not None and 0 <= sl < spws_of_unit.shape[1]:
-            has = cand[spws_of_unit[cand, sl]]
-            if has.size:
-                cand = has
-        if cand.size == 0:
-            continue
-        cand = cand[np.argsort(units.time[cand])]
-        ut = units.time[cand]
-        k = np.clip(np.searchsorted(ut, cal_time[rows]), 0, ut.size - 1)
-        km = np.clip(k - 1, 0, ut.size - 1)
-        pick = np.where(np.abs(ut[km] - cal_time[rows]) < np.abs(ut[k] - cal_time[rows]), km, k)
-        j = cand[pick]
-        it = int_time.get(int(o), 1.0)
-        nt = units.n_times[j] if units.n_times is not None else np.ones(j.size)
-        tol = 0.5 * it * np.maximum(nt, 1)
-        ant = cal_ant[rows]
-        d_ = np.abs(units.time[j] - cal_time[rows])
-        ok = (d_ <= tol) & (ant >= 0) & (ant < n_ant)
-        jrow[rows] = np.where(ok, j, -1)
-        matched[rows] = ok
-        dt[rows] = d_
-    return jrow, matched, dt
-
-
-def unit_coverage(vs: "_so.VisSummary", units: "_so.Units") -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Per unit: the first and last time of its rows (s) and whether it spans more than one scan.
-
-    Returns (tmin, tmax, multi_scan); a unit without rows has tmin = inf and tmax = -inf.
-    """
-    nu = units.time.size
-    ok = units.of_row >= 0
-    tmin = np.full(nu, np.inf)
-    tmax = np.full(nu, -np.inf)
-    np.minimum.at(tmin, units.of_row[ok], vs.time[ok])
-    np.maximum.at(tmax, units.of_row[ok], vs.time[ok])
-    smin = np.full(nu, np.iinfo(np.int64).max)
-    smax = np.full(nu, -1)
-    np.minimum.at(smin, units.of_row[ok], vs.scan[ok])
-    np.maximum.at(smax, units.of_row[ok], vs.scan[ok])
-    return tmin, tmax, smax > smin
+    The rule is :func:`ajisai.solint.match_solution_units`, the one the G1 gate uses. ``int_time``: the integration
+    time (s) of each observation. ``cal_*`` are the table's TIME (s), OBSERVATION_ID, SPECTRAL_WINDOW_ID and ANTENNA1
+    columns; ``spw_baseband`` maps spw ids to basebands for a per-baseband table; ``spws_of_unit`` (:func:`unit_spws`)
+    tells units of the same times in different scans apart by the row's label spw; ``coverage`` holds the first and
+    last time of each unit's rows (:func:`unit_coverage`). Without ``coverage`` a row is matched by the nearest
+    predicted time alone. Returns (unit index per row or -1, matched, ``|dt|`` per row in s)."""
+    j, ok, dt = _so.match_solution_units(units.time, units.obs, units.group, units.n_times, int_time, cal_time, cal_obs,
+                                         cal_spw, spw_baseband=spw_baseband, spws_of_unit=spws_of_unit,
+                                         coverage=coverage)
+    ant = np.asarray(cal_ant, np.int64)
+    ok = ok & (ant >= 0) & (ant < n_ant)
+    return np.where(ok, j, -1), ok, dt
 
 
 def outside_coverage(tt, tmin, tmax, it) -> np.ndarray:

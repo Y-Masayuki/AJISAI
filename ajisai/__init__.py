@@ -6,19 +6,19 @@ AJISAI is a fully automated, reproducible, and explainable self-calibration
 pipeline for ALMA continuum data. It is designed around three principles:
 
     1. Fire-and-forget:    minimal user input; sensible defaults for all parameters.
-    2. Justification-based: every parameter choice is logged to ``justification.json``
-                           with a structured reason, so the pipeline is auditable
-                           and the choices are reproducible in publications.
+    2. Justification-based: the main decisions are logged to ``justification.json`` with
+                           the reasons and the numbers behind them, so the pipeline
+                           is auditable and a published reduction can be repeated.
     3. Deterministic and data-driven:
                            the phase self-cal stages and their solution intervals
                            are decided from quantities measured in the data and
                            checked on held-out integrations (schedule.mode="data",
-                           default); the same data and config always give the
-                           same stages; the fixed ladder is available as
+                           default); the same data, config, masks and software
+                           versions give the same stages; the fixed ladder is available as
                            schedule.mode="fixed".
 
-The input MS is never written: every stage works on copies, and each stage's
-MS is kept.
+The input MS is never written: every stage works on copies, and each accepted
+stage's MS is kept.
 
 Quick start
 -----------

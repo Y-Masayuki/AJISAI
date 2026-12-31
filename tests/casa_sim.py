@@ -70,6 +70,7 @@ def simulate_ms(
     alma_field_layout: bool = True,
     frame: str = "J2000",
     shared_scans: bool = False,
+    gap_s: float = 60.0,
 ) -> str:
     """Simulate one execution block into ``msname`` (DATA only).
 
@@ -91,6 +92,8 @@ def simulate_ms(
     scan number, as in real data (the simulator numbers each ``observe``
     call, i.e. each spw, separately); gaincal combines spws only within a
     scan.
+
+    ``gap_s``: the time between two scans (s).
     """
     import casatasks
     import casatools
@@ -126,7 +129,7 @@ def simulate_ms(
     sm.settimes(integrationtime=f"{int_s}s", usehourangle=True,
                 referencetime=me.epoch("UTC", date))
     for k in range(scans):
-        t0 = -600.0 + k * (scan_s + 60.0)
+        t0 = -600.0 + k * (scan_s + gap_s)
         for i in range(len(freq_ghz)):
             sm.observe("SIM", f"spw{i}", starttime=f"{t0}s", stoptime=f"{t0 + scan_s}s",
                        state_obs_mode="OBSERVE_TARGET#ON_SOURCE")
