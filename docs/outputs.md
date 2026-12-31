@@ -329,8 +329,9 @@ The main keys are listed below.
       `scales.psf_check` records unsupported scales and the PSF test.
     - `mrs_arcsec`: estimated maximum recoverable scale (`value`, in arcsec),
       0.983 λ/B₅ with B₅ the 5th percentile of the antenna separations.
-      Every pair of antennas counts, also those whose data are flagged or
-      absent.
+      Each pair of distinct antenna names counts once, even if its data are
+      flagged or absent. For a repeated name, the last position in the
+      ANTENNA table counts.
     - `avg_int_time_sec`, `onsource_time_sec`, `median_freq_hz`: MS
       properties relevant to imaging and self-cal.
     - `beam_check` contains `predicted_effective_beam_arcsec`,

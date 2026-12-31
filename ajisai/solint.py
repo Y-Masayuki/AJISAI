@@ -439,8 +439,8 @@ class VisSummary:
         of every combined-spw table (``label_reference_frequencies``), which applycal 'linearPD' scales from
         (CHAN_FREQ of the label spw in the table's SPECTRAL_WINDOW). The arithmetic mean of the spw centres
         generally differs from gaincal's value when the bandwidths differ. In G2's scaled solve the solved phase
-        scales with nu_ref, so the applied phases depend on it only weakly as long as no phase is close to a wrap
-        at +-pi. G2 models an ideal scaled solve and does not see a wrong nu_ref in a table (gaincal solves unscaled
+        scales with nu_ref, so the applied phases usually depend on it only weakly. They can depend on it strongly
+        when a phase is close to a wrap at +-pi, or when the residual phasors of the spws nearly cancel. G2 models an ideal scaled solve and does not see a wrong nu_ref in a table (gaincal solves unscaled
         and linearPD multiplies by nu_s / nu_ref).
         """
         if not self.spw_freq_hz or not self.n_rows:

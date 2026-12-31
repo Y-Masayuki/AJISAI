@@ -275,10 +275,10 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
     times the reference stops the CLEAN. The test includes the last major
     cycle of a call. Nonfinite model or Taylor-term flux in the log can
     also signal a runaway. If a call iterates without readable cycles,
-    the watch can report `judged: false` and a reason. If no
-    cycle of the whole CLEAN was readable, the final residual is checked
-    against 1000 times the dirty peak, otherwise against ten times the
-    reference.
+    the watch can report `judged: false` and a reason. When AJISAI can read
+    the final residual peak, it also checks that peak, against 1000 times
+    the dirty peak if no cycle of the whole CLEAN was readable, otherwise
+    against ten times the reference.
 
     Each final depth step checks the aperture flux and any watch result.
     After the depth loop, AJISAI checks the exported image for runaway
@@ -315,7 +315,7 @@ arguments. Uncomment them inside `ImagingConfig` to customise the search.
     from dirty Q, `(XX-YY)/2`, or dirty V, `(RR-LL)/2`, with the selected
     leakage correction. Unless every window has XX and YY, or every
     window RR and LL, it uses the
-    RMS of dirty Stokes I measured with `rms_estimator`, which can include
+    RMS of dirty Stokes I measured with `rms_method`, which can include
     source emission and sidelobes.
     `"image_rms"` uses `threshold_factor` times the previous image RMS.
 
