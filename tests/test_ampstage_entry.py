@@ -34,6 +34,7 @@ def _entry_fakes(monkeypatch, vs, events, write_pass=True):
     monkeypatch.setattr(core, "_fields_with_rows", lambda vis: 1)
     monkeypatch.setattr(core, "_missing_solutions", lambda *args: {})
     monkeypatch.setattr(core, "_copy_ms", lambda src, dst: events.append(("copy", str(src), str(dst))))
+    monkeypatch.setattr(core, "_prepare_corrected", lambda *args: None)  # no scratch columns in the task recorder
     monkeypatch.setattr(core, "_safe_rmtree_path", lambda p, reason=None: events.append(("rm", str(p))))
     monkeypatch.setattr(core, "_ft_model",
                         lambda vis, fid, models, nterms, reffreq: events.append(("ft", str(vis))) or {"method": "ft"})
@@ -290,14 +291,14 @@ def test_model_prediction_dispatch_by_gridder(tmp_path, monkeypatch):
                                     imsize=[256, 256], phasecenter="J2000 10h00m00s -30d00m00s",
                                     workdir=str(tmp_path))
     t = tasks.named("tclean")
-    assert len(t) == 1 and grids == [] and ("ft", "copy.ms") == events[0] and len(events) == 3
+    assert len(t) == 1 and grids == [] and ("ft", "copy.ms") == events[0] and len(events) == 2
     kw = t[0]
     assert (kw["vis"], kw["gridder"], kw["niter"], kw["calcres"], kw["calcpsf"], kw["savemodel"]) == \
         ("copy.ms", "mosaic", 0, False, True, "modelcolumn")
     assert (kw["startmodel"], kw["cell"], kw["imsize"], kw["phasecenter"], kw["field"], kw["deconvolver"]) == \
         ("m.model", "0.05arcsec", [256, 256], "J2000 10h00m00s -30d00m00s", "", "hogbom")
     assert kw["imagename"] == str(tmp_path / core.AMP_FILES["predict"]) and kw["datacolumn"] == "data"
-    assert events[1:] == [("rmglob", str(tmp_path), "amplitude_predict.*")] * 2    # temporary images removed
+    assert events[1:] == [("rmglob", str(tmp_path), "amplitude_predict.*")]        # images of an earlier prediction
     assert rec["gridder"] == "mosaic" and rec["grid_from_model"] == []
     # two Taylor terms and no grid given: the model image's own grid, mtmfs with its reference frequency
     core.predict_model_column("copy.ms", 3, ["m.model.tt0", "m.model.tt1"], 2, 2.3e11, gridder="awproject")

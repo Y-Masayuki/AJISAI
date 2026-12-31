@@ -358,12 +358,17 @@ def _uv_record(edges, sums, total):
     return {"edges_klambda": edges.tolist(), "bins": bins}
 
 
-def correction_reach(tables, interp, blocks=None, *, summary=None):
+def correction_reach(tables, interp, blocks=None, *, summary=None, leave=()):
     """Measure reach from a stage summary or from measurement set blocks.
 
     Count a baseline once overall and once for each of its two antennas.
     Pass a function that opens a fresh block stream for large measurement sets.
     """
+    # Explicit exclusions take priority even if interpolation across
+    # observations could find rows for the same window elsewhere.
+    excluded = {}
+    for o, w in leave:
+        excluded.setdefault(w, []).append(o)
     windows, antennas = {}, {}
     total = np.zeros(3)
     shared = all(t.shared_flags for t in tables)
@@ -387,6 +392,8 @@ def correction_reach(tables, interp, blocks=None, *, summary=None):
         for hand, weight in weights:
             weight = _usable_weight(weight)
             status = classify_rows(tables, interp, time, obs, spw, a1, a2, hand, interval)
+            if spw in excluded:
+                status[np.isin(obs, excluded[spw])] = PREVIOUS
             sums = np.bincount(status, weights=weight, minlength=3)
             total += sums
             windows.setdefault(int(spw), np.zeros(3))[:] += sums

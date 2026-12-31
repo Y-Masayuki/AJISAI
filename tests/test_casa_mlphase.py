@@ -266,7 +266,7 @@ def test_per_antenna_tables_in_one_applycal(sim):
     if os.path.exists(ms):
         shutil.rmtree(ms)
     shutil.copytree(sim["ms"], ms)
-    ns = types.SimpleNamespace(cfg=core.AJISAIConfig(vis=ms))
+    ns = types.SimpleNamespace(cfg=core.AJISAIConfig(vis=ms), _derived={})
     core.AJISAI._applycal_tables(ns, ms, tables, interp="linearPD")
     diff = _diff_either(ms, vs, geom, sols)
     assert np.max(diff) < 2e-3, np.max(diff)
@@ -532,7 +532,7 @@ def test_repeated_name_tables_apply_distinct_intervals(sim, tmp_path, repeated_n
         assert audit["unflagged_by_id"][group[0]] > 0
         tables.append((tab, {"global": [0, 0], "per_observation": {"0": [0, 0]}}))
         solutions.append((sol, group))
-    ns = types.SimpleNamespace(cfg=core.AJISAIConfig(vis=ms))
+    ns = types.SimpleNamespace(cfg=core.AJISAIConfig(vis=ms), _derived={})
     core.AJISAI._applycal_tables(ns, ms, tables, interp="linearPD")
     assert np.max(_diff_either(ms, vs, geom, solutions)) < 2e-3
     cols = _ms_rows(ms)

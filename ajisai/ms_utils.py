@@ -902,7 +902,8 @@ def stokes_i_weight_sum(vis: str, field: Optional[str] = None,
                         w = np.asarray(sub.getcol(wcol, start, nr), dtype=np.float64)
                         ww = w[par[0]] + w[par[1]] if len(par) == 2 else w[par[0]]
                         if ww.ndim == 1:                        # WEIGHT: the same for every channel
-                            s_chunk = float(np.sum(ww * ok.sum(axis=0)))
+                            count = ok.sum(axis=0)
+                            s_chunk = float(np.sum(np.where(count > 0, ww, 0.0) * count))
                         else:
                             s_chunk = float(np.sum(ww[ok]))
                         total += s_chunk
@@ -1228,14 +1229,19 @@ def get_antenna_positions(vis: str) -> Dict[str, np.ndarray]:
     return out
 
 
-def get_antenna_ids_with_rows(vis: str) -> set:
-    """ANTENNA rows appearing at either end of a MAIN row, regardless of flags."""
+def get_antenna_ids_with_rows(vis: str, field: Optional[str] = None) -> set:
+    """ANTENNA ids at either end of a selected MAIN row, regardless of flags."""
     _require_casa()
+    fid = _field_id_for(vis, field)
     tb = casatools.table()
     tb.open(vis)
+    used = set()
     try:
-        used = set(int(x) for x in np.unique(tb.getcol("ANTENNA1"))) if tb.nrows() else set()
-        used |= set(int(x) for x in np.unique(tb.getcol("ANTENNA2"))) if tb.nrows() else set()
+        for start in range(0, tb.nrows(), _CHUNK_SAMPLES):
+            n = min(_CHUNK_SAMPLES, tb.nrows() - start)
+            keep = slice(None) if fid is None else tb.getcol("FIELD_ID", start, n) == fid
+            for name in ("ANTENNA1", "ANTENNA2"):
+                used.update(map(int, np.unique(tb.getcol(name, start, n)[keep])))
     finally:
         tb.close()
     return used
