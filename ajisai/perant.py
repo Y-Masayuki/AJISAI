@@ -352,8 +352,12 @@ class G2Pair:
         # the loss masked as the applied phases (valid; G1 and the training z_cv; measured)
         av1, aok1 = _so._row_values(L, good, lo, hi, fr, vs.a1, phase=False)
         av2, aok2 = _so._row_values(L, good, lo, hi, fr, vs.a2, phase=False)
+        X = _so.extrapolated_loss(np.where(g1, snr_half, 0.0), self.loss_fn)      # the part below the table's range
+        low = bool(X.any())
+        x1 = _so._row_values(X, g1, lo, hi, fr, vs.a1, phase=False)[0] if low else np.zeros(vs.n_rows)
+        x2 = _so._row_values(X, g1, lo, hi, fr, vs.a2, phase=False)[0] if low else np.zeros(vs.n_rows)
         out = {"p1": p1, "ok1": ok1, "p2": p2, "ok2": ok2, "v1": v1, "okv1": okv1, "v2": v2, "okv2": okv2,
-               "av1": av1, "aokv1": aok1, "av2": av2, "aokv2": aok2}
+               "av1": av1, "aokv1": aok1, "av2": av2, "aokv2": aok2, "x1": x1, "low1": okv1, "x2": x2, "low2": okv2}
         self._tr[key] = out
         return out
 
@@ -421,7 +425,9 @@ class G2Pair:
         """The loss correction of an assignment: ``corr = thermal_held - thermal_full``.
 
         Each row end takes its own candidate's loss (rule "both": a row counts only when both ends have the same
-        candidate, as ``solint.loss_correction``). Returns ``thermal_full``, ``thermal_held`` and ``corr``.
+        candidate). Rule "antenna" with one candidate for every antenna is ``solint.loss_correction``. Returns
+        ``thermal_full``, ``thermal_held``, ``corr`` and, when training solutions fall below the range of the loss
+        table, ``held_extrapolated`` (as there).
         ``mask`` (``LOSS_MASKS``): "g1" (the rule: the loss terms are gated by G1 alone), or "applied" (the
         terms only where the phases are applied: valid, G1 and the training z_cv on the held side; on the full side
         the ML table's gate when the pair was made with ``full_gate="applied"``, else G1). The decision uses
@@ -443,7 +449,7 @@ class G2Pair:
         v1, ok1 = self._rows(assign, "1", self._full_loss, fk)
         v2, ok2 = self._rows(assign, "2", self._full_loss, fk)
         full = float(np.sum(val(v1, ok1, v2, ok2) * vs.P) / self.P_all) if self.P_all > 0 else 0.0
-        held_vals, held_w = [], []
+        held_vals, held_w, beyond = [], [], []
         for i, sp in enumerate(self.splits):
             def get(k, i=i):
                 return self._train(k, i, variant)
@@ -453,8 +459,13 @@ class G2Pair:
             tot = w.sum()
             held_vals.append(float(np.sum(val(a1v, a1o, a2v, a2o) * w) / tot) if tot > 0 else 0.0)
             held_w.append(float(tot))
+            x = val(*self._rows(assign, "1", get, ("x", "low")), *self._rows(assign, "2", get, ("x", "low")))
+            beyond.append(float(np.sum(x * w) / tot) if tot > 0 else 0.0)
         held = float(np.average(held_vals, weights=held_w)) if sum(held_w) > 0 else 0.0
-        return {"thermal_full": full, "thermal_held": held, "corr": held - full}
+        out = {"thermal_full": full, "thermal_held": held, "corr": held - full}
+        if any(beyond):
+            out["held_extrapolated"] = float(np.average(beyond, weights=held_w))
+        return out
 
     def sums(self, assign: np.ndarray, rule: str = "antenna", variant: str = "Bt"):
         """The held-out sums of every split with the assignment's correction applied on top of the split's base.
@@ -484,7 +495,8 @@ class G2Pair:
         The sigma is the jackknife of the raw difference ``C_pa - C_u``, while the delta is the corrected one; the
         scale mismatch is of order ``e^corr - 1`` (1-3 %), negligible next to the 1 sigma rule, and it is the
         convention of the paired comparisons in ``solint``. Neither
-        sigma carries the uncertainty of the corrections themselves.
+        sigma carries the uncertainty of the corrections themselves. ``dC_corr`` is NaN (undecidable) when a loss
+        correction rests on the extrapolated loss table (``solint.scorable_loss``).
         """
         vs = self.vs
         s_pa, ph_pa = self.sums(assign_pa, rule, variant)
@@ -492,7 +504,8 @@ class G2Pair:
         C_pa, C_u = _so._coherence(s_pa), _so._coherence(s_u)
         pdiff = _so.paired_coherence_difference(s_pa, s_u, self.present)
         l_pa, l_u = self.loss(assign_pa, rule, variant), self.loss(assign_u, rule, variant)
-        dcorr = C_pa * math.exp(l_pa["corr"]) - C_u * math.exp(l_u["corr"])
+        dcorr = (C_pa * math.exp(l_pa["corr"]) - C_u * math.exp(l_u["corr"])
+                 if _so.scorable_loss(l_pa) and _so.scorable_loss(l_u) else float("nan"))
         th2, D = 0.0, 0.0
         for sp, a, b in zip(self.splits, ph_pa, ph_u):
             w = np.where(sp.held, vs.P, 0.0)

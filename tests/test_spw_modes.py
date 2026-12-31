@@ -167,8 +167,8 @@ def test_spws_in_separate_scans_combined_solution_as_coherent_as_per_spw(monkeyp
     simulation (``tests/casa_sim.simulate_ms``, one scan per spw), 12 antennas, 3 scans of 20 integrations, seeds 1-3
     (r = 3, 2, 4): with the own-unit refinement  the true coherence of stage 2's combined
     solution is 0.993-0.997, within 0.001 of the per-spw solution; with the nearest-unit refinement it was
-    0.971-0.977, G2 chose the per-baseband mode every time (and for some seeds another interval, which depends on the
-    numpy version and is not pinned). With the spws in shared scans (the ALMA layout) the two refinements give
+    0.971-0.977, G2 chose a mode without the combination every time (and for some seeds another interval, which depends on
+    the numpy version and is not pinned). With the spws in shared scans (the ALMA layout) the two refinements give
     the same decision and solution."""
     monkeypatch.setitem(globals(), "NUS", (230.0e9, 232.0e9))
     monkeypatch.setitem(globals(), "BB", {0: 1, 1: 2})
@@ -191,8 +191,9 @@ def test_spws_in_separate_scans_combined_solution_as_coherent_as_per_spw(monkeyp
         assert 0.992 < c_new["all"] < 0.997 and abs(c_new["all"] - c_new["spw"]) < 0.001
         assert 0.970 < c_old["all"] < 0.978 and c_old["all"] < c_old["spw"] - 0.015
         # the interval itself is a marginal choice that differs between numpy versions (seed 3: another interval under
-        # numpy 1.23 and 2.1, the same under 2.3, CASA 6.7.4): only the mode is pinned
-        assert mode_old == "bb"
+        # numpy 1.23 and 2.1, the same under 2.3, CASA 6.7.4): only that the spws are not combined is pinned
+        # (per baseband and per spw are the same solutions here)
+        assert mode_old in ("bb", "spw")
         assert run(False, own, seed, r) == run(False, _solve_units_scaled_nearest, seed, r)
 
 

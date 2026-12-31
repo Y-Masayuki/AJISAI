@@ -125,6 +125,12 @@ RESOLVE_MAX = 5
 SPW_MODE_SIGMA = 2.0
 SPW_MODE_FLOOR = 0.001
 SPW_MODES = ("spw", "bb", "all")
+#: The lowest SNR of the measured loss tables. Below it the loss is an extrapolation.
+LOSS_SNR_MIN = 2.0
+#: A candidate cannot be scored when the extrapolated part of its half-data loss, the loss of the training solutions
+#: below LOSS_SNR_MIN in excess of the loss at LOSS_SNR_MIN, moves its corrected -ln C by more than this
+#: (a solution that passes G1 falls that low when one training set holds less than a sixth of its information).
+LOSS_EXTRAPOLATED_MAX = 0.001
 
 
 def spw_mode(x) -> str:
@@ -584,6 +590,8 @@ def reduce_visibilities(data, model, flag, weight, flag_row=None, corr_types=Non
     del a2
     prod = ww * v
     del ww, v
+    if np.iscomplexobj(m) and not np.iscomplexobj(prod):       # real data against a complex model
+        prod = prod.astype(np.result_type(prod, m))
     prod *= np.conj(m)
     del m
     out = {
@@ -2038,22 +2046,25 @@ def solve_phases(Y: np.ndarray, Q: np.ndarray, refant: Optional[int] = None,
     Each iteration updates ``phi_i <- arg sum_j sum_k w V M* e^{i phi_j}``. Every second iteration the new
     phasor is averaged with the previous one (``g <- (g + g_new) / |g + g_new|``) to damp a two-cycle
     oscillation. The loop stops after ``n_iter`` iterations or when the largest change of a unit phasor falls
-    below ``tol``.
+    below ``tol``. A unit that still changes after ``n_iter`` iterations keeps the phases it has then.
 
     ``Y``: (n_units, n_ant, n_ant) Hermitian sums ``sum w V M*`` (row i,
     column j = baseline i-j); ``Q``: the same shape, ``sum w |M|^2`` (0 where
-    there is no data). Antennas with fewer than ``minblperant`` baselines get
-    no solution. Phases are referred to ``refant`` (or the antenna with the
+    there is no data). Antennas with fewer than ``minblperant`` baselines to
+    antennas with a solution get no solution. Phases are referred to ``refant`` (or the antenna with the
     most baselines). Returns ``(phases, valid)``. If supplied, ``reference_ids``
     receives the actual row per unit (-1 for a unit without a solution).
     """
     Y = np.array(Y, dtype=complex)
     nb = (Q > 0).sum(axis=2)
     valid = nb >= minblperant
-    for _ in range(3):
+    while True:                     # each pass that changes the set removes an antenna: it ends
         mask = valid[:, :, None] & valid[:, None, :]
         nb = ((Q > 0) & mask).sum(axis=2)
-        valid = valid & (nb >= minblperant)
+        kept = valid & (nb >= minblperant)
+        if np.array_equal(kept, valid):
+            break
+        valid = kept
     mask = valid[:, :, None] & valid[:, None, :]
     Y = np.where(mask, Y, 0.0)
     g = np.where(valid, 1.0 + 0j, 0.0)
@@ -2118,31 +2129,43 @@ def apply_units(vs: VisSummary, units: Units, phases: np.ndarray, good: np.ndarr
                 interp: str = "linear") -> Tuple[np.ndarray, np.ndarray]:
     """Per-row baseline phase ``psi_1 - psi_2`` of interpolated solutions and its mask.
 
-    With 'calonly', rows without a good solution for both antennas pass
-    uncorrected. For nearest interpolation, :func:`_row_nearest` matches
+    As applycal 'calonly' does, each end of a baseline is corrected on its own: an antenna without a
+    good solution contributes 0 and the other antenna's phase is still applied. The mask is True where
+    at least one end is corrected. For nearest interpolation, :func:`_row_nearest` matches
     table and data times.
     """
     lo, hi, f = _row_weights(vs, units, interp)
-    p1, ok1 = _row_values(phases, good, lo, hi, f, vs.a1, phase=True)
+    p1, ok1 = _row_values(phases, good, lo, hi, f, vs.a1, phase=True)      # 0 where not ok
     p2, ok2 = _row_values(phases, good, lo, hi, f, vs.a2, phase=True)
-    ok = ok1 & ok2
+    ok = ok1 | ok2
     return np.where(ok, p1 - p2, 0.0), ok
 
 
+def extrapolated_loss(snr: np.ndarray, loss: Callable[[Any], np.ndarray] = phase_loss) -> np.ndarray:
+    """``L(SNR) - L(LOSS_SNR_MIN)`` of the solutions below the range of the loss table, 0 for the others."""
+    snr = np.asarray(snr, dtype=float)
+    low = (snr > 0) & (snr < LOSS_SNR_MIN)
+    out = np.zeros(snr.shape)
+    if low.any():
+        out[low] = loss(snr[low]) - loss(np.array([LOSS_SNR_MIN]))[0]
+    return out
+
+
 def thermal_rows(vs: VisSummary, units: Units, snr: np.ndarray, good: np.ndarray,
-                 rows: np.ndarray, interp: str = "linear") -> float:
+                 rows: np.ndarray, interp: str = "linear", loss: Callable[[Any], np.ndarray] = phase_loss) -> float:
     """P-weighted mean over ``rows`` of the solution-noise loss ``(v_1 + v_2)/2``.
 
     Rule A estimates ``kappa L(SNR)`` from the loss table.
     ``v_a(t) = sum_k c_k(t)^2 L(SNR_ak)`` of the interpolated solutions
-    (``c = 1`` for the nearest solution with ``interp="nearest"``).
+    (``c = 1`` for the nearest solution with ``interp="nearest"``). An end without a
+    good solution is not corrected and adds no loss. ``loss`` replaces the loss table.
     """
-    L = phase_loss(np.where(snr > 0, snr, np.nan))
+    L = loss(np.where(snr > 0, snr, np.nan))
     L = np.where(np.isfinite(L), L, 0.0)
     lo, hi, f = _row_weights(vs, units, interp)
     v1, ok1 = _row_values(L, good, lo, hi, f, vs.a1, phase=False)
     v2, ok2 = _row_values(L, good, lo, hi, f, vs.a2, phase=False)
-    ok = ok1 & ok2 & rows
+    ok = (ok1 | ok2) & rows
     w = np.where(rows, vs.P, 0.0)
     tot = w.sum()
     return float(np.sum(np.where(ok, 0.5 * (v1 + v2), 0.0) * w) / tot) if tot > 0 else 0.0
@@ -2601,6 +2624,10 @@ def loss_correction(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], splits
     ``kappa_held`` (recorded, read by no decision) is built from the union of the unit times of all groups; in
     the spw mode, where flags differ by spw, near-duplicate times give rows between them a weight near 0.5
     (negligible).
+
+    ``held_extrapolated`` is present only when training solutions fall below the range of the loss table: the part of
+    ``thermal_held`` that has no measured loss behind it (:func:`extrapolated_loss`). Above
+    :data:`LOSS_EXTRAPOLATED_MAX` the candidate cannot be scored (:func:`scorable_loss`).
     """
     interp = cand.get("interp", "linear")
     gvs, gs = (vs, s_rows) if gate_from is None else gate_from
@@ -2612,11 +2639,15 @@ def loss_correction(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], splits
     held_vals = []
     held_w = []
     kap_h = []
+    beyond = []
     for sp in splits:
         units_tr = solution_units(vs, geom, cand, combine_spw, rows=sp.train)
         P_tr = vs.P if sp.half_train is None else vs.P_half[sp.half_train]
         snr_half = unit_snr(vs, units_tr, s_rows, rows=sp.train, P=P_tr)
         held_vals.append(thermal_rows(vs, units_tr, snr_half, good_full, sp.held, interp))
+        low = bool(np.any(good_full & (snr_half > 0) & (snr_half < LOSS_SNR_MIN)))
+        beyond.append(thermal_rows(vs, units_tr, snr_half, good_full, sp.held, interp, extrapolated_loss)
+                      if low else 0.0)
         held_w.append(float(np.sum(np.where(sp.held, vs.P, 0.0))))
         for o in np.unique(vs.obs):
             uo = (units_tr.obs == o) & np.isfinite(units_tr.time)
@@ -2626,8 +2657,22 @@ def loss_correction(vs: VisSummary, geom: Geometry, cand: Dict[str, Any], splits
             ev = np.unique(vs.time[(vs.obs == o) & sp.held])
             kap_h.append(kappa_geometry(ev, st, interp))
     held = float(np.average(held_vals, weights=held_w)) if sum(held_w) > 0 else 0.0
-    return {"thermal_full": full, "thermal_held": held, "corr": held - full,
-            "kappa_held": float(np.mean(kap_h)) if kap_h else float("nan")}
+    out = {"thermal_full": full, "thermal_held": held, "corr": held - full,
+           "kappa_held": float(np.mean(kap_h)) if kap_h else float("nan")}
+    if any(beyond):
+        out["held_extrapolated"] = float(np.average(beyond, weights=held_w)) if sum(held_w) > 0 else 0.0
+    return out
+
+
+def scorable_loss(loss: Dict[str, float]) -> bool:
+    """False when the loss correction of a candidate (:func:`loss_correction`) rests on the extrapolated loss table."""
+    return not loss.get("held_extrapolated", 0.0) > LOSS_EXTRAPOLATED_MAX
+
+
+def _not_scorable(loss: Dict[str, float]) -> str:
+    return (f"cannot be scored: training solutions below the loss table's SNR of {LOSS_SNR_MIN:g} would change the "
+            f"corrected coherence by {loss['held_extrapolated']:.3g} (> {LOSS_EXTRAPOLATED_MAX:g}) from an "
+            f"extrapolated loss")
 
 
 # ============================================================================
@@ -2924,7 +2969,7 @@ def rule_a(evaluated: List[Dict[str, Any]]) -> Optional[int]:
     if not ok:
         return None
     fin = [e for e in ok if np.isfinite(e["improvement_corr"])]
-    ok = fin or ok           # If all are NaN, use the first. Its unusable sigma stops the stage.
+    ok = fin or ok           # If all are NaN, use the first. It is not accepted (:func:`acceptance`).
     return int(max(ok, key=lambda e: e["improvement_corr"])["index"])
 
 
@@ -2938,7 +2983,7 @@ def rule_b(evaluated: List[Dict[str, Any]], passing: Sequence[int]) -> Optional[
     ok = [e for e in evaluated if e.get("V_held") is not None]
     if not ok:
         return None
-    ok = [e for e in ok if np.isfinite(e["V_held"])] or ok
+    ok = [e for e in ok if np.isfinite(e["V_held"]) and np.isfinite(e.get("improvement_corr", 0.0))] or ok
     arg = int(min(ok, key=lambda e: e["V_held"])["index"])
     order = list(passing)
     if arg not in order:
@@ -2972,7 +3017,8 @@ def acceptance(stage: int, improvement_corr: float, sigma: float) -> Dict[str, A
     floor (see ACCEPT_FLOOR). A later stage with positive sigma below NOOP_SIGMA
     stops with ``noop`` set to True. A non-finite sigma is unavailable at
     any stage, including stage 1. The stage is then left unapplied and the
-    result carries ``sigma_unusable`` set to True.
+    result carries ``sigma_unusable`` set to True. Without a finite improvement
+    (a candidate that cannot be scored) no stage is applied.
 
     ``stage``: the stage number (1 = one solution per EB); ``improvement_corr``:
     the loss-corrected held-out improvement (:func:`corrected_improvement`);
@@ -2982,6 +3028,9 @@ def acceptance(stage: int, improvement_corr: float, sigma: float) -> Dict[str, A
     positive). Pure.
     """
     sig = float(sigma) if np.isfinite(sigma) else 0.0
+    if np.isfinite(sigma) and not np.isfinite(improvement_corr):
+        return {"accept": False, "threshold": float("nan"), "noop": False, "sigma_unusable": False,
+                "reason": f"no usable corrected held-out improvement; {'skipped' if stage == 1 else 'stop'}"}
     if stage == 1:
         if not np.isfinite(sigma):
             return {"accept": False, "threshold": float("nan"), "sigma_unusable": True,
@@ -3512,13 +3561,15 @@ def _label_values(groups: Dict[int, Dict[int, List[int]]], spw_freq_hz: Dict[int
     return {"labels": labels, "conflicts": conflicts, "rule": rule}
 
 
-def g3_short_baseline_ratio(vs: VisSummary, fraction: float = 0.2) -> Dict[int, Dict[str, float]]:
+def g3_short_baseline_ratio(vs: VisSummary, fraction: float = 0.2, s_rows: Optional[np.ndarray] = None
+                            ) -> Dict[int, Dict[str, float]]:
     """G3 quantity: data/model flux ratio on the shortest ``fraction`` of the baselines (default 0.2), per EB.
 
     Compare the ratio before and after the stage (:func:`g3_compare`). A change above max(3 sigma, 1 %)
     rejects an amplitude stage and is recorded for phase stages. Returns {observation: {``ratio``, ``sigma``,
     ``uvdist_limit_m``}}; an empty dict when the summary has no ``uvdist_m``, and an EB without model power on
-    its shortest baselines is left out.
+    its shortest baselines is left out. ``s_rows``: the noise variance factor of every row; ``sigma`` then holds the
+    noise of the rows it is measured on (without it, of the weights as they are).
     """
     out: Dict[int, Dict[str, float]] = {}
     if vs.uvdist_m is None:
@@ -3533,7 +3584,8 @@ def g3_short_baseline_ratio(vs: VisSummary, fraction: float = 0.2) -> Dict[int, 
         if Psum <= 0:
             continue
         ratio = float(np.real(vs.y[rows].sum()) / Psum)
-        out[int(o)] = {"ratio": ratio, "sigma": math.sqrt(Psum) / Psum,
+        var = Psum if s_rows is None else float(np.sum(np.asarray(s_rows)[rows] * vs.P[rows]))
+        out[int(o)] = {"ratio": ratio, "sigma": math.sqrt(var) / Psum,
                        "uvdist_limit_m": float(lim)}
     return out
 
@@ -3544,7 +3596,8 @@ def g3_compare(before: Dict[int, Dict[str, float]], after: Dict[int, Dict[str, f
 
     The sigma of the change treats before and after as independent (``hypot``), while they are the same
     visibilities with small phase changes: the 3 sigma limit is conservative (fewer flags), and for bright sources
-    the 1 % floor dominates (kept).
+    the 1 % floor dominates (kept). When the ratio before the stage is 0 or a value is not finite, the relative
+    change cannot be evaluated: ``evaluable`` is False and ``exceeds`` True.
     """
     out: Dict[int, Dict[str, Any]] = {}
     for o in sorted(set(before) & set(after)):
@@ -3555,6 +3608,8 @@ def g3_compare(before: Dict[int, Dict[str, float]], after: Dict[int, Dict[str, f
         lim = max(3 * sig / abs(b["ratio"]) if b["ratio"] else float("inf"), 0.01)
         out[o] = {"before": b["ratio"], "after": a["ratio"], "relative_change": rel,
                   "limit": lim, "exceeds": bool(abs(rel) > lim)}
+        if not (np.isfinite(rel) and np.isfinite(lim)):
+            out[o].update({"exceeds": True, "evaluable": False})
     return out
 
 
@@ -3638,6 +3693,8 @@ def walk_ab(entry: Callable[[int], Dict[str, Any]], W0: Sequence[int], ladder: S
     ka = rule_a([entry(x) for x in W_ab]) if W_ab else None
     if kb is not None and kb not in scorable:
         pick, why = ka, "rule B's candidate cannot be scored by the split; rule A taken"
+    elif kb is not None and "not_scored" in entry(kb):
+        pick, why = ka, "rule B's candidate cannot be scored; rule A taken"
     else:
         pick, why = choose_solint(ka, kb, T_of)
     return {"pick": pick, "why": why, "rule_A": ka, "rule_B": kb, "W0": sorted(int(k) for k in W0),
@@ -3709,7 +3766,9 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
     replaces the default only when its held-out coherence, corrected for the
     thermal loss of the half-data solve, exceeds the default's by more than
     ``max(SPW_MODE_SIGMA sigma, SPW_MODE_FLOOR)`` (``rec["spw_mode"]``;
-    ``rec["chosen_combine_spw"]`` is the mode to solve with). ``only_eb``
+    ``rec["chosen_combine_spw"]`` is the mode to solve with). Every alternative
+    must pass G1 with its own solutions and is compared with the default mode, whatever
+    the order of ``spw_modes``. ``only_eb``
     restricts the candidates to one solution per EB with the acceptance rule
     of the given stage (the constants stage: the per-window constants
     re-measured after the short stages).
@@ -3852,6 +3911,8 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
         lc = loss_correction(state, geom, c, splits, s_rows, combine_spw)
         ci = corrected_improvement(g2["dV_raw"], lc["corr"], c["T_s"], T_prev, corr_prev)
         res = {"index": k, **g2, **lc, **ci}
+        if not scorable_loss(lc):
+            res.update({"improvement_corr": float("nan"), "not_scored": _not_scorable(lc)})
         c["g2"] = {kk: vv for kk, vv in res.items() if kk != "index"}
         c["evaluated"] = True
         results[k] = res
@@ -3868,6 +3929,8 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
     kc, why = choose_solint(ka, kb, lambda k: cands[k]["T_s"])
     if kc is not None and kc not in results:
         kc, why = ka, why + "; rule B's interval cannot be scored by the even/odd split, rule A taken"
+    elif kc is not None and kc != ka and "not_scored" in results[kc]:
+        kc, why = ka, why + "; rule B's interval cannot be scored, rule A taken"
     rec["rule_A"] = cands[ka]["label"] if ka is not None else None
     rec["rule_B"] = cands[kb]["label"] if kb is not None else None
     # The walk_ab interval of a later stage replaces rules A/B's choice
@@ -3928,7 +3991,7 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
                                              sums_of[k][1])
             thr = NEAREST_PAIRED_SIGMA * pd["sigma"]
             replace = bool(np.isfinite(pd["sigma"]) and pd["delta"] > thr
-                           and pd["delta"] > _PAIRED_NUMERICAL_TOL)
+                           and pd["delta"] > _PAIRED_NUMERICAL_TOL and "not_scored" not in results[nc["index"]])
             entry = {"T_s": float(c["T_s"]), "linear": c["label"], "nearest": nc["label"],
                      "C_held_linear": results[k]["C_held"],
                      "C_held_nearest": results[nc["index"]]["C_held"],
@@ -3962,10 +4025,11 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
                                       f"exceeds the default's by more than max({SPW_MODE_SIGMA:g} sigma_delta, "
                                       f"{SPW_MODE_FLOOR:g}) (paired antenna delete-one jackknife); of several, the "
                                       f"one with the largest corrected difference")}
-    if spw_modes and stage >= 2 and not only_eb:
+    if spw_modes and stage >= 2 and not only_eb and "not_scored" not in res:
         c = cands[kc]
         base_sums, base_present = sums_of[kc]
-        best_delta = -np.inf
+        base_C = res["C_held"] * math.exp(res["corr"])
+        adopted: Dict[str, Tuple[Dict[str, Any], Dict[str, Any]]] = {}      # mode: its G2 record and its G1
         for alt in spw_modes:
             alt = spw_mode(alt)
             if alt == spw_m:
@@ -3976,39 +4040,48 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
             if alt == "spw" and len(s_map) <= 1:
                 smode["alternatives"][alt] = {"scored": False, "reason": "one spectral window"}
                 continue
+            g1a = _candidate_g1(state, geom, c, alt, s_rows)
+            if not g1a["pass"]:
+                detail = g1a.get("reason") or f"EB median {g1a['snr_median']:.2f} < {G1_SNR_MIN:g}"
+                smode["alternatives"][alt] = {"scored": False, "g1_snr_median": g1a["snr_median"],
+                                              "reason": f"G1 fails with the solutions of this mode ({detail})"}
+                continue
             g2a = holdout_coherence(state, geom, c, bases, splits, s_rows, alt, refant, minblperant,
                                     keep_sums=True)
             sa, pa = g2a.pop("_sums"), g2a.pop("_present")
             lca = loss_correction(state, geom, c, splits, s_rows, alt)
+            if not scorable_loss(lca):
+                smode["alternatives"][alt] = {"scored": False, "g1_snr_median": g1a["snr_median"],
+                                              "reason": _not_scorable(lca)}
+                continue
             pres = np.intersect1d(pa, base_present)
             pdiff = paired_coherence_difference(sa, base_sums, pres)
-            delta_corr = (g2a["C_held"] * math.exp(lca["corr"]) - res["C_held"] * math.exp(res["corr"]))
+            delta_corr = g2a["C_held"] * math.exp(lca["corr"]) - base_C
             sig = pdiff["sigma"]
             adopt = bool(np.isfinite(sig) and sig > 0 and delta_corr > max(SPW_MODE_SIGMA * sig, SPW_MODE_FLOOR))
             z = float(delta_corr / sig) if np.isfinite(sig) and sig > 0 else None
             cia = corrected_improvement(g2a["dV_raw"], lca["corr"], c["T_s"], T_prev, corr_prev)
-            entry = {"scored": True, "C_held": g2a["C_held"], "dV_raw": g2a["dV_raw"], "sigma": g2a["sigma"],
-                     "corr": lca["corr"], "delta_raw": pdiff["delta"], "delta_corr": float(delta_corr),
+            entry = {"scored": True, "g1_snr_median": g1a["snr_median"], "C_held": g2a["C_held"],
+                     "dV_raw": g2a["dV_raw"], "sigma": g2a["sigma"], "corr": lca["corr"], "delta_raw": pdiff["delta"], "delta_corr": float(delta_corr),
                      "sigma_delta": sig, "z": z, "n_jackknife": pdiff["n_jackknife"], "adopt": adopt,
                      "improvement_corr": cia["improvement_corr"], "sigma_variants": g2a.get("sigma_variants"),
                      "phase_sums": g2a.get("phase_sums")}
             smode["alternatives"][alt] = entry
+            if adopt:
+                adopted[alt] = ({"index": kc, **g2a, **lca, **cia}, g1a)
+        if adopted:
             # among the alternatives that pass, the one with the larger corrected difference (the coherence gain
             # itself; z only says it is significant): in the strong-atmosphere simulations the larger z picked the
             # truly better of per-baseband / per-spw in 4 of 16 cases, the larger difference in 13
-            if adopt and float(delta_corr) > best_delta:
-                best_delta = float(delta_corr)
-                chosen_mode = alt
-                res = dict(res, **{k: entry[k] for k in ("C_held", "dV_raw", "sigma", "corr", "improvement_corr",
-                                                         "sigma_variants", "phase_sums")})
-        if chosen_mode != spw_m:
-            # the chosen candidate's g2 record carries the adopted mode's numbers (the ones acceptance uses); the
-            # default mode's numbers stay in g2_default_mode and in spw_mode.alternatives
-            g2 = dict(cands[kc].get("g2") or {})
-            cands[kc]["g2_default_mode"] = dict(g2, spw_mode=spw_m)
-            cands[kc]["g2"] = dict(g2, **{k: res[k] for k in ("C_held", "dV_raw", "sigma", "corr", "improvement_corr",
-                                                              "sigma_variants", "phase_sums")},
-                                   spw_mode=chosen_mode)
+            chosen_mode = max(adopted, key=lambda m: smode["alternatives"][m]["delta_corr"])
+            res, g1a = adopted[chosen_mode]
+            # the chosen candidate's g1 and g2 records carry the adopted mode's numbers (the ones acceptance uses);
+            # the default mode's numbers stay in g1_default_mode and g2_default_mode
+            c["g1_default_mode"] = dict(c["g1"], n_solutions=c["n_solutions"], spw_mode=spw_m)
+            c["g2_default_mode"] = dict(c.get("g2") or {}, spw_mode=spw_m)
+            c["n_solutions"] = g1a.pop("n_solutions")
+            c["g1"] = g1a
+            c["g2"] = dict({k: v for k, v in res.items() if k != "index"}, spw_mode=chosen_mode)
         smode["chosen"] = chosen_mode
         if chosen_mode != spw_m:
             why += (f"; solved per {'baseband' if chosen_mode == 'bb' else 'spw'} instead of combined "
@@ -4021,7 +4094,7 @@ def evaluate_stage(stage: int, state: VisSummary, chain: List[StageSolve], geom:
     rec["decision"] = "apply" if dec["accept"] else ("skip" if stage == 1 else "stop")
     rec["noop"] = bool(dec.get("noop", False))     # the no-op guard
     rec["sigma_unusable"] = bool(dec.get("sigma_unusable", False))   # a non-finite sigma was not used by the gate
-    rec["reason"] = dec["reason"]
+    rec["reason"] = dec["reason"] + (f" ({res['not_scored']})" if "not_scored" in res else "")
     if fallback is not None and fallback["used"]:
         rec["reason"] += (f"; solved with the spws combined (G1 EB median {fallback['per_spw']['snr_median']:.2f} "
                           f"per spw < {G1_SNR_MIN:g}, {fallback['combined']['snr_median']:.2f} combined)")

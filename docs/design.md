@@ -225,6 +225,10 @@ the loss table of the selected solver.
    weighted visibility–model cross sum and `D_h` the weighted model
    power on the held-out rows. Coherence is `sum_h abs(N_h) / sum_h D_h`.
    A paired antenna jackknife estimates the uncertainty.
+   With the frequency halves, a stage after one solved per polarisation
+   is not fully held out: where the X and Y phases differ, the phase the
+   stage works on is taken from both halves of a row together, and a
+   little of the held-out noise reaches the solving half.
 5. **Choose the interval.** Rule A optimises the loss-corrected score.
    Rule B chooses one step shorter than the raw optimum, or the shortest
    candidate if already there. Keep the longer answer. The default

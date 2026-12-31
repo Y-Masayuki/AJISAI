@@ -15,6 +15,7 @@ Marked ``casa``. On a simulated MS whose MODEL_DATA is the noise-free, phase-fre
 """
 from __future__ import annotations
 
+import dataclasses
 import os
 import shutil
 import types
@@ -205,6 +206,40 @@ def test_ml_table_write_and_apply(sim):
                        calwt=[False], flagbackup=False)
     diff = _diff_either(ms, vs, geom, [(sol, range(vs.n_ant))])
     assert np.max(diff) < 2e-3, np.max(diff)
+    shutil.rmtree(ms)
+
+
+def test_applycal_and_the_held_out_test_use_the_same_phase_on_a_baseline_with_one_solved_end(sim):
+    """Flagged solutions of some antennas: calonly applies the solution of the other end alone, and
+    ``solint.apply_units`` (the held-out test) gives the same phase on every row."""
+    import casatasks
+    from ajisai import core
+    from ajisai import mlphase as ml
+    from ajisai import solint as so
+
+    vs, geom = sim["vs"], sim["geom"]
+    cand = _cand(geom, 4)
+    sol = dict(ml.solve_candidate(vs, geom, cand, "all", sim["s_rows"], 0, 4))
+    units = sol["units"]
+    rng = np.random.default_rng(5)
+    sol["ph"] = rng.uniform(-1.2, 1.2, sol["ph"].shape)
+    good = np.ones(sol["ph"].shape, bool)
+    good[:, 3] = False                                    # one antenna without any solution,
+    good[units.time.size // 2, 6] = False                 # one without a single solution,
+    good &= (rng.uniform(size=good.shape) > 0.1)          # and some at random
+    sol["good"] = good & sol["valid"]
+    tab = _gaincal(sim["ms"], str(sim["work"] / "one_end.T"), cand, vs.antenna_names[0], vs)
+    chk = core.write_ml_caltable(tab, vs, sol, "all", geom.int_time, 0)
+    assert chk["roundtrip_max_rad"] <= 1e-6
+    d, ok = so.apply_units(vs, units, sol["ph"], sol["good"])
+    e1, e2 = (so.apply_units(dataclasses.replace(vs, a1=a, a2=np.full(vs.n_rows, 3)), units, sol["ph"], sol["good"])[1]
+              for a in (vs.a1, vs.a2))
+    assert (e1 ^ e2).sum() > 100 and np.array_equal(ok, e1 | e2)
+    ms = str(sim["work"] / "apply_one_end.ms")
+    shutil.copytree(sim["ms"], ms)
+    casatasks.applycal(vis=ms, gaintable=[tab], spwmap=[[0, 0]], interp=["linearPD"], applymode="calonly",
+                       calwt=[False], flagbackup=False)
+    assert np.max(np.abs(_compare(ms, vs, vs.freq_factor() * d))) < 2e-3
     shutil.rmtree(ms)
 
 

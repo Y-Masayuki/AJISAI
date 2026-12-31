@@ -3573,7 +3573,7 @@ class AJISAI:
     **Design philosophy**
 
     - Fire-and-forget: user provides minimal input, AJISAI does the rest.
-    - Justification-based: every parameter choice is logged with rationale.
+    - Justification-based: the main decisions are logged with their reasons.
     - Subclassable: each strategy step is an overridable method.
 
     **Typical usage**
@@ -6463,8 +6463,9 @@ Infrastructure
         sc["chain"].append(_solint.StageSolve(k, cand, state, rec["_"]["s_rows"],
                                               float(rec["_"]["chosen_corr"]), combine_spw=mode,
                                               per_antenna=per_antenna_assign))
-        sc["pending_g3"] = {"stage": k, "before": _solint.g3_short_baseline_ratio(state),
-                            "s": float(np.median(rec["_"]["s_rows"])) if state.n_rows else 1.0,
+        sc["pending_g3"] = {"stage": k,
+                            "before": _solint.g3_short_baseline_ratio(state, s_rows=rec["_"]["s_rows"]),
+                            "s": {int(w): v for w, v in rec["measured"]["s"].items()},
                             "vis": str(out_vis)}
         sc["best_iteration"] = len(self.metrics) - 1
         sc["spwmap"] = spwmap if spwmap else None      # None: a per-spw table (identity) or one map per observation
@@ -6892,8 +6893,8 @@ Infrastructure
         pend = self._sc.get("pending_g3")
         if not pend:
             return
-        after = _solint.g3_short_baseline_ratio(state)
-        cmp = _solint.g3_compare(pend["before"], after, pend["s"])
+        after = _solint.g3_short_baseline_ratio(state, s_rows=_solint._s_rows(state, pend["s"]))
+        cmp = _solint.g3_compare(pend["before"], after)
         st = self._stage(pend["stage"])
         if st is not None and st.get("selection") is not None:
             st["selection"]["g3"] = {
@@ -9445,8 +9446,13 @@ def selfcal_amplitude(
             if g3["exceeds"]:
                 bad = [eb for eb, v in g3["per_eb"].items() if v["exceeds"]]
                 decision = "reject"
-                reason = (f"{reason}; but G3: the short-baseline flux of {', '.join(bad)} moved by more than "
-                          f"max(3 sigma, 1 %) with the model held fixed: not applied")
+                unknown = [eb for eb in bad if not g3["per_eb"][eb].get("evaluable", True)]
+                moved = [eb for eb in bad if eb not in unknown]
+                what = "; ".join(x for x in (
+                    f"the short-baseline flux of {', '.join(moved)} moved by more than max(3 sigma, 1 %) with the "
+                    f"model held fixed" if moved else "",
+                    f"the short-baseline flux of {', '.join(unknown)} cannot be evaluated" if unknown else "") if x)
+                reason = f"{reason}; but G3: {what}: not applied"
         table_rec = None
         if decision == "apply":
             table = paths["table"]

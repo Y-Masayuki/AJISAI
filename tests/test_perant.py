@@ -81,8 +81,8 @@ def _setup(n_spw=1):
 
 
 def test_g2pair_reproduces_ajisai_g2():
-    """One group with the "both" rule and variant B (G1 only) reproduces holdout_coherence's held-out sums and
-    loss_correction's corr under the same loss table."""
+    """One group with the "antenna" rule (each end corrected on its own) and variant B (G1 only) reproduces
+    holdout_coherence's held-out sums and loss_correction's corr under the same loss table."""
     vs, geom, cands = _setup()
     s_rows = np.ones(vs.n_rows)
     splits = so.make_splits(vs, geom, "time")
@@ -90,14 +90,14 @@ def test_g2pair_reproduces_ajisai_g2():
     gp = pa.G2Pair(vs, geom, splits, bases, s_rows, cands, 0, 4, loss=ml.ml_loss)
     k = 1
     assign = np.full(vs.n_ant, k, np.int64)
-    s, _ = gp.sums(assign, "both", "B")
+    s, _ = gp.sums(assign, "antenna", "B")
     g2 = so.holdout_coherence(vs, geom, cands[k], bases, splits, s_rows, "all", 0, 4, keep_sums=True)
     for a, b in zip(s, g2["_sums"]):
         assert abs(a["N"] - b["N"]) <= 1e-9 * abs(b["D"])
         np.testing.assert_allclose(a["Na"], b["Na"], rtol=0, atol=1e-9 * abs(b["D"]))
     with so.loss_table(ml.ml_loss):
         lc = so.loss_correction(vs, geom, cands[k], splits, s_rows, "all")
-    assert gp.loss(assign, "both", "B")["corr"] == pytest.approx(lc["corr"], abs=1e-12)
+    assert gp.loss(assign, "antenna", "B")["corr"] == pytest.approx(lc["corr"], abs=1e-12)
 
 
 def test_g2pair_identities():
@@ -277,12 +277,11 @@ def test_per_antenna_reference_resolve():
     s_rows = np.ones(vs.n_rows)
     split = so.make_splits(vs, geom, "time")[0]
     base = np.zeros(vs.n_rows)
-    # every antenna on the same strong candidate: the per-antenna re-solve equals the uniform one where both ends
-    # are good (the uniform "both" rule leaves a row with one bad end uncorrected, the antenna rule corrects it)
+    # every antenna on the same strong candidate: the per-antenna re-solve equals the uniform one on every row
     c = cands[2]
     d_u, ok = so._train_solution(vs, geom, c, "all", split, base, s_rows, 0, 4)
     d_pa = so._train_solution_per_antenna(vs, geom, [c] * vs.n_ant, "all", split, base, s_rows, 0, 4)
-    np.testing.assert_allclose(d_pa[ok], d_u[ok], atol=1e-12)
+    np.testing.assert_allclose(d_pa, d_u, atol=1e-12)
     # an antenna with no interval keeps its end uncorrected
     asg = [c] * vs.n_ant
     asg[5] = None
