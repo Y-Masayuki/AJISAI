@@ -258,7 +258,9 @@ $$
 \phi_i \;\rightarrow\; \phi_i - \arg\sum_{k} e^{\,\mathrm{i}\phi_k},
 $$
 
-so that no single antenna decides what is left.
+so that no single antenna decides what is left. The average is usually
+closer to zero than one antenna, but not in every array. See
+[Design](design.md#why-change-the-phase-zero-after-solving).
 
 ```{figure} _static/how_common_phase.png
 :alt: Baselines between corrected antennas and one uncorrected antenna, with 38 degrees left before and 5 degrees left after the change of reference
@@ -310,7 +312,8 @@ remains is small and slow.
 
 ## Check it on your own data
 
-AJISAI writes every number on this page to `justification.json`:
+AJISAI writes the measurements, scores and decisions of a run to
+`justification.json`:
 
 ```python
 import json
@@ -341,8 +344,9 @@ for stage in record["stages"][1:]:
 - [Outputs](outputs.md) lists every file and every field of the record.
 - [Configuration](configuration.md) shows how to change the rules, or to
   give your own intervals.
-- [Design](design.md) describes the rules in full, with the special cases
-  that this page leaves out.
+- [Design](design.md) describes the decision rules with their limits, and
+  the [implementation notes](implementation_notes.md) give the special
+  cases that this page leaves out.
 
 The figures are drawn by `docs/figures/how_it_works.py` in the
 repository. The simulations use fixed random seeds, and the TW Hya panels

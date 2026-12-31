@@ -18,21 +18,29 @@ round no longer helps.
 
 New here? Read :doc:`installation` for setup, :doc:`quickstart` for a
 first run and :doc:`how_it_works` for the method.
+:doc:`tutorials/index` has a complete reduction of public data.
 
-1. Supply the measurement set path in ``vis``. AJISAI combines fixed
-   defaults with settings derived from the data.
-2. Review the configuration, measurements and reasons for key decisions
-   in ``justification.json``.
-3. By default, trial phase gains are tested on the other half of the
-   integrations, or of the band when available for short scans. The sky
-   model uses both halves. The loss-corrected score must reach −2σ in
-   stage 1 and exceed 1σ in later stages, with finite uncertainty.
-   From stage 2, a drop in dynamic range vetoes the correction when both
-   images have a finite measurement.
+Before the first run, check that ``DATA`` contains calibrated
+visibilities, flag bad data and exclude unwanted line channels. Check the
+field ID as well. By default AJISAI uses the lowest populated ID.
 
-For reproducible decisions, keep the data, configuration, software
-environment and masks fixed. See :doc:`design` for the selection rules
-and the alternative ``SelfcalSchedule(mode="fixed")``.
+How AJISAI tests a phase correction
+-----------------------------------
+
+1. AJISAI makes an initial CLEAN model. It uses the model and the
+   visibility weights to predict which solution intervals have enough
+   signal.
+2. It solves on one half of the integrations and measures how well the
+   gains align the other half with the model. Then it swaps the halves.
+   Short scans can use frequency halves. The model uses both halves.
+3. A loss-corrected score, which accounts for the extra noise of solving
+   on half the data, decides whether the full solve is made. From stage 2, a fall in peak
+   divided by RMS vetoes the correction when both measurements are finite.
+
+See :doc:`design` for the decision rules. Use :doc:`outputs` to match a
+stage in ``selfcal_summary.png`` to its reason in ``justification.json``.
+Keep the data, configuration, software environment and masks together
+to repeat a reduction.
 
 
 Minimal example
@@ -45,7 +53,7 @@ Minimal example
    cfg = AJISAIConfig(vis="/path/to/data.ms")
    aj = AJISAI(cfg).run()
 
-   print(aj.best_image)              # CLEAN image of the last accepted stage
+   print(aj.best_image)              # selected stage, including stage 0
    print(aj.best_metric_value)       # dynamic range with the default settings
    print(aj.justification)           # run record
 
@@ -71,6 +79,7 @@ Minimal example
    :caption: Reference
 
    api/index
+   implementation_notes
    versioning
 
 .. toctree::

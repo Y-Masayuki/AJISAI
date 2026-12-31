@@ -16,13 +16,16 @@ data in CASA. Its name comes from the Japanese word for hydrangea (紫陽花).
 2. **Trace the decisions.** `justification.json` contains the configuration,
    measurements and reasons for key choices such as the reference antenna,
    image geometry and solution intervals.
-3. **Check phase candidates on held-out data.** With the default schedule,
-   trial gains are fitted on even integrations and tested on odd ones,
-   and vice versa (on band halves when available for short scans).
-   The sky model uses both halves. The loss-corrected score must reach
-   −2σ in stage 1 and exceed 1σ in later stages, with finite uncertainty.
-   From stage 2 a fall in image dynamic range vetoes a stage when both
-   values are finite.
+3. **Check phase corrections on held-out data.** AJISAI solves trial gains
+   on one half of the integrations and measures how well they align the
+   other half with the sky model. Then it swaps the halves. Short scans
+   can use halves of the band. The sky model uses both halves.
+   The loss-corrected score is the change in coherence, corrected for the
+   extra noise of solving on half the data. Its uncertainty σ comes from leaving out one
+   antenna at a time. It is not the noise of the image.
+   The first stage lines up the execution blocks and may lose up to 2σ.
+   Later stages must gain more than 1σ. From stage 2 a fall in image
+   dynamic range also rejects a stage.
 
 Automatic grouping prefers separate spectral windows in stage 1. If the
 predicted signal-to-noise test (G1) fails, AJISAI combines the windows
@@ -36,7 +39,7 @@ software versions and mask inputs.
 [How AJISAI works](https://ajisai.readthedocs.io/en/latest/how_it_works.html)
 explains the method with figures and equations. The
 [design guide](https://github.com/Y-Masayuki/AJISAI/blob/main/docs/design.md)
-lists the rules in full.
+explains the decision rules.
 
 AJISAI reads the input MS and works on copies. Accepted stages keep
 their MSs. The default phase product is `final_selfcal.ms` (DATA only).

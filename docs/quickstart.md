@@ -6,9 +6,9 @@ For a worked example with public ALMA data, see the
 
 ## Minimal usage
 
-Start with a flagged, continuum-ready MS. AJISAI reads `DATA`. If the
-calibrated visibilities are in `CORRECTED_DATA`, use CASA to copy them
-to the DATA column of a new MS before starting:
+Start with a calibrated, flagged continuum measurement set (MS).
+Exclude unwanted line channels. AJISAI reads `DATA`. If calibration
+is in `CORRECTED_DATA`, copy it to `DATA` in a new MS with CASA.
 
 ```python
 from casatasks import split
@@ -17,7 +17,11 @@ split(vis="/path/to/calibrated.ms", outputvis="/path/to/data.ms",
       datacolumn="corrected")
 ```
 
-The smallest possible AJISAI invocation for a single target:
+Check the field IDs in the MS you will pass to AJISAI. The example
+assumes the lowest populated ID is your target. Otherwise set `field`
+explicitly or follow the [multi-field instructions](#multi-field-measurement-sets).
+Use a fresh output directory for each reduction. Set `results_dir` if the
+default directory already contains products.
 
 ```python
 from ajisai import AJISAI, AJISAIConfig
@@ -36,18 +40,29 @@ With these defaults, AJISAI works on copies and leaves the input MS intact.
   of Stokes I when possible. Without a parallel-hand pair it uses the
   off-source RMS of dirty I. Each self-calibration CLEAN targets three
   times this noise estimate.
-- It tries up to three main phase stages. Stage 1 fits one solution per
-  execution block and allows a corrected coherence change down to −2σ
-  with finite uncertainty. Later stages require a gain greater than 1σ
-  with finite σ ≥ 10⁻¹⁰. Validation uses held-out integrations or available
-  frequency halves when the median scan has fewer than four integrations.
-  A drop in image dynamic range can veto a stage from stage 2 onward.
-- With multiple windows and an accepted short stage, automatic grouping
-  can add a constants stage and up to five re-solves against updated models.
-  The last accepted stage wins, or the initial CLEAN if none pass.
-- AJISAI writes `final_selfcal.ms` and tries the final CLEAN depth sequence.
-  It can converge at the first threshold. If no final CLEAN is delivered,
-  `final.image` and `final.fits` use the selected stage image.
+- The initial CLEAN is stage 0. AJISAI tries up to three main phase
+  stages. Stage 1 fits offsets per execution block (EB). Later stages
+  can track variations within an EB.
+- To test an interval, AJISAI fits gains on one half of the integrations
+  and checks coherence on the other half, then swaps sides. It uses
+  frequency halves if available for median scans below four integrations.
+  It corrects the change in log loss (−ln coherence) for the extra
+  noise in the trial gains. A positive score favours the new gains.
+- Here σ is the uncertainty in the change in log loss, estimated by
+  leaving out each contributing antenna in turn. Both score and σ must
+  be finite. Stage 1 allows scores down to −2σ. A lower score skips it.
+  Later stages need a score above 1σ with σ ≥ 10⁻¹⁰. Failure stops the
+  main loop. From stage 2 a drop in image dynamic range (peak/RMS)
+  vetoes a correction when both measurements are finite.
+- With multiple windows and an accepted scan or shorter interval, automatic
+  grouping can add constant offsets per window and EB. An accepted
+  constants stage allows up to five re-solves with updated models.
+  [Design](design.md) explains the tests and stopping rules.
+- AJISAI writes `final_selfcal.ms` from the last accepted stage, or
+  stage 0 if none passed. The separate final CLEAN can converge at its
+  first depth if the measurable residual flux is small enough. If no
+  final CLEAN is delivered, `final.image` and `final.fits` use the
+  selected stage image.
 
 ## What you get back
 
@@ -56,17 +71,20 @@ listed in the [API reference](api/ajisai.rst).
 
 ```python
 print(aj.workdir)               # output directory (./ajisai_<projname>/)
-print(aj.best_image)            # CLEAN image of the best (last accepted) stage
+print(aj.best_image)            # selected stage image, possibly stage 0
 print(aj.best_fits)             # its FITS
 print(aj.best_metric_value)     # dynamic range by default
 print(aj.metrics)               # list of per-iteration dicts
 print(aj.stages)                # per-stage MS, image, model and solve information
 print(aj.final_image)           # final CLEAN image, if delivered
-print(aj.final_ms)              # final_selfcal.ms (self-calibrated DATA only)
+print(aj.final_ms)              # delivered MS, including any accepted amplitude step
 print(aj.justification)         # settings, measurements and key decisions
 ```
 
-The same information is also written to disk:
+For the delivered products, check `final_ms` and `final_image` in
+[the run record](outputs.md#trace-a-decision-in-justificationjson). For a separate final
+CLEAN, `made` reports delivery and `converged` reports the depth test.
+Look for these files in a successful run.
 
 - `<workdir>/metrics.csv` — one row per iteration
 - `<workdir>/selfcal_summary.png` — 4-panel diagnostic plot
@@ -75,7 +93,7 @@ The same information is also written to disk:
 - `<workdir>/progress.jsonl` — run events
 - `<workdir>/ajisai_refant_selection.png` — refant choice visualization
 - `<workdir>/final.{image,fits}` — the final image (Taylor term 0 when `nterms > 1`)
-- `<workdir>/final_selfcal.ms` — the self-calibrated visibilities of the best round
+- `<workdir>/final_selfcal.ms` — DATA from the selected phase stage
 
 With `amplitude="conditional"` in the data schedule, an accepted amplitude
 stage adds `final_selfcal_amplitude.ms`. Then `aj.final_ms` points to it

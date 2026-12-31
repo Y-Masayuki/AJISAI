@@ -182,6 +182,28 @@ after the arrow is the longer of the two proposals (see
 [AJISAI] final image 2 sigma : F_model=2106.619, F_unc=not measurable, F_corr=2106.619 mJy -> stop (F_corr changed by 19.7 mJy since the previous stage <= max(3 sigma_F, 1% F_corr) = 21.1 mJy)
 ```
 
+How to read the lines of a stage ([How AJISAI works](../how_it_works.md)
+explains the terms):
+
+- `G1 pass (SNR 25.7)`: the predicted signal-to-noise ratio of the antenna
+  solutions. The median must be at least 5.
+- `V_pred`: the predicted phase variance left after the correction, in
+  rad². Smaller is better.
+- `dV_held`: the measured change of the loss on the data left out of the
+  solve, with its uncertainty σ. A negative value favours the new gains.
+- `corrected improvement`: the same change with the sign reversed,
+  corrected for the extra noise of solving on half the data. A positive
+  value favours the new gains.
+- `rule A` takes the interval with the largest corrected improvement.
+  `rule B` takes one step shorter than the interval with the smallest loss
+  on the held-out data. AJISAI uses the longer of the two answers.
+- The last part gives the decision and its reason.
+
+Stage 3 chose a longer interval than stage 2. AJISAI tests a new set of
+intervals against the updated model in every stage. Stage 2 had already
+removed the fast changes, so the smaller and slower remainder needed a
+longer interval.
+
 The `sigma_th` line shows a property of this dataset. sigma_th is measured
 on the Stokes Q dirty image, `(XX-YY)/2`, taken as free of signal, but in
 this MS that image holds a copy of the Stokes I dirty image with all its

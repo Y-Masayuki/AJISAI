@@ -26,7 +26,7 @@ also change the correction of baselines with two corrected ends (see Changed).
   though individual baselines can get worse. The held-out tests use the same rule, so the
   interval of a stage and its acceptance can change. The stage record gives the phase that was removed
   (`common_phase`). The mean is the worse choice where the antennas without a solution stand around the reference
-  antenna; the design notes give the size and how rarely this occurs.
+  antenna; the implementation notes give the size and how rarely this occurs.
 - An automatic project name drops only a trailing `.ms` of the input, so that `a.ms.b.ms` and `a.b.ms` no longer share a
   results directory.
 
@@ -194,7 +194,8 @@ also change the correction of baselines with two corrected ends (see Changed).
   takes an interval of 72.58 s (42.34 s before). The final image has a dynamic range of 218.03 (217.79) and an RMS of
   1593.44 uJy/beam (1597.24).
 - The README shows only the default schedule.
-- A new page, "How AJISAI works", explains the method with figures and equations.
+- A new page, "How AJISAI works", explains the method with figures and equations. The design page is shorter and
+  explains the decision rules. Its table operations and special cases moved to a new page of implementation notes.
 - The example of a fixed schedule in the configuration guide runs as it stands, and the output guide shows how to read
   the record with a strict JSON reader.
 
