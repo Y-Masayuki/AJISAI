@@ -98,6 +98,8 @@ jobs:
         with:
           path: ~/.casa/data
           key: casarundata-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
+          # The data do not depend on pyproject.toml: use the latest saved copy when the file changed.
+          restore-keys: casarundata-${{ runner.os }}-
 
       - name: Fetch the CASA runtime data when the cache is empty
         run: |
